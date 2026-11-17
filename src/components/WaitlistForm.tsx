@@ -57,13 +57,21 @@ function newSignupId(): string {
   }
 }
 
-function post(payload: Record<string, unknown>): Promise<unknown> {
+/**
+ * POST to /api/subscribe; resolves true when the server took the request. A dropped
+ * connection or an error status resolves false, so the form can say so instead of
+ * confirming a sign-up that never arrived. (The server logs the email itself when its own
+ * store fails, so a 200 is never a lost sign-up.)
+ */
+function post(payload: Record<string, unknown>): Promise<boolean> {
   return fetch('/api/subscribe', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
     keepalive: true,
-  }).catch(() => {});
+  })
+    .then((r) => r.ok)
+    .catch(() => false);
 }
 
 function Field({
@@ -157,7 +165,7 @@ export function WaitlistForm({
   const [error, setError] = useState<{ field: 'first' | 'email' | 'postal'; text: string } | null>(null);
   const signupId = useRef<string>('');
   // Step 2 waits for step 1's request, so its row always exists before the update arrives.
-  const firstPost = useRef<Promise<unknown>>(Promise.resolve());
+  const firstPost = useRef<Promise<boolean>>(Promise.resolve(true));
   // Each step's heading takes focus when the step appears, so keyboard and screen-reader
   // users land on the new content instead of the page body.
   const heading = useRef<HTMLDivElement>(null);
@@ -182,18 +190,27 @@ export function WaitlistForm({
     if (!apiWaitlist) {
       window.open(`${SUBSTACK_SUBSCRIBE}?email=${encodeURIComponent(clean)}`, '_blank', 'noopener');
     }
-    signupId.current = newSignupId();
-    firstPost.current = post({
+    const id = newSignupId();
+    signupId.current = id;
+    const sent = post({
       email: clean,
       source,
       hp: hpRef.current?.value || '',
       first_name: first,
-      signup_id: signupId.current,
+      signup_id: id,
       // The ad this visit arrived from (utm_* tags), so the Sheet can tell boosts apart.
       ...readAttribution(),
     });
+    firstPost.current = sent;
     setEmail(clean);
+    // Move on at once (the save takes 2 to 3 seconds); if it did not go through, come back
+    // to step 1 with the fields still filled and say so, rather than confirm a lost sign-up.
     setStep('details');
+    sent.then((ok) => {
+      if (ok || signupId.current !== id) return;
+      setStep('form');
+      setError({ field: 'email', text: 'That didn’t go through. Check your connection and try again.' });
+    });
   }
 
   function handleDetails(e: React.FormEvent) {
@@ -206,7 +223,7 @@ export function WaitlistForm({
     const last = tidy(lastName, 60);
     if (w || zip || last) {
       const update = { update: true, signup_id: signupId.current, word_request: w, postal: zip, last_name: last };
-      firstPost.current.finally(() => post(update));
+      firstPost.current.then((ok) => ok && post(update));
     }
     setStep('done');
   }

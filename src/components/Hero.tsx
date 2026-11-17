@@ -90,10 +90,11 @@ export function Hero() {
   }, []);
 
   return (
-    <section id="top" className="relative pt-10 pb-16 lg:pt-16 lg:pb-20 px-6 lg:px-12">
+    <section id="top" className="relative pt-6 sm:pt-10 pb-16 lg:pt-16 lg:pb-20 px-6 lg:px-12">
       <div className="max-w-screen-xl mx-auto grid lg:grid-cols-12 gap-12 lg:gap-20 items-start">
-        {/* LEFT: Headline + form */}
-        <div className="lg:col-span-7 space-y-10">
+        {/* LEFT: Headline + form. Tighter on phones, so the sign-up starts on the first
+            screen of an in-app browser (Instagram / Facebook), where most ad visits land. */}
+        <div className="lg:col-span-7 space-y-6 sm:space-y-10">
           <div className="space-y-2">
             <div className="flex items-center gap-3">
               <span className="inline-block w-2 h-2 bg-ink rotate-45" />
@@ -101,7 +102,7 @@ export function Hero() {
             </div>
           </div>
 
-          <h1 className="font-display font-bold leading-[0.95] tracking-tight text-balance text-[3.5rem] sm:text-[4.5rem] lg:text-[5.5rem] xl:text-[6.5rem]">
+          <h1 className="font-display font-bold leading-[0.95] tracking-tight text-balance text-[3rem] sm:text-[4.5rem] lg:text-[5.5rem] xl:text-[6.5rem]">
             <span className="block">Language</span>
             <span className="block">
               is{' '}
