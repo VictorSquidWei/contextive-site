@@ -75,8 +75,9 @@ export function ApiTeaser() {
             Put the signal in your stack
           </h2>
           <p className="text-muted leading-relaxed max-w-[440px]">
-            Query any phrase, get its measured momentum back as structured data: velocity,
-            inflection, adoption stage. The same signal behind every campaign, as an API.
+            Look up any of the phrases we&rsquo;ve measured and get its reading back as structured
+            data: its 90- and 30-day change, its dated spikes and its rank. The same signal behind
+            every campaign, as an API.
           </p>
           <Link
             to="/waitlist"
