@@ -57,22 +57,32 @@ function newSignupId(): string {
   }
 }
 
+type SaveResult = 'saved' | 'not-saved' | 'offline';
+
 /**
- * POST to /api/subscribe; resolves true when the server took the request. A dropped
- * connection or an error status resolves false, so the form can say so instead of
- * confirming a sign-up that never arrived. (The server logs the email itself when its own
- * store fails, so a 200 is never a lost sign-up.)
+ * POST to /api/subscribe. 'saved' only when the server confirms our list stored the row
+ * (`stored: true`); anything else (an error status, a refused write, a missing flag) is
+ * 'not-saved', and a request that never got an answer is 'offline'. The form confirms a
+ * sign-up only on 'saved', so a visitor is never told they are on a list they are not on.
  */
-function post(payload: Record<string, unknown>): Promise<boolean> {
+function post(payload: Record<string, unknown>): Promise<SaveResult> {
   return fetch('/api/subscribe', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
     keepalive: true,
   })
-    .then((r) => r.ok)
-    .catch(() => false);
+    .then(async (r): Promise<SaveResult> => {
+      const j: any = await r.json().catch(() => null);
+      return r.ok && j?.stored === true ? 'saved' : 'not-saved';
+    })
+    .catch((): SaveResult => 'offline');
 }
+
+const SAVE_ERROR: Record<Exclude<SaveResult, 'saved'>, string> = {
+  'not-saved': 'We couldn’t save that just now. Your details are still here: try again in a minute.',
+  offline: 'That didn’t go through. Check your connection and try again.',
+};
 
 function Field({
   n,
@@ -164,8 +174,11 @@ export function WaitlistForm({
   const [lastName, setLastName] = useState('');
   const [error, setError] = useState<{ field: 'first' | 'email' | 'postal'; text: string } | null>(null);
   const signupId = useRef<string>('');
-  // Step 2 waits for step 1's request, so its row always exists before the update arrives.
-  const firstPost = useRef<Promise<boolean>>(Promise.resolve(true));
+  // Step 1 waits for the server to confirm the row was saved (2 to 3 seconds), so the
+  // form never says "you're on the list" for a sign-up that was lost.
+  const [saving, setSaving] = useState(false);
+  // Step 2 only updates a row that step 1 actually created.
+  const rowSaved = useRef(false);
   // Each step's heading takes focus when the step appears, so keyboard and screen-reader
   // users land on the new content instead of the page body.
   const heading = useRef<HTMLDivElement>(null);
@@ -178,8 +191,9 @@ export function WaitlistForm({
   const two = layout === 'row';
   const title = label || (apiWaitlist ? 'Early access request' : 'The dispatch');
 
-  function handleStart(e: React.FormEvent) {
+  async function handleStart(e: React.FormEvent) {
     e.preventDefault();
+    if (saving) return;
     const first = tidy(firstName, 60);
     const clean = email.trim().toLowerCase();
     if (!first) return setError({ field: 'first', text: 'Add your first name.' });
@@ -192,7 +206,9 @@ export function WaitlistForm({
     }
     const id = newSignupId();
     signupId.current = id;
-    const sent = post({
+    setEmail(clean);
+    setSaving(true);
+    const result = await post({
       email: clean,
       source,
       hp: hpRef.current?.value || '',
@@ -201,16 +217,13 @@ export function WaitlistForm({
       // The ad this visit arrived from (utm_* tags), so the Sheet can tell boosts apart.
       ...readAttribution(),
     });
-    firstPost.current = sent;
-    setEmail(clean);
-    // Move on at once (the save takes 2 to 3 seconds); if it did not go through, come back
-    // to step 1 with the fields still filled and say so, rather than confirm a lost sign-up.
-    setStep('details');
-    sent.then((ok) => {
-      if (ok || signupId.current !== id) return;
-      setStep('form');
-      setError({ field: 'email', text: 'That didn’t go through. Check your connection and try again.' });
-    });
+    setSaving(false);
+    rowSaved.current = result === 'saved';
+    // The early-access list is ours alone, so it moves on only once the row is saved; on a
+    // failure the fields stay filled and the visitor is told plainly. (The newsletter's real
+    // subscription happens on Substack, which has already opened, so it moves on either way.)
+    if (result === 'saved' || !apiWaitlist) return setStep('details');
+    setError({ field: 'email', text: SAVE_ERROR[result] });
   }
 
   function handleDetails(e: React.FormEvent) {
@@ -223,7 +236,7 @@ export function WaitlistForm({
     const last = tidy(lastName, 60);
     if (w || zip || last) {
       const update = { update: true, signup_id: signupId.current, word_request: w, postal: zip, last_name: last };
-      firstPost.current.then((ok) => ok && post(update));
+      if (rowSaved.current) void post(update);
     }
     setStep('done');
   }
@@ -411,8 +424,14 @@ export function WaitlistForm({
           </Field>
         </div>
         {errorLine}
-        <button type="submit" className={`${BUTTON} w-full`}>
-          {submitLabel} <span aria-hidden>→</span>
+        <button type="submit" disabled={saving} aria-busy={saving} className={`${BUTTON} w-full`}>
+          {saving ? (
+            'Saving…'
+          ) : (
+            <>
+              {submitLabel} <span aria-hidden>→</span>
+            </>
+          )}
         </button>
         {footnote && <p className="small-caps text-whisper text-[10px]">{footnote}</p>}
         {privacy}

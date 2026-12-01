@@ -75,23 +75,39 @@ function tag(v: unknown): string {
   return typeof v === 'string' ? v.trim().replace(/\s+/g, '_').replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 60) : '';
 }
 
-/** POST a payload to the Sheet webhook; true when it accepted it. */
-async function toWebhook(payload: SignupRecord | SignupUpdate): Promise<boolean> {
-  const webhook = process.env.SUBSCRIBE_WEBHOOK_URL;
-  if (!webhook) return false;
+/**
+ * POST a payload to the Sheet webhook once. 'ok' when it confirmed the write; 'refused'
+ * when it answered without confirming (safe to retry: nothing was written); 'unknown' when
+ * no answer came back in time (the write may still land, so a retry could duplicate it).
+ */
+async function webhookOnce(webhook: string, payload: SignupRecord | SignupUpdate): Promise<'ok' | 'refused' | 'unknown'> {
+  let r: Response;
   try {
-    const r = await fetch(webhook, {
+    r = await fetch(webhook, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(6000),
     });
-    // Apps Script answers HTTP 200 even when it refuses a write, so read its { ok }.
-    const j: any = await r.json().catch(() => null);
-    return r.ok && j?.ok === true;
   } catch (e) {
-    console.error('[subscribe] webhook failed', e);
-    return false;
+    console.error('[subscribe] webhook no answer', e);
+    return 'unknown';
   }
+  // Apps Script answers HTTP 200 even when it refuses a write, so read its { ok }.
+  const j: any = await r.json().catch(() => null);
+  if (r.ok && j?.ok === true) return 'ok';
+  console.error(`[subscribe] webhook refused: HTTP ${r.status} ${j?.error ?? ''}`);
+  return 'refused';
+}
+
+/** Write to the Sheet webhook; true when it confirmed. A clean refusal is retried once. */
+async function toWebhook(payload: SignupRecord | SignupUpdate): Promise<boolean> {
+  const webhook = process.env.SUBSCRIBE_WEBHOOK_URL;
+  if (!webhook) return false;
+  const first = await webhookOnce(webhook, payload);
+  if (first !== 'refused') return first === 'ok';
+  await new Promise((r) => setTimeout(r, 400));
+  return (await webhookOnce(webhook, payload)) === 'ok';
 }
 
 /**
@@ -250,13 +266,16 @@ export default async function handler(req: any, res: any) {
       signup_id: typeof body?.signup_id === 'string' && SIGNUP_ID.test(body.signup_id) ? body.signup_id : '',
     });
 
-    return res.status(200).json({
-      ok: true,
+    // A sign-up our list did not take is an error, not a success: the form keeps the
+    // visitor's details and asks them to retry, instead of confirming a lost sign-up.
+    // (The email is still in the runtime log line above, as a last resort.)
+    return res.status(stored ? 200 : 503).json({
+      ok: stored,
       stored,
       substackUrl: `${SUBSTACK_SUBSCRIBE}?email=${encodeURIComponent(email)}`,
     });
-  } catch {
-    // Never break the user flow; the client also opens Substack directly.
-    return res.status(200).json({ ok: true, substackUrl: SUBSTACK_SUBSCRIBE });
+  } catch (e) {
+    console.error('[subscribe] handler failed', e);
+    return res.status(500).json({ ok: false, stored: false, substackUrl: SUBSTACK_SUBSCRIBE });
   }
 }
