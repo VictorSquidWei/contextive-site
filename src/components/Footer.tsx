@@ -68,7 +68,7 @@ const ChannelTile = ({ label, value, href, kind }: Channel) => {
       </div>
       <div className="flex-1 min-w-0">
         <div className="small-caps text-paper/40 dark:text-ink/40 leading-none">{label}</div>
-        <div className="font-display font-bold text-xs text-paper dark:text-ink truncate mt-1">
+        <div className="font-display font-bold text-xs leading-snug text-paper dark:text-ink [overflow-wrap:anywhere] mt-1">
           {value}
         </div>
       </div>
@@ -110,9 +110,9 @@ export function Footer() {
             <span>SEATTLE, UNITED STATES</span>
           </div>
           <div className="flex gap-6">
-            <Link to="/" className="hover:text-paper dark:hover:text-ink transition-colors">HOME</Link>
-            <Link to="/#campaigns" className="hover:text-paper dark:hover:text-ink transition-colors">CAMPAIGNS</Link>
-            <Link to="/privacy" className="hover:text-paper dark:hover:text-ink transition-colors">PRIVACY</Link>
+            <Link to="/" className="py-3 -my-3 hover:text-paper dark:hover:text-ink transition-colors">HOME</Link>
+            <Link to="/#campaigns" className="py-3 -my-3 hover:text-paper dark:hover:text-ink transition-colors">CAMPAIGNS</Link>
+            <Link to="/privacy" className="py-3 -my-3 hover:text-paper dark:hover:text-ink transition-colors">PRIVACY</Link>
           </div>
         </div>
       </div>

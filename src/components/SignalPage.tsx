@@ -180,7 +180,7 @@ function NotTracked({ slug }: { slug: string | undefined }) {
       <div className="max-w-2xl mx-auto">
         <Link
           to="/waitlist"
-          className="small-caps text-muted hover:text-ink transition-colors inline-flex items-center gap-2"
+          className="small-caps text-muted hover:text-ink transition-colors inline-flex items-center gap-2 py-3 -my-3"
         >
           <span aria-hidden>←</span> The Contextive API
         </Link>
@@ -236,7 +236,7 @@ export function SignalPage() {
         {/* Back to the API product page */}
         <Link
           to="/waitlist"
-          className="small-caps text-muted hover:text-ink transition-colors inline-flex items-center gap-2"
+          className="small-caps text-muted hover:text-ink transition-colors inline-flex items-center gap-2 py-3 -my-3"
         >
           <span aria-hidden>←</span> The Contextive API
         </Link>

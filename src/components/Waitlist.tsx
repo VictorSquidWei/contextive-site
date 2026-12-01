@@ -165,6 +165,7 @@ export function Waitlist() {
                   source="api-waitlist-footer"
                   layout="stack"
                   apiWaitlist
+                  label="API early access"
                   submitLabel="Request early access"
                   confirmTitle="Request received"
                   confirmBody="We issue early-access keys by hand and email each one. Early access is free."

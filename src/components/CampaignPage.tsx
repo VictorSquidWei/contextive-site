@@ -116,7 +116,7 @@ export function CampaignPage() {
         <div className="max-w-screen-lg mx-auto space-y-5">
           <Link
             to="/"
-            className="small-caps text-muted hover:text-ink transition-colors inline-flex items-center gap-2"
+            className="small-caps text-muted hover:text-ink transition-colors inline-flex items-center gap-2 py-3 -my-3"
           >
             <span aria-hidden>←</span> All campaigns
           </Link>

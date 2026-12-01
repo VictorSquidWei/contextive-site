@@ -45,7 +45,7 @@ function MeasuredCard({ c, t }: { c: Campaign; t: CampaignTerm }) {
       <div className="flex items-start justify-between gap-4 border-b border-ink/15 pb-5">
         <div className="space-y-1 min-w-0">
           <div className="small-caps text-ink/60">{c.label}</div>
-          <div className="small-caps text-ink/40 truncate">{c.shortTitle}</div>
+          <div className="small-caps text-ink/40 leading-snug">{c.shortTitle}</div>
         </div>
         <div className="text-right space-y-1 shrink-0">
           <div className="small-caps text-ink/60">Measured</div>
@@ -161,16 +161,22 @@ export function Hero() {
             })}
           </div>
 
-          <div className="flex justify-center gap-2 mt-6">
+          {/* Each bar sits in a 44px-tall button, so it can be tapped on a phone. */}
+          <div className="flex justify-center mt-3">
             {HERO_CARDS.map((_, i) => (
               <button
                 key={i}
                 onClick={() => setIndex(i)}
-                className={`h-[2px] transition-all ${
-                  i === index ? 'w-8 bg-ink' : 'w-4 bg-rule hover:bg-muted'
-                }`}
+                className="group h-11 px-1 flex items-center"
                 aria-label={`Show card ${i + 1}`}
-              />
+                aria-current={i === index ? 'true' : undefined}
+              >
+                <span
+                  className={`block h-[2px] transition-all ${
+                    i === index ? 'w-8 bg-ink' : 'w-4 bg-rule group-hover:bg-muted'
+                  }`}
+                />
+              </button>
             ))}
           </div>
         </div>

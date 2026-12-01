@@ -70,7 +70,7 @@ export function Privacy() {
     <main className="bg-paper text-ink px-6 lg:px-12 py-12 lg:py-16">
       <div className="max-w-2xl mx-auto space-y-8">
         <div className="space-y-3">
-          <Link to="/" className="small-caps text-muted hover:text-ink transition-colors">
+          <Link to="/" className="small-caps text-muted hover:text-ink transition-colors py-3">
             <span aria-hidden>←</span> Contextive
           </Link>
           <h1 className="font-display font-bold tracking-tight text-4xl sm:text-5xl leading-[0.98]">Privacy</h1>

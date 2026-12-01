@@ -50,7 +50,7 @@ export function CampaignReadout() {
         <div className="max-w-screen-xl mx-auto">
           <Link
             to={`/campaigns/${c.id}`}
-            className="small-caps text-muted hover:text-ink transition-colors inline-flex items-center gap-2"
+            className="small-caps text-muted hover:text-ink transition-colors inline-flex items-center gap-2 py-3 -my-3"
           >
             <span aria-hidden>←</span> Back to {c.shortTitle}
           </Link>

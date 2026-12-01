@@ -194,7 +194,7 @@ function PlaceChips({
               onPick(p.best);
             }}
             title={`Opens “${p.best.t.term}”, the word with the most articles naming ${p.name}`}
-            className={`mon-rise small-caps text-[9px] tracking-[0.16em] px-2 py-1 border transition-colors ${
+            className={`mon-rise small-caps text-[9px] tracking-[0.16em] px-2 py-1.5 border transition-colors ${
               on ? 'bg-ink text-paper border-ink' : 'border-ink/25 text-ink hover:border-ink'
             }`}
             style={{ animationDelay: `${i * 60}ms` }}
@@ -216,7 +216,8 @@ interface FilterProps {
 }
 
 const SELECT =
-  'w-full bg-canvas border border-rule hover:border-ink/40 focus:border-ink px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.12em] text-ink rounded-none';
+  // 16px on phones so iOS doesn't zoom the page when the menu is tapped.
+  'w-full bg-canvas border border-rule hover:border-ink/40 focus:border-ink px-2.5 py-1.5 font-mono text-base sm:text-[10px] uppercase tracking-[0.12em] text-ink rounded-none';
 
 function WordFilters({ scope, setScope, trend, setTrend, compact = false }: FilterProps & { compact?: boolean }) {
   const { count } = useScoped(scope, trend);
@@ -607,10 +608,12 @@ function CampaignStrip({ scope, setScope }: { scope: Campaign | null; setScope: 
                 </span>
                 <LabelBar rows={rows} />
                 <span className="flex items-baseline justify-between gap-2 font-mono text-[9px] text-muted">
-                  <span className="truncate">
+                  {/* The phrase wraps rather than truncating, and its number never shortens. */}
+                  <span className="flex min-w-0 items-baseline gap-1">
                     {topMove ? (
                       <>
-                        <span className="uppercase text-ink">{topMove.t.term}</span> {humanPct(topMove.delta)}
+                        <span className="uppercase text-ink min-w-0">{topMove.t.term}</span>
+                        <span className="shrink-0 tabular-nums">{humanPct(topMove.delta)}</span>
                       </>
                     ) : (
                       'no measured move'

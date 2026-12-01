@@ -252,7 +252,7 @@ export function HowItWorks() {
 
       {/* 1 — THE CROWD */}
       <section className="px-6 lg:px-12 py-12 lg:py-16 border-t border-rule">
-        <div className="max-w-screen-xl mx-auto grid lg:grid-cols-12 gap-10 lg:gap-16 items-center">
+        <div className="max-w-screen-xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-16 items-center">
           <motion.div
             initial="hidden"
             whileInView="show"
@@ -312,7 +312,7 @@ export function HowItWorks() {
 
       {/* 3 — SEVEN SIGNALS */}
       <section className="px-6 lg:px-12 py-12 lg:py-16 border-t border-rule">
-        <div className="max-w-screen-xl mx-auto grid lg:grid-cols-12 gap-10 lg:gap-16 items-start">
+        <div className="max-w-screen-xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-16 items-start">
           <motion.div
             initial="hidden"
             whileInView="show"
@@ -423,7 +423,7 @@ export function HowItWorks() {
 
       {/* CTA */}
       <section className="px-6 lg:px-12 py-14 lg:py-20 border-t border-rule">
-        <div className="max-w-screen-xl mx-auto grid lg:grid-cols-12 gap-10 lg:gap-16 items-center">
+        <div className="max-w-screen-xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-16 items-center">
           <div className="lg:col-span-7 space-y-5">
             <Eyebrow>Go deeper</Eyebrow>
             <h2 className="font-display font-bold text-3xl sm:text-4xl lg:text-5xl leading-tight text-balance">

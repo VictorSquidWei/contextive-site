@@ -303,3 +303,23 @@
 }
 .no-scrollbar { scrollbar-width: none; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
+
+/* Phones: the 8 to 10px mono labels are hard to read at arm's length, and their 0.3em
+   tracking wastes width. On narrow screens labels get a little larger and a little
+   tighter, which reads better AND takes no more room (11px at 0.18em is narrower per
+   character than 10px at 0.3em). Written after the utilities so it wins over them. */
+@media (max-width: 639px) {
+  .small-caps {
+    font-size: 11px;
+    letter-spacing: 0.18em;
+  }
+  .small-caps.text-\[8px\],
+  .small-caps.text-\[9px\],
+  .small-caps.text-\[10px\] {
+    font-size: 11px;
+  }
+  .text-\[8px\],
+  .text-\[9px\] {
+    font-size: 10px;
+  }
+}

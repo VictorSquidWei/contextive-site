@@ -286,7 +286,7 @@ export function SignalExplorer() {
           <div className="bg-ink text-paper border border-rule">
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 min-w-0">
               <span className="font-mono text-[11px] text-paper/80 truncate min-w-0">GET /v1/terms/{current.slug}</span>
-              <span className="small-caps text-[10px] text-paper/45 min-w-0 truncate">the same reading, as one API call · pending, never a guess</span>
+              <span className="small-caps text-[10px] text-paper/45 min-w-0">the same reading, as one API call · pending, never a guess</span>
               <button
                 type="button"
                 onClick={() => setShowJson((v) => !v)}

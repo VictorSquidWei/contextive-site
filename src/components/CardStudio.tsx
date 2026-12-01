@@ -80,7 +80,7 @@ export function CardStudio({ term }: { term: DemoTerm }) {
 
   const data = useMemo(() => toData(term), [term]);
   const previewSvg = useMemo(
-    () => velocityCardSVG(data, theme, { width: '100%', height: 'auto', style: 'display:block;width:100%;height:auto' }),
+    () => velocityCardSVG(data, theme, { width: '100%', height: '100%', style: 'display:block;width:100%;height:auto' }),
     [data, theme],
   );
 

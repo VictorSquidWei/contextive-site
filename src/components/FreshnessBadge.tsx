@@ -73,7 +73,7 @@ export function FreshnessBadge({ campaign, variant = 'chip', className = '' }: F
     <span
       aria-label={aria}
       title={aria}
-      className={`inline-flex items-center gap-1.5 max-w-full small-caps text-[11px] leading-none ${shell} ${className}`.trim()}
+      className={`inline-flex items-center gap-1.5 max-w-full small-caps text-[11px] leading-tight ${shell} ${className}`.trim()}
     >
       {/* Pulse dot ONLY once genuinely live. Decorative — the words carry the
           meaning, so the badge never conveys freshness by color/shape alone. */}
@@ -83,11 +83,13 @@ export function FreshnessBadge({ campaign, variant = 'chip', className = '' }: F
           className="inline-block w-1.5 h-1.5 rotate-45 bg-current motion-safe:animate-pulse shrink-0"
         />
       )}
-      <span aria-hidden className="truncate">
+      {/* Wraps rather than truncates: on a narrow phone the date is the part that would be
+          cut, and a reading without its date is the one thing this badge exists to prevent. */}
+      <span aria-hidden className="min-w-0">
         {label}{' '}
         <time
           dateTime={iso}
-          className={variant === 'chip' ? 'text-ink tabular-nums' : 'tabular-nums'}
+          className={`whitespace-nowrap tabular-nums ${variant === 'chip' ? 'text-ink' : ''}`.trim()}
         >
           {date}
         </time>
