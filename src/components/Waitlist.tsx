@@ -44,7 +44,7 @@ export function Waitlist() {
   }, []);
 
   return (
-    <main className="px-6 lg:px-12 py-12 lg:py-20">
+    <main className="px-6 lg:px-12 pt-8 pb-12 sm:py-12 lg:py-20">
       <div className="max-w-screen-xl mx-auto">
         {/* Hero */}
         <header className="max-w-3xl">
@@ -52,16 +52,15 @@ export function Waitlist() {
             <span className="inline-block w-2 h-2 bg-ink rotate-45" />
             <span className="small-caps text-muted">The Contextive API // Early access</span>
           </div>
-          <h1 className="font-display font-bold leading-[0.95] tracking-tight text-balance text-[2.75rem] sm:text-[3.5rem] lg:text-[4.5rem] mt-6">
+          <h1 className="font-display font-bold leading-[0.95] tracking-tight text-balance text-[2.75rem] sm:text-[3.5rem] lg:text-[4.5rem] mt-4 sm:mt-6">
             The signal, as an API.
           </h1>
-          <p className="text-base lg:text-lg text-muted max-w-[560px] leading-relaxed text-balance mt-6">
-            Look up any of the {MEASURED_PHRASES} phrases we have measured across {MEASURED_CAMPAIGNS.length}{' '}
-            campaigns and get back how fast it moved in news coverage: its change over 90 and 30 days, its
-            dated turning points, and its rank against the rest. A phrase we have not measured comes back
-            &ldquo;pending&rdquo;, never a guessed number. Velocity, not verdict.
+          <p className="text-base lg:text-lg text-muted max-w-[560px] leading-relaxed text-balance mt-4 sm:mt-6">
+            How fast {MEASURED_PHRASES} phrases moved in news coverage, from {MEASURED_CAMPAIGNS.length}{' '}
+            campaigns, each reading dated. A phrase we haven&rsquo;t measured comes back
+            &ldquo;pending&rdquo;, never a guess.
           </p>
-          <div className="max-w-md space-y-3 mt-8">
+          <div className="max-w-md space-y-3 mt-6 sm:mt-8">
             <WaitlistForm
               source="api-waitlist"
               layout="row"

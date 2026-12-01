@@ -94,8 +94,8 @@ export function Hero() {
       <div className="max-w-screen-xl mx-auto grid lg:grid-cols-12 gap-12 lg:gap-20 items-start">
         {/* LEFT: Headline + form. Tighter on phones, so the sign-up starts on the first
             screen of an in-app browser (Instagram / Facebook), where most ad visits land. */}
-        <div className="lg:col-span-7 space-y-6 sm:space-y-10">
-          <div className="space-y-2">
+        <div className="lg:col-span-7 space-y-5 sm:space-y-10">
+          <div className="hidden sm:block space-y-2">
             <div className="flex items-center gap-3">
               <span className="inline-block w-2 h-2 bg-ink rotate-45" />
               <span className="small-caps text-muted">Intelligence Archive // Active Cycle {ACTIVE_CYCLE}</span>
@@ -114,9 +114,8 @@ export function Hero() {
           </h1>
 
           <p className="text-base lg:text-lg text-muted max-w-[480px] leading-relaxed text-balance">
-            The words move first. Contextive measures how public language gains momentum
-            and shifts meaning across politics, the economy, AI, and culture. It tracks
-            which words are winning the argument before the verdict is in.
+            The words move first. Contextive measures which ones are gaining ground in the news,
+            and how fast, across politics, the economy, AI and culture.
           </p>
 
           {/* Email capture — the API early-access waitlist (records to our list; no Substack redirect) */}
@@ -131,21 +130,6 @@ export function Hero() {
               confirmBody="Early-access keys to the Contextive API are issued by hand. We'll email you yours."
               anchorId="waitlist"
             />
-
-            <div className="flex flex-col gap-2 pt-2">
-              <div className="flex items-center gap-3 text-muted">
-                <div className="w-1.5 h-1.5 bg-ink rotate-45" />
-                <span className="small-caps text-[9px]">Full-text news velocity tracking</span>
-              </div>
-              <div className="flex items-center gap-3 text-muted">
-                <div className="w-1.5 h-1.5 bg-ink rotate-45" />
-                <span className="small-caps text-[9px]">Human reviewed signal files</span>
-              </div>
-              <div className="flex items-center gap-3 text-muted">
-                <div className="w-1.5 h-1.5 bg-ink rotate-45" />
-                <span className="small-caps text-[9px]">Weekly intelligence dispatch</span>
-              </div>
-            </div>
           </div>
         </div>
 

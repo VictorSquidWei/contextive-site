@@ -10,8 +10,8 @@ export function FinalCTA() {
             See the words that decide the story.
           </h2>
           <p className="text-muted text-base leading-relaxed max-w-xl">
-            Weekly intelligence files. The terms doing the rhetorical work, who's
-            using them, and what each word reveals about what comes next.
+            New campaigns as they&rsquo;re measured: which words are doing the work, and how fast
+            each one is moving.
           </p>
         </div>
 
@@ -22,7 +22,7 @@ export function FinalCTA() {
             label="Archive Access ID"
             submitLabel="Subscribe to the dispatch"
             submittingLabel="Submitting..."
-            footnote="Free. Weekly. Unsubscribe anytime."
+            footnote="Free. Unsubscribe anytime."
           />
         </div>
       </div>
