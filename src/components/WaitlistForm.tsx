@@ -375,7 +375,7 @@ export function WaitlistForm({
         />
         <p className="text-sm text-muted leading-relaxed">
           {apiWaitlist
-            ? 'Early access to the measured signal behind every campaign. We\u2019ll email you when it opens.'
+            ? 'Early access to the measured signal behind every campaign. Keys are issued by hand; we\u2019ll email you yours.'
             : 'New campaigns as they are measured, each with its date.'}
         </p>
         <div className={`grid gap-4 ${two ? 'sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]' : ''}`}>

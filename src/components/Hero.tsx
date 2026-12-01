@@ -128,7 +128,7 @@ export function Hero() {
               label="Early API access"
               submitLabel="Get early access"
               confirmTitle="You're on the waitlist"
-              confirmBody="We'll email you when early access to the Contextive API opens."
+              confirmBody="Early-access keys to the Contextive API are issued by hand. We'll email you yours."
               anchorId="waitlist"
             />
 

@@ -3,26 +3,39 @@ import { Link } from 'react-router-dom';
 import { WaitlistForm } from './WaitlistForm';
 import { SignalExplorer } from './SignalExplorer';
 import { FIREWALL } from '../data/campaign';
+import { ALL_CAMPAIGNS } from '../data/campaigns';
+
+// Counted from the campaign data the API serves (its seed is built from these files),
+// so the page and the API cannot disagree: phrases are unique measured terms, keyed as
+// the API keys them. Pending terms are not counted: they carry no number.
+const MEASURED_CAMPAIGNS = ALL_CAMPAIGNS.filter((c) => c.signalBasis === 'measured');
+const slugOf = (term: string) => term.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+const MEASURED_PHRASES = new Set(
+  MEASURED_CAMPAIGNS.flatMap((c) =>
+    c.terms.filter((t) => t.measurement.status === 'measured').map((t) => slugOf(t.term)),
+  ),
+).size;
+
+const DOCS_URL = 'https://api.contextive.info/docs';
 
 const WHO_ITS_FOR = [
-  ['Comms & public affairs', 'Know whether your framing is winning against the opposing one before the polling confirms it.'],
-  ['Brand & trend intelligence', 'Catch a term crossing from niche to mainstream while it still matters.'],
+  ['Comms & public affairs', 'See whether your framing is gaining ground in coverage against the opposing one, with dates.'],
+  ['Brand & trend intelligence', 'See when a term crossed from niche to mainstream, and how fast it is still moving.'],
   ['Newsrooms & researchers', 'A measured, citable read on which language is moving, and when it moved.'],
 ];
 
-interface Tier {
-  name: string;
-  price: string;
-  unit?: string;
-  lines: string[];
-  featured?: boolean;
-}
-
-const PRICING: Tier[] = [
-  { name: 'Free', price: '$0', lines: ['~25 lookups / day', '2 tracked terms', 'Community support'] },
-  { name: 'Starter', price: '$39', unit: '/mo', lines: ['10 tracked terms', '5k calls / mo', 'Daily refresh · email alerts'] },
-  { name: 'Pro', price: '$149', unit: '/mo', lines: ['50 tracked terms', '50k calls / mo', 'Webhooks · history · compare'], featured: true },
-  { name: 'Enterprise', price: 'Custom', lines: ['Bulk + historical backfill', 'SLA · dashboards', 'Annual'] },
+// Only what the API answers today. Each line is checked against the live service.
+const ENDPOINTS: [string, string][] = [
+  [
+    'GET /v1/terms/{phrase}',
+    'A measured phrase: its change over the last 90 and 30 days, its dated turning points, its rank against every other measured phrase, and the date its measurement window ends.',
+  ],
+  [
+    'GET /v1/terms/{phrase}/history',
+    'The same phrase’s dated turning points and changes. The day-by-day curve is not served yet, and the response says so rather than drawing one.',
+  ],
+  ['GET /v1/compare?a=&b=', 'Two measured phrases head to head, with the faster mover named.'],
+  ['GET /v1/health', 'The size of the measured catalog, and the method that measured it.'],
 ];
 
 export function Waitlist() {
@@ -37,15 +50,16 @@ export function Waitlist() {
         <header className="max-w-3xl">
           <div className="flex items-center gap-3">
             <span className="inline-block w-2 h-2 bg-ink rotate-45" />
-            <span className="small-caps text-muted">The Contextive API // Coming soon</span>
+            <span className="small-caps text-muted">The Contextive API // Early access</span>
           </div>
           <h1 className="font-display font-bold leading-[0.95] tracking-tight text-balance text-[2.75rem] sm:text-[3.5rem] lg:text-[4.5rem] mt-6">
             The signal, as an API.
           </h1>
           <p className="text-base lg:text-lg text-muted max-w-[560px] leading-relaxed text-balance mt-6">
-            Query any phrase, get back how fast it is moving in the open news and media record:
-            velocity, inflection, adoption stage, tone. The measured signal behind every campaign,
-            in your stack. Velocity, not verdict.
+            Look up any of the {MEASURED_PHRASES} phrases we have measured across {MEASURED_CAMPAIGNS.length}{' '}
+            campaigns and get back how fast it moved in news coverage: its change over 90 and 30 days, its
+            dated turning points, and its rank against the rest. A phrase we have not measured comes back
+            &ldquo;pending&rdquo;, never a guessed number. Velocity, not verdict.
           </p>
           <div className="max-w-md space-y-3 mt-8">
             <WaitlistForm
@@ -53,14 +67,14 @@ export function Waitlist() {
               layout="row"
               apiWaitlist
               label="API early access"
-              submitLabel="Join the API waitlist"
-              confirmTitle="You're on the waitlist"
-              confirmBody="We'll email you when early access to the Contextive API opens. No spam."
+              submitLabel="Request early access"
+              confirmTitle="Request received"
+              confirmBody="We issue early-access keys by hand and email each one. Early access is free."
             />
           </div>
         </header>
 
-        {/* Interactive centerpiece — pick a measured term, watch the card move; toggle compare() */}
+        {/* Interactive centerpiece — pick a measured term, see its reading; toggle compare() */}
         <SignalExplorer />
 
         {/* Who it's for */}
@@ -76,93 +90,57 @@ export function Waitlist() {
           </div>
         </section>
 
-        {/* What's a tracked term — the billing unit, leading into pricing */}
+        {/* What a key answers — the live endpoints, nothing that is not built */}
         <section className="mt-16 lg:mt-24">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
             <div className="lg:col-span-5 space-y-4">
-              <div className="small-caps text-muted">// What's a tracked term</div>
+              <div className="small-caps text-muted">// What a key answers</div>
               <h2 className="font-display font-bold text-2xl sm:text-3xl leading-tight text-balance">
-                A tracked term is a phrase you keep under watch.
+                Four calls, all of them measured.
               </h2>
               <p className="text-muted leading-relaxed">
-                Most queries are one-off lookups: a phrase's reading right now. A{' '}
-                <span className="text-ink font-medium">tracked term</span> is different. You put a phrase
-                under continuous measurement and Contextive re-measures it on every refresh, so its velocity,
-                inflection points, and adoption stage stay current, and you're alerted when it moves. It's the
-                unit your plan is counted in.
+                Send your key in the <span className="font-mono text-ink">X-API-Key</span> header. Every
+                answer carries its source and method, and the date its measurement window ends.
               </p>
+              <a
+                href={DOCS_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center min-h-[44px] small-caps text-ink underline underline-offset-4 hover:opacity-70"
+              >
+                Read the API docs →
+              </a>
             </div>
-            <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-px bg-rule border border-rule">
-              <div className="bg-paper p-6 space-y-2">
-                <div className="small-caps text-muted">A lookup</div>
-                <p className="text-sm text-muted leading-relaxed">
-                  One-off. A phrase's reading the moment you ask, for research and spot checks. The Free tier
-                  includes about 25 a day.
-                </p>
-              </div>
-              <div className="bg-paper p-6 space-y-2">
-                <div className="small-caps text-ink">A tracked term</div>
-                <p className="text-sm text-muted leading-relaxed">
-                  A phrase kept under measurement and refreshed on your plan's cadence, with alerts when it
-                  inflects. This is what your plan is sized in.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-px bg-rule border border-rule mt-8">
-            <div className="bg-paper p-6 space-y-2">
-              <div className="flex items-baseline gap-2">
-                <span className="font-display font-bold text-3xl text-ink">10</span>
-                <span className="small-caps text-muted">tracked terms · Starter</span>
-              </div>
-              <p className="text-sm text-muted leading-relaxed">
-                Enough to watch your own core messaging and the handful of phrases around it: a single
-                narrative, monitored closely.
-              </p>
-            </div>
-            <div className="bg-paper p-6 space-y-2">
-              <div className="flex items-baseline gap-2">
-                <span className="font-display font-bold text-3xl text-ink">50</span>
-                <span className="small-caps text-muted">tracked terms · Pro</span>
-              </div>
-              <p className="text-sm text-muted leading-relaxed">
-                A full message map: your framing, the opposing framing, and the category's shared vocabulary,
-                all watched side by side and ready for <span className="font-mono text-ink">compare()</span>.
-              </p>
+            <div className="lg:col-span-7 grid grid-cols-1 gap-px bg-rule border border-rule">
+              {ENDPOINTS.map(([call, body]) => (
+                <div key={call} className="bg-paper p-5 sm:p-6 space-y-2">
+                  <div className="font-mono text-sm text-ink break-words">{call}</div>
+                  <p className="text-sm text-muted leading-relaxed">{body}</p>
+                </div>
+              ))}
             </div>
           </div>
         </section>
 
-        {/* Pricing */}
+        {/* Early access — free, keys by hand; no plan is on sale */}
         <section className="mt-16 lg:mt-24">
-          <div className="flex items-baseline justify-between flex-wrap gap-2 mb-6">
-            <div className="small-caps text-muted">// Early-access pricing</div>
-            <div className="small-caps text-whisper text-[10px]">Launch pricing · usage beyond plan is metered · subject to change</div>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-px bg-rule border border-rule">
-            {PRICING.map((tier) => (
-              <div
-                key={tier.name}
-                className={`p-6 space-y-4 ${tier.featured ? 'bg-ink text-paper' : 'bg-paper'}`}
-              >
-                <div className={`small-caps ${tier.featured ? 'text-paper/60' : 'text-muted'}`}>{tier.name}</div>
-                <div className="flex items-baseline gap-1">
-                  <span className="font-display font-bold text-3xl tracking-tight">{tier.price}</span>
-                  {tier.unit && (
-                    <span className={`small-caps text-[11px] ${tier.featured ? 'text-paper/50' : 'text-whisper'}`}>{tier.unit}</span>
-                  )}
-                </div>
-                <ul className="space-y-2">
-                  {tier.lines.map((line) => (
-                    <li key={line} className="flex items-start gap-2.5">
-                      <span className={`mt-1.5 w-1.5 h-1.5 rotate-45 shrink-0 ${tier.featured ? 'bg-paper' : 'bg-ink'}`} />
-                      <span className={`text-sm leading-snug ${tier.featured ? 'text-paper/85' : 'text-muted'}`}>{line}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-px bg-rule border border-rule">
+            <div className="bg-ink text-paper p-6 sm:p-8 space-y-3">
+              <div className="small-caps text-paper/60">// Early access</div>
+              <div className="font-display font-bold text-3xl tracking-tight">Free</div>
+              <p className="text-sm text-paper/85 leading-relaxed">
+                Keys are issued by hand, one per person, and each key is rate-limited. Ask with the form
+                above and we&rsquo;ll email yours.
+              </p>
+            </div>
+            <div className="bg-paper p-6 sm:p-8 space-y-3">
+              <div className="small-caps text-muted">// After early access</div>
+              <div className="font-display font-bold text-3xl tracking-tight text-ink">Paid plans, later</div>
+              <p className="text-sm text-muted leading-relaxed">
+                Their prices will be published here before anything is charged. Early-access users hear
+                first.
+              </p>
+            </div>
           </div>
         </section>
 
@@ -172,10 +150,10 @@ export function Waitlist() {
             <div className="lg:col-span-7 space-y-3">
               <div className="small-caps text-muted">// Honest by design</div>
               <p className="text-base text-muted leading-relaxed max-w-2xl">
-                The signal is drawn from the open news and media record, and every figure carries the
-                date it was retrieved and the method that produced it. We sell measured momentum, not
-                trading alpha and not a prediction. Cross-platform spread is a labelled editorial overlay.
-                See <Link to="/how-it-works" className="text-ink underline underline-offset-4 hover:opacity-70">how it works</Link>.
+                The signal is drawn from the full text of news coverage. Every reading carries the date its
+                measurement window ends and the method that produced it. It is measured momentum, not trading
+                alpha and not a prediction. See{' '}
+                <Link to="/how-it-works" className="text-ink underline underline-offset-4 hover:opacity-70">how it works</Link>.
               </p>
               <p className="font-display text-ink text-lg leading-snug max-w-2xl pt-2">
                 &ldquo;{FIREWALL}&rdquo;
@@ -183,14 +161,14 @@ export function Waitlist() {
             </div>
             <div className="lg:col-span-5">
               <div className="space-y-4">
-                <div className="font-display font-bold text-xl text-ink">Get on the list</div>
+                <div className="font-display font-bold text-xl text-ink">Request a key</div>
                 <WaitlistForm
                   source="api-waitlist-footer"
                   layout="stack"
                   apiWaitlist
-                  submitLabel="Join the API waitlist"
-                  confirmTitle="You're on the waitlist"
-                  confirmBody="We'll email you when early access to the Contextive API opens. No spam."
+                  submitLabel="Request early access"
+                  confirmTitle="Request received"
+                  confirmBody="We issue early-access keys by hand and email each one. Early access is free."
                 />
               </div>
             </div>

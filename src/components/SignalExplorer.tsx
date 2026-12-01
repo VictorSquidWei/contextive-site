@@ -5,15 +5,18 @@ import { CardStudio } from './CardStudio';
 /* Interactive Signal Explorer — the centerpiece of /waitlist.
    Click a measured term and the card animates to its real reading; toggle Compare
    for a head-to-head (the compare() primitive). All numbers are measured, never
-   invented. When VITE_CONTEXTIVE_API_URL is set, the response view fetches the
-   selected term live (falls back to the embedded measured reading on any error). */
+   invented. When VITE_CONTEXTIVE_API_URL and VITE_CONTEXTIVE_API_KEY are both set,
+   the response view fetches the selected term live (falls back to the embedded
+   measured reading on any error, including a 401 or 429). The key is a dedicated
+   public free-tier key: it ships in this bundle, so it is not a secret. The demo
+   key `ctx_demo_key` is refused by the production API, so there is no fallback key. */
 
 const FEATURED = API_DEMO_TERMS.filter((t) => t.featured);
 const bySlug = (s: string) => API_DEMO_TERMS.find((t) => t.slug === s);
 
 const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
 const API_URL = env.VITE_CONTEXTIVE_API_URL;
-const API_KEY = env.VITE_CONTEXTIVE_API_KEY || 'ctx_demo_key';
+const API_KEY = env.VITE_CONTEXTIVE_API_KEY;
 
 const fmtPct = (n: number | null) =>
   n == null ? '—' : `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n)}%`;
@@ -213,7 +216,7 @@ export function SignalExplorer() {
   // Optional live round-trip for the response view when the API is deployed.
   useEffect(() => {
     setLiveJson(null);
-    if (!API_URL || !showJson || mode !== 'explore') return;
+    if (!API_URL || !API_KEY || !showJson || mode !== 'explore') return;
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 6000);
     fetch(`${API_URL.replace(/\/$/, '')}/v1/terms/${current.slug}`, {
@@ -241,7 +244,7 @@ export function SignalExplorer() {
         <div>
           <div className="small-caps text-muted">// Explore the measured signal</div>
           <h2 className="font-display font-bold text-2xl sm:text-3xl lg:text-4xl leading-tight text-balance mt-2">
-            Pick a phrase. Watch it move.
+            Pick a phrase. See how it moved.
           </h2>
         </div>
         {/* mode toggle */}
