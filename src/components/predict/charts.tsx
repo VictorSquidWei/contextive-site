@@ -23,7 +23,7 @@ import {
 } from 'lightweight-charts';
 import { fmtPrice, toSec } from './format';
 import { type Bar, type Horizon, type HistoryRow, type Prediction } from './types';
-import { ascUnique, buildForwardPath, forwardTime, initialFit, pastCalls, isUserRangeChange, nextFit, STEP, type FitState, type LogicalRange } from './logic';
+import { ascUnique, bandAt, buildForwardPath, forwardTime, initialFit, interpAt, pastCalls, isUserRangeChange, nextFit, rangeFrom, STEP, type ChartRange, type FitState, type LogicalRange, type Readout } from './logic';
 
 type CanvasRenderingTarget2D = Parameters<IPrimitivePaneRenderer['draw']>[0];
 
@@ -84,12 +84,20 @@ class BandPrimitive implements ISeriesPrimitive<Time> {
     this.data = d;
     this.param?.requestUpdate();
   }
-  // Keep the whole band on screen: the price scale autoscales to include it.
+  points() {
+    return this.data;
+  }
+  // Keep the band on screen: the price scale autoscales to include it.
+  // Only the visible part counts, so zooming to 12h or 24h rescales to what is on screen.
   autoscaleInfo() {
     if (!this.data.length) return null;
+    const vr = this.param?.chart.timeScale().getVisibleRange();
+    const from = vr ? (vr.from as number) : -Infinity;
+    const to = vr ? (vr.to as number) : Infinity;
     let minValue = Infinity;
     let maxValue = -Infinity;
     for (const d of this.data) {
+      if (d.time < from - STEP || d.time > to + STEP) continue;
       if (d.lo < minValue) minValue = d.lo;
       if (d.hi > maxValue) maxValue = d.hi;
     }
@@ -144,6 +152,9 @@ function baseChart(el: HTMLElement): IChartApi {
   el.querySelector('a[href*="tradingview"]')?.setAttribute('aria-label', 'TradingView (chart library)');
   return chart;
 }
+
+/** Series data as plain {time, value?} points (times are UTC seconds throughout). */
+const pts = (d: readonly (LineData<Time> | WhitespaceData<Time>)[]) => d as unknown as { time: number; value?: number }[];
 
 const PRICE_FORMAT = { type: 'custom' as const, formatter: (p: number) => fmtPrice(p, 4), minMove: 1e-12 };
 
@@ -222,6 +233,9 @@ function useViewport(
 }
 
 // ── Main chart: actual price + selected-horizon bands + forward path ──────────
+/** One component for the inline chart and the full-screen overlay. `range` sets the visible
+ *  window ('auto' = the inline default), `allPaths` draws the forward path through every
+ *  horizon (the selected one stays highlighted), `onHover` receives the crosshair readout. */
 export function MainChart({
   bars,
   history,
@@ -229,6 +243,9 @@ export function MainChart({
   horizon,
   livePrice,
   reducedMotion,
+  range = 'auto',
+  allPaths = false,
+  onHover,
 }: {
   bars: Bar[];
   history: HistoryRow[] | null;
@@ -236,6 +253,9 @@ export function MainChart({
   horizon: Horizon;
   livePrice: number | null;
   reducedMotion: boolean;
+  range?: ChartRange;
+  allPaths?: boolean;
+  onHover?: (r: Readout | null) => void;
 }) {
   const el = useRef<HTMLDivElement>(null);
   const api = useRef<{
@@ -261,13 +281,14 @@ export function MainChart({
   const roomyRef = useRef(roomy);
   roomyRef.current = roomy;
   const fitSrc = useRef<{ t0: number; anchorT: number; endT: number } | null>(null);
-  // Phones get the last 24h plus the forward path; wider screens the full 72h.
+  // The chosen range (auto: phones get the last 24h plus the forward path, wider
+  // screens the full 72h).
   const applyFit = () => {
     const a = api.current;
     const src = fitSrc.current;
     if (!a || !src) return;
     const wide = (el.current?.clientWidth ?? 0) >= 640;
-    const fromT = wide ? src.t0 : Math.max(src.t0, src.anchorT - 24 * 3600);
+    const fromT = rangeFrom(range, src.t0, src.anchorT, wide);
     vp.programmatic(() => a.chart.timeScale().setVisibleRange({ from: fromT as UTCTimestamp, to: src.endT as UTCTimestamp }));
   };
   const markSrc = useRef<{ preds: Prediction[]; anchorT: number; horizon: Horizon } | null>(null);
@@ -345,6 +366,34 @@ export function MainChart({
     };
   }, [reducedMotion]);
 
+  // Crosshair readout: actual from the hovered bar; the call and band are read the way they
+  // are drawn (interpolated between points), past calls first, then the forward path.
+  const hoverRef = useRef(onHover);
+  hoverRef.current = onHover;
+  useEffect(() => {
+    const a = api.current;
+    if (!a) return;
+    const onMove = (param: { time?: Time; point?: { x: number; y: number } }) => {
+      const cb = hoverRef.current;
+      if (!cb) return;
+      if (param.time == null || !param.point) return cb(null);
+      const t = param.time as number;
+      const act = a.actual.data();
+      const lastT = act.length ? (act[act.length - 1].time as number) : -Infinity;
+      const actual = t <= lastT ? interpAt(pts(act), t) : null;
+      const past = interpAt(pts(a.past.data()), t);
+      const fwd = interpAt(pts(a.fwd.data()), t);
+      const kind = past != null && (fwd == null || t < (a.fwdBand.points()[0]?.time ?? Infinity)) ? 'past' : fwd != null ? 'forecast' : null;
+      const call = kind === 'past' ? past : kind === 'forecast' ? fwd : null;
+      const band = kind === 'past' ? bandAt(a.pastBand.points(), t) : kind === 'forecast' ? bandAt(a.fwdBand.points(), t) : null;
+      cb({ time: t, actual, call, band, kind });
+    };
+    a.chart.subscribeCrosshairMove(onMove);
+    return () => {
+      a.chart.unsubscribeCrosshairMove(onMove);
+    };
+  }, [gen]);
+
   // Data (bars, history, forward path) — rebuilt when inputs or the horizon change.
   useEffect(() => {
     const a = api.current;
@@ -365,17 +414,17 @@ export function MainChart({
     a.pastBand.setData(hist.map((r) => ({ time: r.ts, lo: r.band_lo, hi: r.band_hi })).sort((x, y) => x.time - y.time));
 
     // Forward path: from the last bar through each horizon up to the selected one.
-    const { points, band, preds } = buildForwardPath(predictions, horizon, anchorT, lastBar.current?.value);
+    const { points, band, preds } = buildForwardPath(predictions, allPaths ? '24h' : horizon, anchorT, lastBar.current?.value);
     a.fwd.setData(points.map((p) => (p.value == null ? { time: p.time as UTCTimestamp } : { time: p.time as UTCTimestamp, value: p.value })) as (LineData<Time> | WhitespaceData<Time>)[]);
     a.fwdBand.setData(band);
     markSrc.current = { preds, anchorT, horizon };
     paintMarks();
     vp.sync(); // range shifts caused by new data are ours, not the user's
-    const f = nextFit(fit.current, `${gen}|${horizon}`, line.length > 0);
+    const f = nextFit(fit.current, `${gen}|${horizon}|${range}|${allPaths}`, line.length > 0);
     fit.current = f.state;
     fitSrc.current = { t0, anchorT, endT: band.length ? band[band.length - 1].time + STEP * 2 : anchorT + STEP * 2 };
     if (f.fit) applyFit();
-  }, [bars, history, predictions, horizon, gen]);
+  }, [bars, history, predictions, horizon, gen, range, allPaths]);
 
   // A resize across the breakpoint relabels the markers and, unless the user has zoomed
   // or panned, re-applies the default window for the new width. It must not rewrite the
