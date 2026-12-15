@@ -1146,7 +1146,12 @@ export default function PredictPage() {
   const fullBtn = useRef<HTMLButtonElement>(null);
   const wasFull = useRef(full);
   const openFull = () => navigate({ pathname: location.pathname, search, hash: CHART_HASH }, { state: { pdChart: true } });
+  // One close per open: a double-click or repeated Esc before the history update renders
+  // must not step back twice and leave /predict.
+  const closing = useRef(false);
   const closeFull = () => {
+    if (closing.current) return;
+    closing.current = true;
     // Opened from this page: step back so Back doesn't reopen it. Opened from a link: drop the hash.
     if ((location.state as { pdChart?: boolean } | null)?.pdChart) navigate(-1);
     else navigate({ pathname: location.pathname, search, hash: '' }, { replace: true });
@@ -1154,6 +1159,7 @@ export default function PredictPage() {
   useEffect(() => {
     if (wasFull.current && !full) fullBtn.current?.focus();
     wasFull.current = full;
+    closing.current = false;
   }, [full]);
 
   useEffect(() => {
