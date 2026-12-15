@@ -95,3 +95,18 @@ export function bestHorizon(rows: BacktestHorizon[] | undefined): Horizon | null
   if (!beats.length) return null;
   return [...beats].sort((a, b) => (b.model_auc ?? 0) - (a.model_auc ?? 0))[0].horizon;
 }
+
+/** Viewport policy for the charts: fit on a new chart instance or horizon, keep
+ *  following new data while the user hasn't zoomed or panned, and leave their range
+ *  alone once they have (until the horizon or instance changes). */
+export interface FitState {
+  key: string | null;
+  userAdjusted: boolean;
+}
+export const initialFit: FitState = { key: null, userAdjusted: false };
+
+export function nextFit(s: FitState, key: string, hasData: boolean): { fit: boolean; state: FitState } {
+  if (!hasData) return { fit: false, state: s };
+  if (key !== s.key) return { fit: true, state: { key, userAdjusted: false } };
+  return { fit: !s.userAdjusted, state: s };
+}

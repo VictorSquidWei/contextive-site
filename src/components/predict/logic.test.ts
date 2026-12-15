@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ascUnique, bestHorizon, buildForwardPath, mergeHistory, MIN_TEST_N, STEP } from './logic';
+import { ascUnique, bestHorizon, buildForwardPath, initialFit, mergeHistory, MIN_TEST_N, nextFit, STEP } from './logic';
 import { fmtPrice, priceParts } from './format';
 import type { BacktestHorizon, HistoryRow, Horizon, Prediction } from './types';
 
@@ -140,5 +140,28 @@ describe('priceParts / fmtPrice', () => {
     expect(fmtPrice(0)).toBe('0');
     expect(fmtPrice(null)).toBe('—');
     expect(fmtPrice(-0.00000346)).toBe('−0.0₅3460');
+  });
+});
+
+describe('nextFit (chart viewport policy)', () => {
+  it('waits for data, then fits on the first load', () => {
+    expect(nextFit(initialFit, '1|6h', false)).toEqual({ fit: false, state: initialFit });
+    expect(nextFit(initialFit, '1|6h', true)).toEqual({ fit: true, state: { key: '1|6h', userAdjusted: false } });
+  });
+
+  it('keeps refitting on later polls while the user has not zoomed (newer rows stay in view)', () => {
+    const s = { key: '1|6h', userAdjusted: false };
+    expect(nextFit(s, '1|6h', true).fit).toBe(true);
+  });
+
+  it('keeps the user range on later polls once they zoomed or panned', () => {
+    const s = { key: '1|6h', userAdjusted: true };
+    expect(nextFit(s, '1|6h', true)).toEqual({ fit: false, state: s });
+  });
+
+  it('refits and clears the user flag on a new horizon or chart instance', () => {
+    const s = { key: '1|6h', userAdjusted: true };
+    expect(nextFit(s, '1|12h', true)).toEqual({ fit: true, state: { key: '1|12h', userAdjusted: false } });
+    expect(nextFit(s, '2|6h', true)).toEqual({ fit: true, state: { key: '2|6h', userAdjusted: false } });
   });
 });

@@ -1,7 +1,7 @@
 // lightweight-charts (TradingView, Apache-2.0) wrappers for /predict.
 // Monochrome on the dark terminal tokens; bands are drawn by a small series primitive.
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MutableRefObject, type RefObject } from 'react';
 import {
   createChart,
   createSeriesMarkers,
@@ -23,7 +23,7 @@ import {
 } from 'lightweight-charts';
 import { fmtPrice, toSec } from './format';
 import { type Bar, type Horizon, type HistoryRow, type Prediction } from './types';
-import { ascUnique, buildForwardPath, forwardTime, STEP } from './logic';
+import { ascUnique, buildForwardPath, forwardTime, initialFit, nextFit, STEP, type FitState } from './logic';
 
 type CanvasRenderingTarget2D = Parameters<IPrimitivePaneRenderer['draw']>[0];
 
@@ -144,6 +144,20 @@ function baseChart(el: HTMLElement): IChartApi {
 
 const PRICE_FORMAT = { type: 'custom' as const, formatter: (p: number) => fmtPrice(p, 4), minMove: 1e-12 };
 
+/** Marks the viewport as user-adjusted on any direct zoom/pan gesture on the chart. */
+function useUserAdjust(el: RefObject<HTMLDivElement>, fit: MutableRefObject<FitState>) {
+  useEffect(() => {
+    const node = el.current;
+    if (!node) return;
+    const mark = () => {
+      if (fit.current.key != null) fit.current = { ...fit.current, userAdjusted: true };
+    };
+    const evs = ['wheel', 'pointerdown', 'touchstart'] as const;
+    evs.forEach((e) => node.addEventListener(e, mark, { passive: true }));
+    return () => evs.forEach((e) => node.removeEventListener(e, mark));
+  }, [el, fit]);
+}
+
 // ── Main chart: actual price + selected-horizon bands + forward path ──────────
 export function MainChart({
   bars,
@@ -174,8 +188,10 @@ export function MainChart({
   // Bumped whenever a chart instance is (re)created, so the data effects re-run against
   // the new instance (StrictMode remounts, reduced-motion toggles).
   const [gen, setGen] = useState(0);
-  // The visible range is set once per chart instance and horizon, not on every poll.
-  const rangeKey = useRef<string | null>(null);
+  // Visible range: set on a new instance or horizon, follow new data until the user
+  // zooms or pans, then keep their range (see nextFit).
+  const fit = useRef<FitState>(initialFit);
+  useUserAdjust(el, fit);
 
   useEffect(() => {
     if (!el.current) return;
@@ -258,9 +274,9 @@ export function MainChart({
       )
     );
     // Phones get the last 24h plus the forward path; wider screens the full 72h.
-    const key = `${gen}|${horizon}`;
-    if (!line.length || rangeKey.current === key) return;
-    rangeKey.current = key;
+    const f = nextFit(fit.current, `${gen}|${horizon}`, line.length > 0);
+    fit.current = f.state;
+    if (!f.fit) return;
     const wide = (el.current?.clientWidth ?? 0) >= 640;
     const endT = band.length ? band[band.length - 1].time + STEP * 2 : anchorT + STEP * 2;
     const fromT = wide ? t0 : Math.max(t0, anchorT - 24 * 3600);
@@ -297,7 +313,8 @@ export function TrackRecordChart({ rows, resetKey }: { rows: HistoryRow[]; reset
     marks: ISeriesMarkersPluginApi<Time>;
   } | null>(null);
   const [gen, setGen] = useState(0);
-  const fitKey = useRef<string | null>(null);
+  const fit = useRef<FitState>(initialFit);
+  useUserAdjust(el, fit);
 
   useEffect(() => {
     if (!el.current) return;
@@ -353,12 +370,11 @@ export function TrackRecordChart({ rows, resetKey }: { rows: HistoryRow[]; reset
           })
         )
     );
-    // Fit once per chart instance and horizon; later polls keep the user's zoom.
-    const key = `${gen}|${resetKey ?? ''}`;
-    if (done.length && fitKey.current !== key) {
-      fitKey.current = key;
-      a.chart.timeScale().fitContent();
-    }
+    // Refit after each update (so newer results stay in view) unless the user has
+    // zoomed or panned since the last instance/horizon change.
+    const f = nextFit(fit.current, `${gen}|${resetKey ?? ''}`, done.length > 0);
+    fit.current = f.state;
+    if (f.fit) a.chart.timeScale().fitContent();
   }, [rows, gen, resetKey]);
 
   return <div ref={el} className="w-full h-full" />;
