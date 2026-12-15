@@ -4,7 +4,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { BINANCE_REST, BINANCE_WS, POLL_MS } from './config';
 
-export type PriceSource = 'websocket' | 'rest' | 'sample' | 'none';
+/** websocket: trade stream · rest-seed: one REST read while the stream connects ·
+ *  rest: REST polling fallback while the stream is down · sample: simulated · none: no price yet */
+export type PriceSource = 'websocket' | 'rest-seed' | 'rest' | 'sample' | 'none';
 
 export interface LiveTick {
   price: number | null;
@@ -84,6 +86,20 @@ export function useLivePrice(mode: 'live' | 'sample' | 'off', samplePrice: numbe
     let retryId: ReturnType<typeof setTimeout> | null = null;
     let watchdog: ReturnType<typeof setTimeout> | null = null;
     let attempts = 0;
+    let gotStream = false; // a stream tick always beats the REST seed
+
+    // Seed the price at once from REST so the header doesn't wait for the first stream
+    // trade (often several seconds). Dropped if the stream answers first.
+    (async () => {
+      try {
+        const r = await fetch(BINANCE_REST);
+        if (!r.ok) return;
+        const j = (await r.json()) as { price?: string };
+        if (!cancelled && !gotStream && j.price) push(Number(j.price), 'rest-seed');
+      } catch {
+        /* the stream or the REST fallback will cover it */
+      }
+    })();
 
     const startRest = () => {
       if (restId || cancelled) return;
@@ -126,6 +142,7 @@ export function useLivePrice(mode: 'live' | 'sample' | 'off', samplePrice: numbe
           const m = JSON.parse(ev.data as string) as { p?: string; c?: string };
           const v = Number(m.p ?? m.c);
           if (Number.isFinite(v)) {
+            gotStream = true;
             stopRest();
             armWatchdog();
             push(v, 'websocket');

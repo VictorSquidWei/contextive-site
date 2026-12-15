@@ -142,3 +142,19 @@ export function isUserRangeChange(a: {
   if (a.gestureAt == null || a.now - a.gestureAt > GESTURE_WINDOW_MS) return false;
   return rangeMoved(a.expected, a.next);
 }
+
+/** Status-bar label for where the displayed price comes from. */
+export function priceSourceLabel(source: 'websocket' | 'rest-seed' | 'rest' | 'sample' | 'none', mode: 'live' | 'sample' | 'connecting'): string {
+  switch (source) {
+    case 'websocket':
+      return 'Binance · stream';
+    case 'rest-seed':
+      return 'Binance · REST · stream connecting…';
+    case 'rest':
+      return 'Binance · 5s poll';
+    case 'sample':
+      return 'Simulated ticks';
+    default:
+      return mode === 'sample' ? 'Simulated ticks' : 'Binance · connecting…';
+  }
+}
