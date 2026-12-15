@@ -582,26 +582,19 @@ function ChartLegend({ horizon, sel, stub, backup = null, backupOf, stubOf, draw
         </span>
       </div>
       {readout && (
-        // Fixed height (two lines on narrow screens, one on wide): the crosshair readout
-        // must never resize the legend, or the chart moves under the pointer.
-        <div className={`mt-1.5 ${READOUT_SLOT}`} aria-live="off">
-          {hover ? (
-            <ReadoutLine r={hover} horizon={horizon} stub={stub} backupOf={backupOf} stubOf={stubOf} />
-          ) : (
-            sel && (
-              <span className={`tabular-nums ${stub ? 'text-muted' : 'text-ink'}`}>
-                {horizon} → <Px value={sel.pred_price} /> at {fmtClock(sel.target_time)}
-              </span>
-            )
-          )}
-        </div>
+        <ReadoutSlot className="mt-1.5" horizon={horizon} price={sel?.pred_price ?? hover?.actual ?? hover?.call} idle={
+          sel && (
+            <span className={`tabular-nums ${stub ? 'text-muted' : 'text-ink'}`}>
+              {horizon} → <Px value={sel.pred_price} /> at {fmtClock(sel.target_time)}
+            </span>
+          )
+        }>
+          {hover && <ReadoutLine r={hover} horizon={horizon} stub={stub} backupOf={backupOf} stubOf={stubOf} />}
+        </ReadoutSlot>
       )}
     </div>
   );
 }
-
-/** Readout slot: a fixed box, so hovering never changes the layout around the chart. */
-const READOUT_SLOT = 'h-8 lg:h-4 leading-4 overflow-hidden';
 
 // ── Chart readout + full-screen chart ────────────────────────────────────────
 const fmtWhen = (t: number) =>
@@ -628,6 +621,22 @@ function ReadoutLine({ r, horizon, stub, backupOf, stubOf }: { r: Readout; horiz
       )}
       {r.band && <span>Band <span className="text-ink">{fmtPriceRange(r.band.lo, r.band.hi)}</span></span>}
     </span>
+  );
+}
+
+/** Crosshair readout box. Its height is the larger of the idle line and the longest
+ *  readout this width can show (all fields, the longest call label), drawn invisibly in the
+ *  same grid cell, so hovering never resizes it (the chart doesn't move under the pointer)
+ *  and nothing is clipped. */
+function ReadoutSlot({ horizon, price, idle, children, className = '' }: { horizon: Horizon; price: number | null | undefined; idle: ReactNode; children: ReactNode; className?: string }) {
+  const p = price != null && Number.isFinite(price) && price > 0 ? price : 3.4567e-6;
+  const longest: Readout = { time: 0, actual: p, call: p, band: { lo: p * 0.97, hi: p * 1.03 }, kind: 'forecast', fwdHorizon: '12h' };
+  return (
+    <div className={`grid leading-4 ${className}`} aria-live="off">
+      <div aria-hidden className="invisible [grid-area:1/1]">{idle}</div>
+      <div aria-hidden className="invisible [grid-area:1/1]"><ReadoutLine r={longest} horizon={horizon} stub stubOf={() => true} /></div>
+      <div className="[grid-area:1/1] min-w-0">{children ?? idle}</div>
+    </div>
   );
 }
 
@@ -780,10 +789,7 @@ function ChartOverlay({
           </div>
         </div>
         <div className="px-3 sm:px-4 py-1.5 border-b border-ink/10 font-mono text-[11px] text-muted" aria-live="off">
-          <div className="h-12 min-[360px]:h-8 sm:h-4 leading-4 overflow-hidden">
-          {hover ? (
-            <ReadoutLine r={hover} horizon={horizon} stub={stub} backupOf={backupOf} stubOf={stubOf} />
-          ) : (
+          <ReadoutSlot horizon={horizon} price={tick.price ?? d.live?.price.last} idle={
             <span className="tabular-nums">
               Live <Px value={tick.price ?? d.live?.price.last} className="text-ink" />
               {sel && (
@@ -794,8 +800,9 @@ function ChartOverlay({
               )}
               <span className="hidden sm:inline ml-3">· hover or drag for values · Esc closes</span>
             </span>
-          )}
-          </div>
+          }>
+            {hover && <ReadoutLine r={hover} horizon={horizon} stub={stub} backupOf={backupOf} stubOf={stubOf} />}
+          </ReadoutSlot>
         </div>
         <div className="flex-1 min-h-0 p-1">
           {d.bars && d.bars.length ? (
