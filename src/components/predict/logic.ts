@@ -2,7 +2,7 @@
 // unit-tested (see logic.test.ts).
 
 import { HORIZON_HOURS, type BacktestHorizon, type HistoryRow, type Horizon, type Prediction } from './types';
-import { toSec } from './format';
+import { fmtCountdown, toSec } from './format';
 
 export const STEP = 1800; // 30m grid, seconds
 
@@ -61,7 +61,9 @@ export function buildForwardPath(
   }
   const end = band[band.length - 1].time + STEP * 2;
   for (let t = anchorT - (anchorT % STEP) + STEP; t <= end; t += STEP) points.push({ time: t });
-  return { points: ascUnique(points), band, preds };
+  // Band in time order like the line (crossing or clamped target times), so bandAt /
+  // bandExtent can search it; on equal times the later horizon wins, as for the line.
+  return { points: ascUnique(points), band: ascUnique(band), preds };
 }
 
 export const forwardTime = (p: Prediction, anchorT: number) => Math.max(toSec(p.target_time), anchorT + 60);
@@ -176,4 +178,313 @@ export function pastCalls<T extends { target_time: string; pred_price: number }>
   return rows
     .map((r) => ({ ...r, ts: toSec(r.target_time) }))
     .filter((r) => r.ts >= t0 && r.ts <= anchorT && Number.isFinite(r.pred_price));
+}
+
+// ── Reading a call at a glance ───────────────────────────────────────────────
+
+/** P(up) within this distance of 0.5 reads as "50/50": no directional call. */
+export const FLAT_EPS = 0.005;
+/** P(up) at least this far from 0.5 reads as a firm call rather than a lean. */
+export const FIRM_EPS = 0.1;
+
+export type Lean = { dir: 1 | -1 | 0; firm: boolean };
+
+/** Direction and strength of a call from its P(up). Non-finite input is "no call". */
+export function callLean(pUp: number | null | undefined): Lean {
+  if (pUp == null || !Number.isFinite(pUp)) return { dir: 0, firm: false };
+  const d = pUp - 0.5;
+  if (Math.abs(d) < FLAT_EPS) return { dir: 0, firm: false };
+  return { dir: d > 0 ? 1 : -1, firm: Math.abs(d) >= FIRM_EPS };
+}
+
+/** Two-to-four word reading of one horizon's call, e.g. "Leans up". A placeholder
+ *  (stub) model never gets a directional reading, whatever its numbers say. */
+export function callSummary(pUp: number | null | undefined, stub: boolean): string {
+  if (stub) return 'Placeholder · no real call';
+  if (pUp == null || !Number.isFinite(pUp)) return 'No call yet';
+  const l = callLean(pUp);
+  if (l.dir === 0) return '50/50 · no lean';
+  const word = l.dir > 0 ? 'up' : 'down';
+  return l.firm ? `Calls ${word}` : `Leans ${word}`;
+}
+
+/** Diverging P(up) bar geometry, in percent of the track: a bar grows from the 50% centre
+ *  toward 100% (up) or 0% (down), so a 50/50 call draws nothing. */
+export function leanBar(pUp: number | null | undefined): { left: number; width: number } {
+  if (pUp == null || !Number.isFinite(pUp)) return { left: 50, width: 0 };
+  const p = Math.max(0, Math.min(1, pUp)) * 100;
+  return p >= 50 ? { left: 50, width: p - 50 } : { left: p, width: 50 - p };
+}
+
+/** Milliseconds until the next unresolved call's target time (the next row that will be
+ *  scored), or null when none is pending. Used to say what an empty track record waits on. */
+export function nextResolutionIn(rows: { target_time: string; actual_price: number | null }[] | null | undefined, now: number): number | null {
+  let best: number | null = null;
+  for (const r of rows ?? []) {
+    if (r.actual_price != null) continue;
+    const t = Date.parse(r.target_time);
+    if (!Number.isFinite(t)) continue;
+    const ms = t - now;
+    if (ms > 0 && (best == null || ms < best)) best = ms;
+  }
+  return best;
+}
+
+/** Unscored calls: how many are already due (target time passed, waiting to be scored) and
+ *  how long until the next one comes due. */
+export function unscoredStatus(rows: { target_time: string; actual_price: number | null }[] | null | undefined, now: number): { due: number; nextMs: number | null } {
+  let due = 0;
+  for (const r of rows ?? []) {
+    if (r.actual_price != null) continue;
+    const t = Date.parse(r.target_time);
+    if (Number.isFinite(t) && t <= now) due += 1;
+  }
+  return { due, nextMs: nextResolutionIn(rows, now) };
+}
+
+/** What a horizon's empty track record is waiting for, in one line. */
+export function emptyTrackText(
+  rows: { target_time: string; actual_price: number | null }[] | null | undefined,
+  now: number,
+  h: string,
+  failed: boolean
+): string {
+  if (!rows) return failed ? 'History unavailable · retrying' : 'Loading history';
+  const { due, nextMs } = unscoredStatus(rows, now);
+  if (due > 0) return `${due} ${h} call${due === 1 ? '' : 's'} due · waiting to be scored`;
+  if (nextMs != null) return `No ${h} call scored yet · first scores in ${fmtCountdown(nextMs)}`;
+  return `No ${h} calls logged yet`;
+}
+
+// ── Model status ─────────────────────────────────────────────────────────────
+export type ModelChipKind = 'stub' | 'none' | 'fallback' | 'unknown';
+
+/** Known /live fallback_reason values → a plain-language cause. */
+export const FALLBACK_REASONS: Record<string, string> = {
+  tinker_unavailable: 'Primary model service unavailable',
+  tinker_timeout: 'Primary model timed out',
+  breaker_open: 'Primary model paused after repeated failures',
+  llm_error: 'Primary model error',
+};
+
+/** One line for the backup tooltip's cause. Known reasons get friendly text; unknown
+ *  ones are shown humanised ("new_reason" → "Primary model unavailable (new reason)");
+ *  a missing reason falls back to a generic line. */
+export function fallbackReasonText(reason: string | null | undefined): string {
+  const key = (reason ?? '').trim().toLowerCase();
+  if (FALLBACK_REASONS[key]) return FALLBACK_REASONS[key];
+  const raw = key.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return raw ? `Primary model unavailable (${raw})` : 'Primary model unavailable';
+}
+
+/** Tooltip for placeholder calls. Names no model: no model made them. */
+export const PLACEHOLDER_TITLE = 'Prediction models unavailable; placeholder values shown, not a forecast.';
+
+type Provenance = { model_status?: string | null; fallback_reason?: string | null; is_stub?: boolean | null };
+
+/** Snapshot-level provenance: the /live status string, or the snapshot itself (so its
+ *  fallback_reason counts too). */
+export type LiveProvenance = string | Provenance | null | undefined;
+const snapOf = (live: LiveProvenance): Provenance => (live != null && typeof live === 'object' ? live : { model_status: live });
+const isGbmError = (reason: string | null | undefined) => (reason ?? '').trim().toLowerCase() === 'gbm_error';
+
+/** Whether the placeholder served a call: the snapshot is a stub, the row is flagged
+ *  is_stub / model_status "stub", or the serve chain fell through the GBM too
+ *  (fallback_reason "gbm_error": LLM → GBM → stub). A row without its own reason
+ *  inherits a snapshot-level gbm_error unless it says it came from the live model.
+ *  Such calls are never a forecast, a badge candidate or part of model accuracy. */
+export function isPlaceholderCall(p: Provenance | null | undefined, live: LiveProvenance): boolean {
+  const snap = snapOf(live);
+  if (snap.model_status === 'stub') return true;
+  if (!p) return false;
+  if (p.is_stub === true || p.model_status === 'stub' || isGbmError(p.fallback_reason)) return true;
+  if (p.fallback_reason) return false;
+  const own = p.model_status ?? '';
+  return (own === '' || own === 'fallback') && snap.model_status === 'fallback' && isGbmError(snap.fallback_reason);
+}
+
+/** Status-bar chip for the model behind the current calls. `live` (the primary model)
+ *  and a missing status get no chip; anything unrecognised gets a neutral
+ *  "status unknown" chip rather than passing as the primary model. */
+export function modelChip(
+  status: string | null | undefined,
+  reason?: string | null,
+  version?: string | null
+): { kind: ModelChipKind; text: string; short: string; title: string } | null {
+  if (status == null || status === '' || status === 'live') return null;
+  if (status === 'stub') return { kind: 'stub', text: 'Model: placeholder', short: 'Placeholder', title: PLACEHOLDER_TITLE };
+  if (status === 'none') return { kind: 'none', text: 'Model: no calls yet', short: 'No calls yet', title: 'No model has made a call yet' };
+  // gbm_error: the backup failed too, so the placeholder served it; never call it a backup.
+  if (status === 'fallback' && (reason ?? '').trim().toLowerCase() === 'gbm_error') return modelChip('stub');
+  if (status === 'fallback') {
+    const title = [
+      `${fallbackReasonText(reason)}; price-only backup model in use.`,
+      version ? `Model: ${version}` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    return { kind: 'fallback', text: 'Model: backup (price-only)', short: 'Backup model', title };
+  }
+  return { kind: 'unknown', text: 'Model: status unknown', short: 'Model: unknown', title: `The prediction service reported an unrecognised model status (${status})` };
+}
+
+/** The status the chip should show. Rows can report their own fallback while the
+ *  snapshot still says `live` (or nothing); then the chip says backup, not primary. */
+export function effectiveModelStatus(
+  status: string | null | undefined,
+  rows: Provenance[] | null | undefined,
+  reason?: string | null
+): string | null | undefined {
+  if (status === 'stub' || status === 'none') return status;
+  // Any placeholder row (the whole serve chain failed) wins over backup and live.
+  const snap = { model_status: status, fallback_reason: reason };
+  if ((rows ?? []).some((r) => isPlaceholderCall(r, snap))) return 'stub';
+  if (status === 'fallback') return status;
+  const known = status == null || status === '' || status === 'live';
+  if (known && (rows ?? []).some((r) => isFallbackCall(r, status))) return 'fallback';
+  return status;
+}
+
+/** Whether a call came from the price-only backup. A row's own provenance wins;
+ *  otherwise it inherits the snapshot-level status. */
+export function isFallbackCall(p: Provenance | null | undefined, live: LiveProvenance): boolean {
+  if (!p || isPlaceholderCall(p, live)) return false;
+  const liveStatus = snapOf(live).model_status;
+  if (p.model_status != null && p.model_status !== '') return p.model_status === 'fallback';
+  if (p.fallback_reason) return true;
+  return liveStatus === 'fallback';
+}
+
+// ── Chart range, crosshair readout, full-screen state ────────────────────────
+
+export type ChartRange = 'auto' | '12h' | '24h' | '3d';
+export const CHART_RANGES: Exclude<ChartRange, 'auto'>[] = ['12h', '24h', '3d'];
+const RANGE_S: Record<Exclude<ChartRange, 'auto'>, number> = { '12h': 12 * 3600, '24h': 24 * 3600, '3d': 72 * 3600 };
+
+/** Left edge of the visible window. "auto" keeps the inline chart's default: all loaded bars
+ *  on wide screens, the last 24h on phones. Never earlier than the first bar. */
+export function rangeFrom(range: ChartRange, t0: number, anchorT: number, wide: boolean): number {
+  if (range === 'auto') return wide ? t0 : Math.max(t0, anchorT - RANGE_S['24h']);
+  return Math.max(t0, anchorT - RANGE_S[range]);
+}
+
+/** Linear interpolation on a time-sorted series, matching how the line is drawn between
+ *  points. Null outside the series' span (the line isn't drawn there). */
+export function interpAt(pts: { time: number; value?: number }[], t: number): number | null {
+  const v = pts.filter((p): p is { time: number; value: number } => typeof p.value === 'number' && Number.isFinite(p.value));
+  if (!v.length || t < v[0].time || t > v[v.length - 1].time) return null;
+  let lo = 0;
+  let hi = v.length - 1;
+  while (hi - lo > 1) {
+    const m = (lo + hi) >> 1;
+    if (v[m].time <= t) lo = m;
+    else hi = m;
+  }
+  const a = v[lo];
+  const b = v[hi];
+  if (t === a.time || a.time === b.time) return a.value;
+  if (t === b.time) return b.value;
+  return a.value + ((b.value - a.value) * (t - a.time)) / (b.time - a.time);
+}
+
+/** Band edges at time t, interpolated the same way as the drawn band. */
+export function bandAt(band: { time: number; lo: number; hi: number }[], t: number): { lo: number; hi: number } | null {
+  const lo = interpAt(band.map((b) => ({ time: b.time, value: b.lo })), t);
+  const hi = interpAt(band.map((b) => ({ time: b.time, value: b.hi })), t);
+  return lo == null || hi == null ? null : { lo, hi };
+}
+
+/** What the crosshair is over. `kind` says whether the call value is a past call (already
+ *  due) or the forward path, so the readout can label it. */
+export interface Readout {
+  time: number;
+  actual: number | null;
+  call: number | null;
+  band: { lo: number; hi: number } | null;
+  kind: 'past' | 'forecast' | null;
+  /** Forecasts: the horizon whose segment of the forward path is under the crosshair
+   *  (each horizon's call can come from a different model). */
+  fwdHorizon?: Horizon | null;
+  /** Past calls: the hovered segment comes from a placeholder row, not a model. */
+  pastStub?: boolean;
+}
+
+/** The forward-path segment at time t ends at the first drawn point at or after t. Points
+ *  are ordered by time the way the line is (stable sort; on equal times the later horizon
+ *  is the one drawn, as in ascUnique), so overdue or crossing horizons resolve the same. */
+export function segmentHorizon(marks: { horizon: Horizon; time: number }[], t: number): Horizon | null {
+  const sorted = [...marks].sort((a, b) => a.time - b.time);
+  for (let i = 0; i < sorted.length; i++) {
+    if (sorted[i].time < t) continue;
+    let j = i;
+    while (j + 1 < sorted.length && sorted[j + 1].time === sorted[i].time) j++;
+    return sorted[j].horizon;
+  }
+  return null;
+}
+
+/** The full-screen chart is open when the URL hash is #chart (so a shared link opens it
+ *  and browser back closes it). */
+export const CHART_HASH = '#chart';
+export const isChartHash = (hash: string | null | undefined) => (hash ?? '').toLowerCase() === CHART_HASH;
+
+/** Price extent of a band over the visible time range [from, to]: the points inside it plus
+ *  the band interpolated at both edges, so sparse bands (forward points hours apart) still
+ *  count where they cross the view's edges, exactly as the renderer draws them. */
+export function bandExtent(band: { time: number; lo: number; hi: number }[], from: number, to: number): { minValue: number; maxValue: number } | null {
+  let minValue = Infinity;
+  let maxValue = -Infinity;
+  const take = (lo: number, hi: number) => {
+    if (lo < minValue) minValue = lo;
+    if (hi > maxValue) maxValue = hi;
+  };
+  for (const d of band) if (d.time >= from && d.time <= to) take(d.lo, d.hi);
+  for (const t of [from, to]) {
+    if (!Number.isFinite(t)) continue;
+    const e = bandAt(band, t);
+    if (e) take(e.lo, e.hi);
+  }
+  return Number.isFinite(minValue) ? { minValue, maxValue } : null;
+}
+
+/** Which call the crosshair readout shows at time t. A past (already due) call wins
+ *  wherever one is drawn, including the forecast's start point and due calls drawn past
+ *  the last bar while bars lag; the forecast is shown only beyond the last past call. */
+export function readoutKind(t: number, past: number | null, fwd: number | null, lastPastT: number | null): 'past' | 'forecast' | null {
+  if (past != null && (fwd == null || (lastPastT != null && t <= lastPastT))) return 'past';
+  if (fwd != null) return 'forecast';
+  return null;
+}
+
+/** Whether the past-call line at time t is drawn from a placeholder row: either end of the
+ *  segment under t (rows sorted by ts, as drawn) was a placeholder, not a model's call. */
+export function pastPlaceholderAt(rows: (Provenance & { ts: number })[], t: number): boolean {
+  const sorted = [...rows].sort((a, b) => a.ts - b.ts);
+  if (!sorted.length || t < sorted[0].ts || t > sorted[sorted.length - 1].ts) return false;
+  const i = sorted.findIndex((r) => r.ts >= t);
+  const b = sorted[i];
+  if (b.ts === t) return sorted.filter((r) => r.ts === t).some((r) => isPlaceholderCall(r, null));
+  const a = sorted[i - 1];
+  return isPlaceholderCall(a, null) || isPlaceholderCall(b, null);
+}
+
+/** Legend label for the forward path, from the calls it draws (each horizon's segment can
+ *  come from a different source). Any placeholder wins: all → "placeholder", some →
+ *  "partly placeholder"; then backup the same way; otherwise no suffix. */
+export function forecastSuffix(drawn: { stub: boolean; backup: boolean }[]): string {
+  const stubs = drawn.filter((d) => d.stub).length;
+  if (stubs) return stubs === drawn.length ? ' (placeholder)' : ' (partly placeholder)';
+  const backups = drawn.filter((d) => d.backup).length;
+  if (backups) return backups === drawn.length ? ' (backup model)' : ' (partly backup)';
+  return '';
+}
+
+/** Horizons whose calls the forward path draws: each one present, up to `upTo`, in order
+ *  (the same set buildForwardPath uses). */
+export function drawnHorizons(predictions: Prediction[], upTo: Horizon): Horizon[] {
+  const maxH = HORIZON_HOURS[upTo];
+  return predictions
+    .filter((p) => HORIZON_HOURS[p.horizon] <= maxH)
+    .sort((x, y) => HORIZON_HOURS[x.horizon] - HORIZON_HOURS[y.horizon])
+    .map((p) => p.horizon);
 }

@@ -325,6 +325,26 @@
 }
 
 /* ── /predict terminal ─────────────────────────────────────────────────────── */
+/* Up/down tints: desaturated so the terminal still reads monochrome, but a down move no
+   longer looks the same as "muted". Both clear 4.5:1 on the terminal canvas. */
+:root {
+  --pd-up: 138 206 162;
+  --pd-down: 232 146 140;
+}
+.pd-up { color: rgb(var(--pd-up)); }
+.pd-down { color: rgb(var(--pd-down)); }
+.pd-bg-up { background-color: rgb(var(--pd-up)); }
+.pd-bg-down { background-color: rgb(var(--pd-down)); }
+/* Placeholder (stub) calls: a faint diagonal hatch, so 50% numbers never read as a real call. */
+.pd-stub {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgb(var(--color-ink) / 0.035) 0px,
+    rgb(var(--color-ink) / 0.035) 1px,
+    transparent 1px,
+    transparent 7px
+  );
+}
 @keyframes pd-tape {
   0% { transform: translateX(0); }
   100% { transform: translateX(-50%); }
