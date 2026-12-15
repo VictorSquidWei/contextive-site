@@ -23,7 +23,7 @@ import {
 } from 'lightweight-charts';
 import { fmtPrice, toSec } from './format';
 import { type Bar, type Horizon, type HistoryRow, type Prediction } from './types';
-import { ascUnique, bandAt, bandExtent, buildForwardPath, forwardTime, initialFit, interpAt, pastCalls, isUserRangeChange, nextFit, rangeFrom, STEP, type ChartRange, type FitState, type LogicalRange, type Readout } from './logic';
+import { ascUnique, bandAt, bandExtent, buildForwardPath, forwardTime, initialFit, interpAt, pastCalls, isUserRangeChange, nextFit, rangeFrom, readoutKind, STEP, type ChartRange, type FitState, type LogicalRange, type Readout } from './logic';
 
 type CanvasRenderingTarget2D = Parameters<IPrimitivePaneRenderer['draw']>[0];
 
@@ -365,23 +365,39 @@ export function MainChart({
   // are drawn (interpolated between points), past calls first, then the forward path.
   const hoverRef = useRef(onHover);
   hoverRef.current = onHover;
+  // Time under the crosshair, so the readout can be recomputed when data, live price,
+  // horizon, range or the all-horizons setting change under a stationary pointer.
+  const hoverT = useRef<number | null>(null);
+  const readAt = (t: number): Readout | null => {
+    const a = api.current;
+    if (!a) return null;
+    const act = a.actual.data();
+    const lastT = act.length ? (act[act.length - 1].time as number) : -Infinity;
+    const actual = t <= lastT ? interpAt(pts(act), t) : null;
+    const pastPts = pts(a.past.data());
+    const past = interpAt(pastPts, t);
+    const fwd = interpAt(pts(a.fwd.data()), t);
+    const kind = readoutKind(t, past, fwd, pastPts.length ? pastPts[pastPts.length - 1].time : null);
+    const call = kind === 'past' ? past : kind === 'forecast' ? fwd : null;
+    const band = kind === 'past' ? bandAt(a.pastBand.points(), t) : kind === 'forecast' ? bandAt(a.fwdBand.points(), t) : null;
+    return { time: t, actual, call, band, kind };
+  };
+  const refreshHover = () => {
+    const cb = hoverRef.current;
+    if (cb && hoverT.current != null) cb(readAt(hoverT.current));
+  };
   useEffect(() => {
     const a = api.current;
     if (!a) return;
     const onMove = (param: { time?: Time; point?: { x: number; y: number } }) => {
       const cb = hoverRef.current;
       if (!cb) return;
-      if (param.time == null || !param.point) return cb(null);
-      const t = param.time as number;
-      const act = a.actual.data();
-      const lastT = act.length ? (act[act.length - 1].time as number) : -Infinity;
-      const actual = t <= lastT ? interpAt(pts(act), t) : null;
-      const past = interpAt(pts(a.past.data()), t);
-      const fwd = interpAt(pts(a.fwd.data()), t);
-      const kind = past != null && (fwd == null || t < (a.fwdBand.points()[0]?.time ?? Infinity)) ? 'past' : fwd != null ? 'forecast' : null;
-      const call = kind === 'past' ? past : kind === 'forecast' ? fwd : null;
-      const band = kind === 'past' ? bandAt(a.pastBand.points(), t) : kind === 'forecast' ? bandAt(a.fwdBand.points(), t) : null;
-      cb({ time: t, actual, call, band, kind });
+      if (param.time == null || !param.point) {
+        hoverT.current = null;
+        return cb(null);
+      }
+      hoverT.current = param.time as number;
+      cb(readAt(hoverT.current));
     };
     a.chart.subscribeCrosshairMove(onMove);
     return () => {
@@ -414,6 +430,7 @@ export function MainChart({
     a.fwdBand.setData(band);
     markSrc.current = { preds, anchorT, horizon };
     paintMarks();
+    refreshHover();
     vp.sync(); // range shifts caused by new data are ours, not the user's
     const f = nextFit(fit.current, `${gen}|${horizon}|${range}|${allPaths}`, line.length > 0);
     fit.current = f.state;
@@ -440,6 +457,7 @@ export function MainChart({
     try {
       a.actual.update({ time: t as UTCTimestamp, value: livePrice });
       lastBar.current = { time: t, value: livePrice };
+      refreshHover();
       vp.sync(); // a new live bar can shift the range; that's not the user
     } catch {
       /* out-of-order update; ignore */

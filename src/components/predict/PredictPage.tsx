@@ -7,7 +7,7 @@
 //     page says "Sample data" in the status bar, a banner, and on each panel;
 //   * posts show a paraphrase and a "view on X" link only; never a username.
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { mockFallback, mockForced, mockStub, mockXPaused } from './config';
@@ -81,7 +81,7 @@ function PanelHead({ title, right, sample }: { title: string; right?: ReactNode;
         <h2 className="small-caps text-[10px] tracking-[0.22em] text-ink leading-snug">{title}</h2>
         <SampleTag on={sample} />
       </div>
-      {right && <div className="ml-auto">{right}</div>}
+      {right && <div className="ml-auto max-w-full">{right}</div>}
     </div>
   );
 }
@@ -672,25 +672,38 @@ function ChartOverlay({
     };
   }, []);
 
-  const onKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      onClose();
-      return;
-    }
-    if (e.key !== 'Tab' || !box.current) return;
-    const els = [...box.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.offsetParent !== null);
-    if (!els.length) return;
-    const first = els[0];
-    const last = els[els.length - 1];
-    if (e.shiftKey && (document.activeElement === first || !box.current.contains(document.activeElement))) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first.focus();
-    }
-  };
+  // Esc and the Tab trap listen on the document, so they still work after a click on a
+  // non-focusable part of the overlay (chart, readout) moves focus to <body>.
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeRef.current();
+        return;
+      }
+      const root = box.current;
+      if (e.key !== 'Tab' || !root) return;
+      const els = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.offsetParent !== null);
+      if (!els.length) return;
+      const first = els[0];
+      const last = els[els.length - 1];
+      const inside = root.contains(document.activeElement);
+      if (!inside) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      } else if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
 
   return createPortal(
     <div className="dark">
@@ -699,7 +712,6 @@ function ChartOverlay({
         role="dialog"
         aria-modal="true"
         aria-labelledby="pd-full-title"
-        onKeyDown={onKey}
         className="fixed inset-0 z-[70] bg-paper text-ink flex flex-col h-[100dvh] pd-in"
         style={{ paddingLeft: 'env(safe-area-inset-left)', paddingRight: 'env(safe-area-inset-right)', paddingBottom: 'env(safe-area-inset-bottom)' }}
       >
@@ -1226,7 +1238,8 @@ export default function PredictPage() {
                 title="Actual vs predicted · 30m bars"
                 sample={sample}
                 right={
-                  <div className="flex items-center gap-2">
+                  // Wraps on the narrowest phones so the full-screen button is never clipped.
+                  <div className="flex flex-wrap items-center justify-end gap-2">
                     <HorizonToggle value={horizon} onChange={setHorizon} id="pd-chart-toggle" />
                     <button
                       ref={fullBtn}

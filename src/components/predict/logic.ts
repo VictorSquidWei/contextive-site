@@ -392,3 +392,12 @@ export function bandExtent(band: { time: number; lo: number; hi: number }[], fro
   }
   return Number.isFinite(minValue) ? { minValue, maxValue } : null;
 }
+
+/** Which call the crosshair readout shows at time t. A past (already due) call wins
+ *  wherever one is drawn, including the forecast's start point and due calls drawn past
+ *  the last bar while bars lag; the forecast is shown only beyond the last past call. */
+export function readoutKind(t: number, past: number | null, fwd: number | null, lastPastT: number | null): 'past' | 'forecast' | null {
+  if (past != null && (fwd == null || (lastPastT != null && t <= lastPastT))) return 'past';
+  if (fwd != null) return 'forecast';
+  return null;
+}

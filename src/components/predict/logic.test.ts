@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { acceptSeed, ascUnique, bandAt, bandExtent, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus } from './logic';
+import { acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus } from './logic';
 import { fmtPrice, fmtPriceRange, priceParts } from './format';
 import { buildFixtures } from './fixtures';
 import type { BacktestHorizon, HistoryRow, Horizon, Prediction } from './types';
@@ -486,5 +486,18 @@ describe('bandExtent (band autoscale over the visible range)', () => {
     expect(bandExtent(band, -Infinity, Infinity)).toEqual({ minValue: 10, maxValue: 60 });
     expect(bandExtent(band, 20_000, 30_000)).toBeNull();
     expect(bandExtent([], 0, 1)).toBeNull();
+  });
+});
+
+describe('readoutKind (crosshair: past call vs forecast)', () => {
+  it('prefers the past call where both are drawn, up to the last past call', () => {
+    expect(readoutKind(100, 1, 2, 100)).toBe('past'); // latest due call on the forecast start
+    expect(readoutKind(90, 1, 2, 100)).toBe('past'); // due call drawn past the last bar
+  });
+  it('shows the forecast beyond the last past call, and either one alone', () => {
+    expect(readoutKind(110, 1, 2, 100)).toBe('forecast');
+    expect(readoutKind(50, 1, null, 100)).toBe('past');
+    expect(readoutKind(150, null, 2, 100)).toBe('forecast');
+    expect(readoutKind(150, null, null, 100)).toBeNull();
   });
 });
