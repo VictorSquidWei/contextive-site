@@ -13,7 +13,7 @@ import { mockForced, mockXPaused } from './config';
 import { usePredictData, type PredictData } from './usePredictData';
 import { useLivePrice, useNow, usePrefersReducedMotion, type LiveTick } from './useLivePrice';
 import { MainChart, TrackRecordChart } from './charts';
-import { bestHorizon, MIN_TEST_N } from './logic';
+import { bestHorizon, MIN_N_EFF } from './logic';
 import { fmtAgo, fmtClock, fmtCountdown, fmtDay, fmtNum, fmtPct, fmtPrice, fmtRate, priceParts } from './format';
 import {
   HORIZONS,
@@ -672,7 +672,7 @@ function Accuracy({
             ))}
           </ul>
           <div className="sm:hidden px-4 pt-2 border-t border-ink/10 small-caps text-[8px] tracking-[0.18em] text-muted" aria-hidden>
-            Swipe for band, returns and n →
+            Swipe for more columns →
           </div>
           <div className="overflow-x-auto overscroll-x-contain sm:border-t border-ink/10">
             <table className="w-full font-mono text-[11px] tabular-nums">
@@ -688,8 +688,9 @@ function Accuracy({
                     ['After fees', 'Strategy return after fees'],
                     ['Hold', 'Buy-and-hold return'],
                     ['n', 'Test calls'],
+                    ['Indep.', 'Independent windows: non-overlapping test windows'],
                   ].map(([h, t]) => (
-                    <th key={h} scope="col" title={t} className="small-caps text-[8px] tracking-[0.1em] font-medium text-right first:text-left first:sticky first:left-0 first:bg-canvas px-2 sm:px-2.5 py-2 whitespace-nowrap">
+                    <th key={h} scope="col" title={t} aria-label={h === 'Indep.' ? 'Independent windows' : undefined} className="small-caps text-[8px] tracking-[0.1em] font-medium text-right first:text-left first:sticky first:left-0 first:bg-canvas px-2 sm:px-2.5 lg:px-1.5 py-2 whitespace-nowrap">
                       {h}
                     </th>
                   ))}
@@ -698,14 +699,15 @@ function Accuracy({
               <tbody className="divide-y divide-ink/10">
                 {rows.map((r) => (
                   <tr key={r.horizon} className={best === r.horizon ? 'bg-ink/[0.05]' : ''}>
-                    <th scope="row" className={`text-left px-2 sm:px-2.5 py-1.5 text-ink font-medium sticky left-0 ${best === r.horizon ? 'bg-[rgb(30,30,29)]' : 'bg-canvas'}`}>{r.horizon}</th>
-                    <td className="text-right px-2 sm:px-2.5 py-1.5 text-ink">{fmtRate(r.model_acc)}</td>
-                    <td className="text-right px-2 sm:px-2.5 py-1.5 text-muted">{fmtRate(r.price_only_acc)}</td>
-                    <td className="text-right px-2 sm:px-2.5 py-1.5 text-muted">{fmtRate(r.naive_acc)}</td>
-                    <td className="text-right px-2 sm:px-2.5 py-1.5 text-ink">{fmtRate(r.band_coverage, 0)}</td>
-                    <td className="text-right px-2 sm:px-2.5 py-1.5 text-ink">{fmtPct(r.ret_after_fees, 1)}</td>
-                    <td className="text-right px-2 sm:px-2.5 py-1.5 text-muted">{fmtPct(r.ret_buy_hold, 1)}</td>
-                    <td className="text-right px-2 sm:px-2.5 py-1.5 text-muted">{fmtNum(r.test_n)}</td>
+                    <th scope="row" className={`text-left px-2 sm:px-2.5 lg:px-1.5 py-1.5 text-ink font-medium sticky left-0 ${best === r.horizon ? 'bg-[rgb(30,30,29)]' : 'bg-canvas'}`}>{r.horizon}</th>
+                    <td className="text-right px-2 sm:px-2.5 lg:px-1.5 py-1.5 text-ink">{fmtRate(r.model_acc)}</td>
+                    <td className="text-right px-2 sm:px-2.5 lg:px-1.5 py-1.5 text-muted">{fmtRate(r.price_only_acc)}</td>
+                    <td className="text-right px-2 sm:px-2.5 lg:px-1.5 py-1.5 text-muted">{fmtRate(r.naive_acc)}</td>
+                    <td className="text-right px-2 sm:px-2.5 lg:px-1.5 py-1.5 text-ink">{fmtRate(r.band_coverage, 0)}</td>
+                    <td className="text-right px-2 sm:px-2.5 lg:px-1.5 py-1.5 text-ink">{fmtPct(r.ret_after_fees, 1)}</td>
+                    <td className="text-right px-2 sm:px-2.5 lg:px-1.5 py-1.5 text-muted">{fmtPct(r.ret_buy_hold, 1)}</td>
+                    <td className="text-right px-2 sm:px-2.5 lg:px-1.5 py-1.5 text-muted">{fmtNum(r.test_n)}</td>
+                    <td className="text-right px-2 sm:px-2.5 lg:px-1.5 py-1.5 text-muted">{fmtNum(r.n_eff)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -717,8 +719,8 @@ function Accuracy({
             {bt?.variants_tried != null ? `${fmtNum(bt.variants_tried)} variants tried. ` : ''}
             {bt?.fee_bps != null ? `Returns after ${bt.fee_bps} bps fees per trade. ` : ''}
             {best
-              ? `"Best" marks the highest model AUC among horizons where it beats both price-only and naive, with at least ${fmtNum(MIN_TEST_N)} test rows.`
-              : `No horizon beats both baselines on AUC with at least ${fmtNum(MIN_TEST_N)} test rows in this window, so none is marked best.`}
+              ? `"Best" marks the highest model AUC among horizons where it beats both price-only and naive, with at least ${fmtNum(MIN_N_EFF)} non-overlapping test windows.`
+              : `No horizon beats both baselines on AUC with at least ${fmtNum(MIN_N_EFF)} non-overlapping test windows in this window, so none is marked best.`}
           </p>
         </>
       )}

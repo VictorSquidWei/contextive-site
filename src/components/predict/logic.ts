@@ -6,8 +6,8 @@ import { toSec } from './format';
 
 export const STEP = 1800; // 30m grid, seconds
 
-/** Minimum held-out rows before a horizon may be called "most accurate". */
-export const MIN_TEST_N = 200;
+/** Minimum non-overlapping test windows (n_eff) before a horizon may be called "most accurate". */
+export const MIN_N_EFF = 100;
 
 type Timed = { time: unknown; value?: number };
 const hasValue = (r: Timed) => typeof r.value === 'number' && Number.isFinite(r.value);
@@ -80,15 +80,17 @@ export function mergeHistory(
 }
 
 /** "Most accurate" only where the model beats BOTH baselines (price-only and naive) on
- *  AUC with at least MIN_TEST_N test rows; among those, the highest model AUC. Otherwise null. */
+ *  AUC with at least MIN_N_EFF non-overlapping test windows (n_eff); among those, the highest
+ *  model AUC. A missing or null n_eff never qualifies. Otherwise null. */
 export function bestHorizon(rows: BacktestHorizon[] | undefined): Horizon | null {
   const beats = (rows ?? []).filter(
     (r) =>
       r.model_auc != null &&
       r.price_only_auc != null &&
       r.naive_auc != null &&
-      r.test_n != null &&
-      r.test_n >= MIN_TEST_N &&
+      typeof r.n_eff === 'number' &&
+      Number.isFinite(r.n_eff) &&
+      r.n_eff >= MIN_N_EFF &&
       r.model_auc > r.price_only_auc &&
       r.model_auc > r.naive_auc
   );

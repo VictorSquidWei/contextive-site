@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { ascUnique, bestHorizon, buildForwardPath, GESTURE_WINDOW_MS, initialFit, isUserRangeChange, mergeHistory, MIN_TEST_N, nextFit, rangeMoved, STEP } from './logic';
+import { ascUnique, bestHorizon, buildForwardPath, GESTURE_WINDOW_MS, initialFit, isUserRangeChange, mergeHistory, MIN_N_EFF, nextFit, rangeMoved, STEP } from './logic';
 import { fmtPrice, priceParts } from './format';
+import { buildFixtures } from './fixtures';
 import type { BacktestHorizon, HistoryRow, Horizon, Prediction } from './types';
 
 const iso = (s: number) => new Date(s * 1000).toISOString();
@@ -90,8 +91,8 @@ describe('mergeHistory', () => {
 });
 
 describe('bestHorizon', () => {
-  const r = (horizon: Horizon, model_auc: number, price_only_auc: number, naive_auc: number, test_n = 1000) =>
-    ({ horizon, model_auc, price_only_auc, naive_auc, test_n }) as BacktestHorizon;
+  const r = (horizon: Horizon, model_auc: number, price_only_auc: number, naive_auc: number, n_eff: number | null | 'missing' = 500) =>
+    ({ horizon, model_auc, price_only_auc, naive_auc, test_n: 5000, ...(n_eff === 'missing' ? {} : { n_eff }) }) as BacktestHorizon;
 
   it('picks the highest model AUC among horizons beating both baselines', () => {
     expect(bestHorizon([r('1h', 0.52, 0.51, 0.5), r('6h', 0.56, 0.53, 0.5), r('12h', 0.6, 0.61, 0.5)])).toBe('6h');
@@ -101,10 +102,43 @@ describe('bestHorizon', () => {
     expect(bestHorizon([r('1h', 0.51, 0.52, 0.5), r('3h', 0.5, 0.49, 0.5)])).toBeNull();
   });
 
-  it(`requires test_n >= ${MIN_TEST_N}`, () => {
-    expect(bestHorizon([r('6h', 0.6, 0.5, 0.5, MIN_TEST_N - 1)])).toBeNull();
-    expect(bestHorizon([r('6h', 0.6, 0.5, 0.5, MIN_TEST_N)])).toBe('6h');
-    expect(bestHorizon([r('3h', 0.55, 0.5, 0.5, 5000), r('6h', 0.6, 0.5, 0.5, 50)])).toBe('3h');
+  it(`qualifies with n_eff >= ${MIN_N_EFF}`, () => {
+    expect(MIN_N_EFF).toBe(100);
+    expect(bestHorizon([r('6h', 0.6, 0.5, 0.5, 100)])).toBe('6h');
+    expect(bestHorizon([r('6h', 0.6, 0.5, 0.5, 936)])).toBe('6h');
+  });
+
+  it('does not qualify with n_eff 99, even when test_n is large', () => {
+    expect(bestHorizon([r('6h', 0.6, 0.5, 0.5, 99)])).toBeNull();
+    // the lower-AUC horizon with enough windows wins instead
+    expect(bestHorizon([r('3h', 0.55, 0.5, 0.5, 312), r('6h', 0.6, 0.5, 0.5, 99)])).toBe('3h');
+  });
+
+  it('gives no badge when n_eff is missing or null', () => {
+    const missing = r('6h', 0.6, 0.5, 0.5, 'missing');
+    expect('n_eff' in missing).toBe(false);
+    expect(bestHorizon([missing])).toBeNull();
+    expect(bestHorizon([r('6h', 0.6, 0.5, 0.5, null)])).toBeNull();
+  });
+
+  it('gives no badge when no horizon qualifies', () => {
+    expect(
+      bestHorizon([
+        r('1h', 0.51, 0.52, 0.5, 936), // loses to price-only
+        r('3h', 0.53, 0.51, 0.54, 312), // loses to naive
+        r('12h', 0.6, 0.5, 0.5, 78), // too few windows
+        r('24h', 0.6, 0.5, 0.5, null), // n_eff unknown
+      ])
+    ).toBeNull();
+    expect(bestHorizon([])).toBeNull();
+  });
+
+  it('matches the sample data: 6h in the no-LLM window, none in the LLM window', () => {
+    const fx = buildFixtures(Date.parse('2026-12-14T12:00:00Z'));
+    const byWin = (w: string) => fx.backtest.horizons.filter((h) => h.window === w);
+    expect(byWin('gbm_2026').map((h) => h.n_eff)).toEqual([936, 312, 156, 78, 39]);
+    expect(bestHorizon(byWin('gbm_2026'))).toBe('6h');
+    expect(bestHorizon(byWin('llm_post_release'))).toBeNull();
   });
 });
 

@@ -219,6 +219,8 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean } = 
     [152, 0.513, 0.515, 0.519, 0.526, 0.51, 0.5, -0.011, 0.75, 0.0226, 0.0229, -0.035, -0.063],
     [76, 0.5, 0.503, 0.511, 0.52, 0.513, 0.5, -0.018, 0.72, 0.0329, 0.033, -0.051, -0.063],
   ];
+  // Non-overlapping test windows per horizon (sample values).
+  const N_EFF: Record<string, number> = { '1h': 936, '3h': 312, '6h': 156, '12h': 78, '24h': 39 };
   const rowsFor = (window: string, start: string, rows: Row[]): BacktestHorizon[] =>
     HORIZONS.map((h, k) => {
       const [test_n, model_acc, model_auc, price_only_acc, price_only_auc, naive_acc, naive_auc, brier_skill, band_coverage, mae_pct, naive_mae_pct, ret_after_fees, ret_buy_hold] = rows[k];
@@ -226,6 +228,7 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean } = 
         horizon: h,
         window,
         test_n,
+        n_eff: N_EFF[h],
         model_acc,
         model_auc,
         price_only_acc,

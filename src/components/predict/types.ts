@@ -102,6 +102,8 @@ export interface BacktestHorizon {
   horizon: Horizon;
   window: string;
   test_n: number;
+  /** number of non-overlapping test windows (independent samples); null/absent = unknown */
+  n_eff?: number | null;
   model_acc: number;
   model_auc: number | null;
   price_only_acc: number | null;
