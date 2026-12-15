@@ -51,7 +51,9 @@ export interface Fixtures {
   backtest: Backtest;
 }
 
-export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean } = {}): Fixtures {
+export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stub?: boolean } = {}): Fixtures {
+  // opts.stub previews the placeholder-model state: every call 50/50 at the last close.
+  const stub = !!opts.stub;
   const r = rng(20260101);
   const nowS = Math.floor(nowMs / 1000);
   const lastT = nowS - (nowS % STEP);
@@ -87,13 +89,13 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean } = 
   const predictions: Prediction[] = HORIZONS.map((h, k) => {
     const hrs = HORIZON_HOURS[h];
     const sd = VOL * Math.sqrt(hrs * 2);
-    const mu = [0.0018, 0.004, 0.0062, 0.0049, 0.0081][k];
+    const mu = stub ? 0 : [0.0018, 0.004, 0.0062, -0.0031, 0.0081][k];
     const pred = lastClosed * (1 + mu);
     return {
       horizon: h,
       made_at: iso(lastT),
       target_time: iso(lastT + hrs * 3600),
-      p_up: [0.54, 0.57, 0.6, 0.56, 0.58][k],
+      p_up: stub ? 0.5 : [0.54, 0.57, 0.6, 0.46, 0.58][k],
       pred_price: pred,
       band_lo: pred * Math.exp(-1.28 * sd),
       band_hi: pred * Math.exp(1.28 * sd),
@@ -129,7 +131,7 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean } = 
         actual_price: actual,
         in_band: actual == null ? null : actual >= pred * Math.exp(-1.28 * sd) && actual <= pred * Math.exp(1.28 * sd),
         model: 'sample',
-        is_stub: false,
+        is_stub: stub,
         hit: actual == null ? null : callUp === actual > p0,
       });
     }
@@ -143,7 +145,7 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean } = 
     symbol: 'PEPEUSDT',
     price: { last, change_1h: last / p1hAgo - 1, change_24h: last / p24hAgo - 1 },
     predictions,
-    model_status: 'stub',
+    model_status: stub ? 'stub' : undefined,
     x_feed: opts.xPaused ? 'paused, X credit exhausted' : null,
     sentiment: {
       score: 0.21,
