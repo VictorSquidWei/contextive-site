@@ -13,6 +13,7 @@ import { mockForced, mockXPaused } from './config';
 import { usePredictData, type PredictData } from './usePredictData';
 import { useLivePrice, useNow, usePrefersReducedMotion, type LiveTick } from './useLivePrice';
 import { MainChart, TrackRecordChart } from './charts';
+import { bestHorizon, MIN_TEST_N } from './logic';
 import { fmtAgo, fmtClock, fmtCountdown, fmtDay, fmtNum, fmtPct, fmtPrice, fmtRate, priceParts } from './format';
 import {
   HORIZONS,
@@ -381,21 +382,6 @@ function HorizonCard({
   );
 }
 
-/** "Most accurate" only where the model beats BOTH baselines (price-only and naive) on
- *  AUC; among those, the highest model AUC. Otherwise no horizon gets a badge. */
-function bestHorizon(rows: BacktestHorizon[] | undefined): Horizon | null {
-  const beats = (rows ?? []).filter(
-    (r) =>
-      r.model_auc != null &&
-      r.price_only_auc != null &&
-      r.naive_auc != null &&
-      r.model_auc > r.price_only_auc &&
-      r.model_auc > r.naive_auc
-  );
-  if (!beats.length) return null;
-  return [...beats].sort((a, b) => (b.model_auc ?? 0) - (a.model_auc ?? 0))[0].horizon;
-}
-
 /** Rows for one test window. Rows without a window field (older schema) count for every window. */
 function rowsForWindow(bt: Backtest | null, win: string | null): BacktestHorizon[] {
   if (!bt) return [];
@@ -423,7 +409,23 @@ function HorizonToggle({ value, onChange, id }: { value: Horizon; onChange: (h: 
 }
 
 // ── Broadcast (TV) window ────────────────────────────────────────────────────
-function Broadcast({ items, reduced, sample, now, xPause }: { items: FeedItem[]; reduced: boolean; sample: boolean; now: number; xPause: string | null }) {
+function Broadcast({
+  items,
+  reduced,
+  sample,
+  now,
+  xPause,
+  postsFailed,
+  newsFailed,
+}: {
+  items: FeedItem[];
+  reduced: boolean;
+  sample: boolean;
+  now: number;
+  xPause: string | null;
+  postsFailed: boolean;
+  newsFailed: boolean;
+}) {
   const [idx, setIdx] = useState(0);
   const [paused, setPaused] = useState(false);
   const n = Math.min(items.length, 12);
@@ -460,6 +462,18 @@ function Broadcast({ items, reduced, sample, now, xPause }: { items: FeedItem[];
           <span className="first-letter:uppercase">{xPause}. New X posts resume when the feed restarts; headlines keep updating.</span>
         </div>
       )}
+      {(postsFailed || newsFailed) && !(postsFailed && newsFailed && !n) && (
+        <div role="status" className="px-4 py-2 border-b border-dashed border-ink/30 flex items-baseline gap-2 text-[12px] text-muted">
+          <span className="small-caps text-[8px] tracking-[0.2em] px-1.5 py-0.5 border border-ink/40 text-ink whitespace-nowrap">Unavailable</span>
+          <span>
+            {postsFailed && newsFailed
+              ? 'X posts and headlines failed to refresh; showing the last items that loaded.'
+              : postsFailed
+                ? 'X posts are unavailable right now; headlines keep updating.'
+                : 'Headlines are unavailable right now; X posts keep updating.'}
+          </span>
+        </div>
+      )}
       <div className="relative pd-scan border-b border-ink/10 min-h-[176px] flex flex-col">
         {cur ? (
           <div key={`${idx}-${cur.at}`} className="pd-in p-4 sm:p-5 flex-1 flex flex-col">
@@ -484,7 +498,7 @@ function Broadcast({ items, reduced, sample, now, xPause }: { items: FeedItem[];
             </div>
           </div>
         ) : (
-          <div className="p-4"><Pending>Feed pending</Pending></div>
+          <div className="p-4"><Pending>{postsFailed && newsFailed ? 'Feed unavailable' : 'Feed pending'}</Pending></div>
         )}
       </div>
       <ul className="divide-y divide-ink/10 flex-1">
@@ -511,6 +525,7 @@ function Broadcast({ items, reduced, sample, now, xPause }: { items: FeedItem[];
 
 // ── Track record ─────────────────────────────────────────────────────────────
 function TrackRecord({ rows, horizon, setHorizon, sample, failed }: { rows: HistoryRow[] | null; horizon: Horizon; setHorizon: (h: Horizon) => void; sample: boolean; failed: boolean }) {
+  // `failed` is per horizon: this horizon's last /history request failed.
   const resolved = (rows ?? []).filter((r) => r.hit != null);
   const hits = resolved.filter((r) => r.hit).length;
   const inBand = resolved.filter((r) => (r.in_band ?? (r.actual_price != null && r.actual_price >= r.band_lo && r.actual_price <= r.band_hi))).length;
@@ -522,6 +537,12 @@ function TrackRecord({ rows, horizon, setHorizon, sample, failed }: { rows: Hist
         <p className="px-4 py-2 border-b border-dashed border-ink/30 text-[11px] text-muted">
           <span className="small-caps text-[8px] tracking-[0.2em] text-ink mr-2">Model: placeholder</span>
           Some calls below came from the placeholder model, not the trained one.
+        </p>
+      )}
+      {failed && rows && (
+        <p role="status" className="px-4 py-2 border-b border-dashed border-ink/30 text-[11px] text-muted">
+          <span className="small-caps text-[8px] tracking-[0.2em] text-ink mr-2">Delayed</span>
+          The latest {horizon} history refresh failed; showing the last rows that loaded.
         </p>
       )}
       <h2 id="pd-track" className="sr-only">Past predictions versus realized prices, {horizon} horizon</h2>
@@ -538,7 +559,11 @@ function TrackRecord({ rows, horizon, setHorizon, sample, failed }: { rows: Hist
         ))}
       </dl>
       <div className="h-[240px] sm:h-[280px] p-1">
-        {rows && resolved.length ? <TrackRecordChart rows={rows} /> : <div className="p-4"><Pending>{failed ? 'History unavailable' : 'No resolved calls yet'}</Pending></div>}
+        {rows && resolved.length ? (
+          <TrackRecordChart rows={rows} resetKey={horizon} />
+        ) : (
+          <div className="p-4"><Pending>{!rows && failed ? 'History unavailable' : !rows ? 'Loading history' : 'No resolved calls yet'}</Pending></div>
+        )}
       </div>
       <div className="px-4 py-2 border-t border-ink/10 flex flex-wrap gap-x-5 gap-y-1 font-mono text-[10px] text-muted">
         <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-4 h-0.5 bg-ink" />Realized</span>
@@ -692,8 +717,8 @@ function Accuracy({
             {bt?.variants_tried != null ? `${fmtNum(bt.variants_tried)} variants tried. ` : ''}
             {bt?.fee_bps != null ? `Returns after ${bt.fee_bps} bps fees per trade. ` : ''}
             {best
-              ? `"Best" marks the highest model AUC among horizons where it beats both price-only and naive.`
-              : 'No horizon beats both baselines on AUC in this window, so none is marked best.'}
+              ? `"Best" marks the highest model AUC among horizons where it beats both price-only and naive, with at least ${fmtNum(MIN_TEST_N)} test rows.`
+              : `No horizon beats both baselines on AUC with at least ${fmtNum(MIN_TEST_N)} test rows in this window, so none is marked best.`}
           </p>
         </>
       )}
@@ -803,9 +828,9 @@ export default function PredictPage() {
               </div>
             </section>
 
-            <Broadcast items={feed} reduced={reduced} sample={sample} now={now} xPause={xPause} />
+            <Broadcast items={feed} reduced={reduced} sample={sample} now={now} xPause={xPause} postsFailed={d.failed.posts} newsFailed={d.failed.news} />
 
-            <TrackRecord rows={d.history?.[horizon] ?? null} horizon={horizon} setHorizon={setHorizon} sample={sample} failed={d.failed.history} />
+            <TrackRecord rows={d.history?.[horizon] ?? null} horizon={horizon} setHorizon={setHorizon} sample={sample} failed={!!d.historyFailed[horizon]} />
             <Accuracy d={d} rows={btRows} best={best} win={win} setWin={setWin} sample={sample} />
           </div>
 

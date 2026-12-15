@@ -5,8 +5,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { POLL_MS, PREDICT_API_BASE, PREDICT_API_KEY, PREDICT_PATH } from './config';
 import { buildFixtures } from './fixtures';
+import { mergeHistory } from './logic';
 import {
   HORIZONS,
+  type Horizon,
   type Backtest,
   type Bar,
   type HistoryRow,
@@ -22,7 +24,9 @@ export type SampleReason = 'forced' | 'api-unavailable' | null;
 async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 8000);
-  signal?.addEventListener('abort', () => ctl.abort());
+  const onAbort = () => ctl.abort();
+  if (signal?.aborted) ctl.abort();
+  else signal?.addEventListener('abort', onAbort, { once: true });
   try {
     const res = await fetch(`${PREDICT_API_BASE}${PREDICT_PATH}${path}`, {
       headers: PREDICT_API_KEY ? { 'X-API-Key': PREDICT_API_KEY } : undefined,
@@ -32,6 +36,7 @@ async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
     return (await res.json()) as T;
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
   }
 }
 
@@ -62,6 +67,8 @@ export interface PredictData {
   news: NewsItem[] | null;
   backtest: Backtest | null;
   failed: { bars: boolean; history: boolean; posts: boolean; news: boolean; backtest: boolean };
+  /** per-horizon: the last /history request for that horizon failed */
+  historyFailed: Partial<Record<Horizon, boolean>>;
 }
 
 function usePoll(enabled: boolean, ms: number, run: (signal: AbortSignal) => Promise<void>) {
@@ -70,18 +77,28 @@ function usePoll(enabled: boolean, ms: number, run: (signal: AbortSignal) => Pro
   useEffect(() => {
     if (!enabled) return;
     const ctl = new AbortController();
-    let t: ReturnType<typeof setTimeout>;
+    let t: ReturnType<typeof setTimeout> | undefined;
+    // One loop per hook: a tab-return poll never starts while another is in flight,
+    // and every run clears any pending timer before scheduling the next one.
+    let inFlight = false;
     const tick = async () => {
-      // Skip work while the tab is hidden; catch up on return.
-      if (document.visibilityState !== 'hidden') await ref.current(ctl.signal).catch(() => {});
-      if (!ctl.signal.aborted) t = setTimeout(tick, ms);
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        // Skip work while the tab is hidden; catch up on return.
+        if (document.visibilityState !== 'hidden') await ref.current(ctl.signal).catch(() => {});
+      } finally {
+        inFlight = false;
+      }
+      if (ctl.signal.aborted) return;
+      clearTimeout(t);
+      t = setTimeout(tick, ms);
     };
     tick();
     const onVis = () => {
-      if (document.visibilityState === 'visible') {
-        clearTimeout(t);
-        tick();
-      }
+      if (document.visibilityState !== 'visible' || inFlight) return;
+      clearTimeout(t);
+      tick();
     };
     document.addEventListener('visibilitychange', onVis);
     return () => {
@@ -109,6 +126,7 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean 
   const [news, setNews] = useState<NewsItem[] | null>(null);
   const [backtest, setBacktest] = useState<Backtest | null>(null);
   const [failed, setFailed] = useState({ bars: false, history: false, posts: false, news: false, backtest: false });
+  const [historyFailed, setHistoryFailed] = useState<Partial<Record<Horizon, boolean>>>({});
   const everLive = useRef(false);
   const fail = (k: keyof typeof failed, v: boolean) => setFailed((f) => (f[k] === v ? f : { ...f, [k]: v }));
 
@@ -162,12 +180,17 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean 
     }
   });
   usePoll(isLive, POLL_MS.slow, async (signal) => {
-    const out: Record<string, HistoryRow[]> = {};
-    const res = await Promise.allSettled(
-      HORIZONS.map((h) => getJson(`/history?horizon=${h}&days=7`, signal).then((x) => (out[h] = asList<HistoryRow>(x))))
-    );
+    const res = await Promise.allSettled(HORIZONS.map((h) => getJson(`/history?horizon=${h}&days=7`, signal)));
     if (signal.aborted) return;
-    if (res.some((r) => r.status === 'fulfilled')) setHistory(out);
+    const fresh: Partial<Record<string, HistoryRow[]>> = {};
+    const bad: Partial<Record<Horizon, boolean>> = {};
+    res.forEach((r, i) => {
+      if (r.status === 'fulfilled') fresh[HORIZONS[i]] = asList<HistoryRow>(r.value);
+      else bad[HORIZONS[i]] = true;
+    });
+    // Keep the last good rows for horizons that failed this round.
+    setHistory((prev) => mergeHistory(prev, fresh));
+    setHistoryFailed(bad);
     fail('history', res.every((r) => r.status === 'rejected'));
   });
   usePoll(isLive, POLL_MS.slow, async (signal) => {
@@ -204,7 +227,8 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean 
       news: sample.news,
       backtest: sample.backtest,
       failed: { bars: false, history: false, posts: false, news: false, backtest: false },
+      historyFailed: {},
     };
   }
-  return { mode, sampleReason, live, liveStale, liveUpdatedAt, bars, history, posts, postsStatus, backtestPending, news, backtest, failed };
+  return { mode, sampleReason, live, liveStale, liveUpdatedAt, bars, history, posts, postsStatus, backtestPending, news, backtest, failed, historyFailed };
 }

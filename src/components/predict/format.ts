@@ -21,10 +21,17 @@ export function priceParts(p: number, sig = 4): PriceParts {
   const sign = p < 0 ? '−' : '';
   if (a === 0) return { lead: '0', zeros: null, digits: '' };
   if (a >= 0.01) return { lead: sign + a.toLocaleString('en-US', { maximumSignificantDigits: Math.max(sig, 2) + 1 }), zeros: null, digits: '' };
-  const zeros = Math.floor(-Math.log10(a)); // 3.46e-6 -> 5 zeros after "0."
-  const scaled = a * 10 ** (zeros + sig);
-  let digits = String(Math.round(scaled));
-  if (digits.length > sig) digits = digits.slice(0, sig); // rounding overflow (9999.6)
+  // Round first, then read the exponent: toExponential carries 9.9996e-7 to 1.000e-6 and
+  // keeps exact powers of ten exact, so the zero count always matches the digits.
+  const [mant, expStr] = a.toExponential(Math.max(sig, 1) - 1).split('e');
+  const exp = Number(expStr);
+  if (exp >= -2) {
+    // Rounded up to a cent or more (e.g. 0.0099996): format the rounded value plainly.
+    const r = Number(mant) * 10 ** exp;
+    return priceParts(p < 0 ? -r : r, sig);
+  }
+  const zeros = -exp - 1; // 3.460e-6 -> 5 zeros after "0."
+  const digits = mant.replace('.', '');
   if (zeros < 3) return { lead: sign + '0.' + '0'.repeat(zeros) + digits, zeros: null, digits: '' };
   return { lead: sign + '0.0', zeros, digits };
 }

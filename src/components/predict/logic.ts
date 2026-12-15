@@ -1,0 +1,97 @@
+// Pure helpers for /predict, kept free of React and the chart library so they can be
+// unit-tested (see logic.test.ts).
+
+import { HORIZON_HOURS, type BacktestHorizon, type HistoryRow, type Horizon, type Prediction } from './types';
+import { toSec } from './format';
+
+export const STEP = 1800; // 30m grid, seconds
+
+/** Minimum held-out rows before a horizon may be called "most accurate". */
+export const MIN_TEST_N = 200;
+
+type Timed = { time: unknown; value?: number };
+const hasValue = (r: Timed) => typeof r.value === 'number' && Number.isFinite(r.value);
+
+/** Sort by time and keep one row per timestamp. A row with a value always wins over
+ *  whitespace (a row without a value); between two valued rows the later one wins. */
+export function ascUnique<T extends Timed>(rows: T[]): T[] {
+  const out: T[] = [];
+  const sorted = [...rows].sort((a, b) => (a.time as number) - (b.time as number));
+  for (const r of sorted) {
+    const last = out[out.length - 1];
+    if (last && last.time === r.time) {
+      if (hasValue(r) || !hasValue(last)) out[out.length - 1] = r;
+    } else out.push(r);
+  }
+  return out;
+}
+
+export interface ForwardPoint {
+  time: number;
+  value?: number;
+}
+export interface ForwardBand {
+  time: number;
+  lo: number;
+  hi: number;
+}
+
+/** Forward path for the main chart: the anchor (last bar), each prediction up to the
+ *  selected horizon, then whitespace on the 30m grid so the future axis stays linear. */
+export function buildForwardPath(
+  predictions: Prediction[],
+  horizon: Horizon,
+  anchorT: number,
+  anchorP: number | null | undefined
+): { points: ForwardPoint[]; band: ForwardBand[]; preds: Prediction[] } {
+  const maxH = HORIZON_HOURS[horizon];
+  const preds = predictions
+    .filter((p) => HORIZON_HOURS[p.horizon] <= maxH)
+    .sort((x, y) => HORIZON_HOURS[x.horizon] - HORIZON_HOURS[y.horizon]);
+  const points: ForwardPoint[] = [];
+  const band: ForwardBand[] = [];
+  const p0 = anchorP ?? preds[0]?.pred_price;
+  if (p0 == null || !preds.length) return { points, band, preds };
+  points.push({ time: anchorT, value: p0 });
+  band.push({ time: anchorT, lo: p0, hi: p0 });
+  for (const p of preds) {
+    const t = forwardTime(p, anchorT);
+    points.push({ time: t, value: p.pred_price });
+    band.push({ time: t, lo: p.band_lo, hi: p.band_hi });
+  }
+  const end = band[band.length - 1].time + STEP * 2;
+  for (let t = anchorT - (anchorT % STEP) + STEP; t <= end; t += STEP) points.push({ time: t });
+  return { points: ascUnique(points), band, preds };
+}
+
+export const forwardTime = (p: Prediction, anchorT: number) => Math.max(toSec(p.target_time), anchorT + 60);
+
+/** Merge a history refresh into the last good state. Horizons that failed this round
+ *  keep their previous rows; horizons that answered are replaced. */
+export function mergeHistory(
+  prev: Record<string, HistoryRow[]> | null,
+  fresh: Partial<Record<string, HistoryRow[]>>
+): Record<string, HistoryRow[]> | null {
+  const keys = Object.keys(fresh).filter((k) => Array.isArray(fresh[k]));
+  if (!keys.length) return prev;
+  const out: Record<string, HistoryRow[]> = { ...(prev ?? {}) };
+  for (const k of keys) out[k] = fresh[k] as HistoryRow[];
+  return out;
+}
+
+/** "Most accurate" only where the model beats BOTH baselines (price-only and naive) on
+ *  AUC with at least MIN_TEST_N test rows; among those, the highest model AUC. Otherwise null. */
+export function bestHorizon(rows: BacktestHorizon[] | undefined): Horizon | null {
+  const beats = (rows ?? []).filter(
+    (r) =>
+      r.model_auc != null &&
+      r.price_only_auc != null &&
+      r.naive_auc != null &&
+      r.test_n != null &&
+      r.test_n >= MIN_TEST_N &&
+      r.model_auc > r.price_only_auc &&
+      r.model_auc > r.naive_auc
+  );
+  if (!beats.length) return null;
+  return [...beats].sort((a, b) => (b.model_auc ?? 0) - (a.model_auc ?? 0))[0].horizon;
+}

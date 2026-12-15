@@ -1,0 +1,144 @@
+import { describe, expect, it } from 'vitest';
+import { ascUnique, bestHorizon, buildForwardPath, mergeHistory, MIN_TEST_N, STEP } from './logic';
+import { fmtPrice, priceParts } from './format';
+import type { BacktestHorizon, HistoryRow, Horizon, Prediction } from './types';
+
+const iso = (s: number) => new Date(s * 1000).toISOString();
+
+describe('ascUnique', () => {
+  it('sorts by time and drops duplicates', () => {
+    const out = ascUnique([{ time: 3, value: 3 }, { time: 1, value: 1 }, { time: 2, value: 2 }, { time: 1, value: 9 }]);
+    expect(out.map((r) => r.time)).toEqual([1, 2, 3]);
+    expect(out[0].value).toBe(9); // later valued row wins
+  });
+
+  it('keeps a valued row over whitespace at the same time, in either order', () => {
+    expect(ascUnique([{ time: 10, value: 5 }, { time: 10 }])).toEqual([{ time: 10, value: 5 }]);
+    expect(ascUnique([{ time: 10 }, { time: 10, value: 5 }])).toEqual([{ time: 10, value: 5 }]);
+  });
+
+  it('collapses repeated whitespace', () => {
+    expect(ascUnique([{ time: 10 }, { time: 10 }])).toEqual([{ time: 10 }]);
+  });
+});
+
+describe('buildForwardPath', () => {
+  const anchorT = 1_800_000_000 - (1_800_000_000 % STEP); // on the 30m grid
+  const pred = (h: Horizon, hours: number, price: number): Prediction => ({
+    horizon: h,
+    made_at: iso(anchorT),
+    target_time: iso(anchorT + hours * 3600), // grid-aligned target time
+    p_up: 0.5,
+    pred_price: price,
+    band_lo: price * 0.98,
+    band_hi: price * 1.02,
+    model: 'test',
+  });
+  const preds = [pred('1h', 1, 1.01e-6), pred('3h', 3, 1.03e-6), pred('6h', 6, 1.06e-6), pred('24h', 24, 1.24e-6)];
+
+  it('keeps grid-aligned target times as valued points (not erased by whitespace)', () => {
+    const { points } = buildForwardPath(preds, '6h', anchorT, 1e-6);
+    const at = (h: number) => points.find((p) => p.time === anchorT + h * 3600);
+    expect(at(1)?.value).toBe(1.01e-6);
+    expect(at(3)?.value).toBe(1.03e-6);
+    expect(at(6)?.value).toBe(1.06e-6);
+    // whitespace still fills the rest of the grid, with no duplicate times
+    expect(points.some((p) => p.value == null)).toBe(true);
+    expect(new Set(points.map((p) => p.time)).size).toBe(points.length);
+  });
+
+  it('stops at the selected horizon and starts at the anchor', () => {
+    const { points, preds: used } = buildForwardPath(preds, '3h', anchorT, 1e-6);
+    expect(used.map((p) => p.horizon)).toEqual(['1h', '3h']);
+    expect(points[0]).toEqual({ time: anchorT, value: 1e-6 });
+    expect(points.filter((p) => p.value != null)).toHaveLength(3);
+  });
+
+  it('returns nothing without predictions', () => {
+    expect(buildForwardPath([], '6h', anchorT, 1e-6).points).toEqual([]);
+  });
+});
+
+describe('mergeHistory', () => {
+  const row = (p: number): HistoryRow => ({
+    made_at: iso(0),
+    target_time: iso(3600),
+    pred_price: p,
+    band_lo: p,
+    band_hi: p,
+    p_up: 0.5,
+    actual_price: null,
+    hit: null,
+  });
+
+  it('keeps last good rows for horizons that failed this round', () => {
+    const prev = { '1h': [row(1)], '3h': [row(3)] };
+    const out = mergeHistory(prev, { '1h': [row(11)] });
+    expect(out?.['1h'][0].pred_price).toBe(11);
+    expect(out?.['3h'][0].pred_price).toBe(3);
+  });
+
+  it('returns the previous state when nothing answered', () => {
+    const prev = { '1h': [row(1)] };
+    expect(mergeHistory(prev, {})).toBe(prev);
+    expect(mergeHistory(null, {})).toBeNull();
+  });
+
+  it('accepts an empty list as a real answer', () => {
+    expect(mergeHistory({ '1h': [row(1)] }, { '1h': [] })?.['1h']).toEqual([]);
+  });
+});
+
+describe('bestHorizon', () => {
+  const r = (horizon: Horizon, model_auc: number, price_only_auc: number, naive_auc: number, test_n = 1000) =>
+    ({ horizon, model_auc, price_only_auc, naive_auc, test_n }) as BacktestHorizon;
+
+  it('picks the highest model AUC among horizons beating both baselines', () => {
+    expect(bestHorizon([r('1h', 0.52, 0.51, 0.5), r('6h', 0.56, 0.53, 0.5), r('12h', 0.6, 0.61, 0.5)])).toBe('6h');
+  });
+
+  it('returns null when no horizon beats both baselines', () => {
+    expect(bestHorizon([r('1h', 0.51, 0.52, 0.5), r('3h', 0.5, 0.49, 0.5)])).toBeNull();
+  });
+
+  it(`requires test_n >= ${MIN_TEST_N}`, () => {
+    expect(bestHorizon([r('6h', 0.6, 0.5, 0.5, MIN_TEST_N - 1)])).toBeNull();
+    expect(bestHorizon([r('6h', 0.6, 0.5, 0.5, MIN_TEST_N)])).toBe('6h');
+    expect(bestHorizon([r('3h', 0.55, 0.5, 0.5, 5000), r('6h', 0.6, 0.5, 0.5, 50)])).toBe('3h');
+  });
+});
+
+describe('priceParts / fmtPrice', () => {
+  it('formats typical PEPE prices', () => {
+    expect(fmtPrice(0.00000346)).toBe('0.0₅3460');
+    expect(priceParts(0.00000346)).toEqual({ lead: '0.0', zeros: 5, digits: '3460' });
+  });
+
+  it('handles exact powers of ten', () => {
+    expect(fmtPrice(1e-6)).toBe('0.0₅1000');
+    expect(fmtPrice(1e-5)).toBe('0.0₄1000');
+    expect(fmtPrice(1e-7)).toBe('0.0₆1000');
+    expect(fmtPrice(0.001)).toBe('0.001000');
+  });
+
+  it('carries rounding across a power of ten', () => {
+    expect(fmtPrice(0.0000099996)).toBe('0.0₄1000'); // rounds up to 1.000e-5 = 0.00001
+    expect(fmtPrice(0.00000099996)).toBe('0.0₅1000');
+    expect(fmtPrice(0.00099996)).toBe('0.001000');
+  });
+
+  it('round-trips the value it shows', () => {
+    for (const v of [3.4567e-6, 9.9999e-6, 1e-6, 1.0001e-8, 7.2e-4, 5e-9]) {
+      const x = priceParts(v);
+      const shown = x.zeros == null ? Number(x.lead) : Number(`0.${'0'.repeat(x.zeros)}${x.digits}`);
+      expect(Math.abs(shown - v) / v).toBeLessThan(1e-3);
+    }
+  });
+
+  it('leaves cent-and-up prices and edge values alone', () => {
+    expect(fmtPrice(0.0099996)).toBe('0.01');
+    expect(fmtPrice(0)).toBe('0');
+    expect(fmtPrice(null)).toBe('—');
+    expect(fmtPrice(-0.00000346)).toBe('−0.0₅3460');
+  });
+});

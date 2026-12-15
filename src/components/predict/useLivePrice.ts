@@ -19,15 +19,23 @@ export interface LiveTick {
 
 const THROTTLE_MS = 400; // the trade stream can fire many times a second
 
+const EMPTY: LiveTick = { price: null, at: null, dir: 0, seq: 0, source: 'none' };
+
 export function useLivePrice(mode: 'live' | 'sample' | 'off', samplePrice: number | null): LiveTick {
-  const [tick, setTick] = useState<LiveTick>({ price: null, at: null, dir: 0, seq: 0, source: 'none' });
+  // The tick is tagged with the mode that produced it, so a simulated price can never be
+  // shown under a live page (not even for the render before the reset effect runs).
+  const [state, setState] = useState<{ mode: typeof mode; tick: LiveTick }>({ mode, tick: EMPTY });
   const lastRef = useRef<number | null>(null);
   const sampleSeed = useRef(samplePrice);
   sampleSeed.current = samplePrice;
 
   useEffect(() => {
+    // Every mode change starts from nothing: no carried-over price, direction or history.
+    lastRef.current = null;
+    setState({ mode, tick: EMPTY });
     if (mode === 'off') return;
     let cancelled = false;
+    const setTick = (f: (t: LiveTick) => LiveTick) => setState((st) => (st.mode === mode ? { mode, tick: f(st.tick) } : st));
     let pending: { p: number; src: PriceSource } | null = null;
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -149,7 +157,7 @@ export function useLivePrice(mode: 'live' | 'sample' | 'off', samplePrice: numbe
     };
   }, [mode]);
 
-  return tick;
+  return state.mode === mode ? state.tick : EMPTY;
 }
 
 export function usePrefersReducedMotion(): boolean {
