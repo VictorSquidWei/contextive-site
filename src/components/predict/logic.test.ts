@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { acceptSeed, ascUnique, bestHorizon, buildForwardPath, GESTURE_WINDOW_MS, initialFit, isUserRangeChange, mergeHistory, MIN_N_EFF, nextFit, priceSourceLabel, rangeMoved, STEP } from './logic';
+import { acceptSeed, ascUnique, bestHorizon, buildForwardPath, GESTURE_WINDOW_MS, initialFit, isUserRangeChange, mergeHistory, MIN_N_EFF, nextFit, pastCalls, priceSourceLabel, rangeMoved, STEP } from './logic';
 import { fmtPrice, priceParts } from './format';
 import { buildFixtures } from './fixtures';
 import type { BacktestHorizon, HistoryRow, Horizon, Prediction } from './types';
@@ -266,5 +266,18 @@ describe('acceptSeed (late REST seed never overwrites a newer price)', () => {
   });
   it('drops it after cleanup or abort', () => {
     expect(acceptSeed({ ...base, cancelled: true })).toBe(false);
+  });
+});
+
+describe('pastCalls (the past-calls layer never draws over the forecast)', () => {
+  const at = (iso: string) => Date.parse(iso) / 1000;
+  const row = (target: string) => ({ target_time: target, pred_price: 3.4e-6, band_lo: 3.3e-6, band_hi: 3.5e-6 });
+  const rows = [row('2026-12-15T00:00:00Z'), row('2026-12-15T06:00:00Z'), row('2026-12-15T06:30:00Z'), row('2026-12-15T12:00:00Z')];
+  it('keeps calls already due, drops pending ones and those left of the chart', () => {
+    const out = pastCalls(rows, at('2026-12-15T01:00:00Z'), at('2026-12-15T06:30:00Z'));
+    expect(out.map((r) => r.target_time)).toEqual(['2026-12-15T06:00:00Z', '2026-12-15T06:30:00Z']);
+  });
+  it('drops rows without a finite prediction', () => {
+    expect(pastCalls([{ ...row('2026-12-15T06:00:00Z'), pred_price: NaN }], 0, at('2026-12-15T07:00:00Z'))).toEqual([]);
   });
 });
