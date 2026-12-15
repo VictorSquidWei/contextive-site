@@ -575,7 +575,7 @@ function ChartLegend({ horizon, sel, stub, backup = null, className = '', hover 
         <span title={backup ?? undefined}>Forecast{stub ? ' (placeholder)' : backup ? ' (backup model)' : ''}</span>
       </span>
       {hover ? (
-        <span className="ml-auto"><ReadoutLine r={hover} horizon={horizon} stub={stub} /></span>
+        <span className="ml-auto"><ReadoutLine r={hover} horizon={horizon} stub={stub} backup={!!backup} /></span>
       ) : (
         sel && (
           <span className={`ml-auto tabular-nums ${stub ? 'text-muted' : 'text-ink'}`}>
@@ -592,8 +592,8 @@ const fmtWhen = (t: number) =>
   new Date(t * 1000).toLocaleString('en-US', { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
 
 /** What's under the crosshair: time, actual, the call (past or forecast) and its band. */
-function ReadoutLine({ r, horizon, stub }: { r: Readout; horizon: Horizon; stub: boolean }) {
-  const callLabel = r.kind === 'forecast' ? (stub ? 'Forecast (placeholder)' : 'Forecast') : `${horizon} call`;
+function ReadoutLine({ r, horizon, stub, backup = false }: { r: Readout; horizon: Horizon; stub: boolean; backup?: boolean }) {
+  const callLabel = r.kind === 'forecast' ? (stub ? 'Forecast (placeholder)' : backup ? 'Forecast (backup)' : 'Forecast') : `${horizon} call`;
   return (
     <span className="inline-flex flex-wrap items-baseline gap-x-3 gap-y-0.5 tabular-nums">
       <span className="text-ink">{fmtWhen(r.time)}</span>
@@ -660,6 +660,7 @@ function ChartOverlay({
   const box = useRef<HTMLDivElement>(null);
   const closeBtn = useRef<HTMLButtonElement>(null);
   const sel = predictions.find((p) => p.horizon === horizon);
+  const selBackup = backupTitleFor(sel, d.live);
 
   useEffect(() => {
     const prev = { body: document.body.style.overflow, html: document.documentElement.style.overflow };
@@ -719,7 +720,7 @@ function ChartOverlay({
           <span aria-hidden className="inline-block w-1.5 h-1.5 rotate-45 bg-ink shrink-0" />
           <h2 id="pd-full-title" className="small-caps text-[10px] tracking-[0.22em] text-ink">PEPE · Actual vs predicted</h2>
           <SampleTag on={sample} />
-          {stub && <StubTag />}
+          {stub ? <StubTag /> : selBackup && <BackupTag title={selBackup} />}
           <div className="flex flex-wrap items-center gap-2 ml-auto">
             <span className="inline-flex items-center gap-1.5">
               <span className="small-caps text-[9px] tracking-[0.18em] text-muted">Call</span>
@@ -751,14 +752,14 @@ function ChartOverlay({
         </div>
         <div className="px-3 sm:px-4 py-1.5 min-h-[30px] border-b border-ink/10 font-mono text-[11px] text-muted flex items-center" aria-live="off">
           {hover ? (
-            <ReadoutLine r={hover} horizon={horizon} stub={stub} />
+            <ReadoutLine r={hover} horizon={horizon} stub={stub} backup={!!selBackup} />
           ) : (
             <span className="tabular-nums">
               Live <Px value={tick.price ?? d.live?.price.last} className="text-ink" />
               {sel && (
                 <span className="ml-3">
                   {horizon} → <Px value={sel.pred_price} className={stub ? '' : 'text-ink'} /> at {fmtClock(sel.target_time)}
-                  {stub ? ' · placeholder' : ` · P(up) ${fmtRate(sel.p_up, 0)}`}
+                  {stub ? ' · placeholder' : `${selBackup ? ' · backup' : ''} · P(up) ${fmtRate(sel.p_up, 0)}`}
                 </span>
               )}
               <span className="hidden sm:inline ml-3">· hover or drag for values · Esc closes</span>
@@ -782,7 +783,7 @@ function ChartOverlay({
             <div className="p-4"><Pending>{d.failed.bars ? 'Price bars unavailable' : 'Loading price bars'}</Pending></div>
           )}
         </div>
-        <ChartLegend horizon={horizon} sel={undefined} stub={stub} className="px-3 sm:px-4 py-2 border-t border-ink/10" />
+        <ChartLegend horizon={horizon} sel={undefined} stub={stub} backup={selBackup} className="px-3 sm:px-4 py-2 border-t border-ink/10" />
       </div>
     </div>,
     document.body
