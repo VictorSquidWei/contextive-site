@@ -13,7 +13,7 @@ import { mockFallback, mockForced, mockStub, mockXPaused } from './config';
 import { usePredictData, type PredictData } from './usePredictData';
 import { useLivePrice, useNow, usePrefersReducedMotion, type LiveTick } from './useLivePrice';
 import { MainChart, TrackRecordChart } from './charts';
-import { bestHorizon, callLean, callSummary, emptyTrackText, isFallbackCall, leanBar, modelChip, MIN_N_EFF, priceSourceLabel } from './logic';
+import { bestHorizon, callLean, callSummary, effectiveModelStatus, emptyTrackText, isFallbackCall, leanBar, modelChip, MIN_N_EFF, priceSourceLabel } from './logic';
 import { fmtAgo, fmtClock, fmtCountdown, fmtDay, fmtNum, fmtPct, fmtPriceRange, fmtRate, priceParts } from './format';
 import {
   HORIZONS,
@@ -133,7 +133,8 @@ function StatusBar({ d, tick, now, compact, sel, stub }: { d: PredictData; tick:
     };
   }, [navH, compact]);
   const price = tick.price ?? d.live?.price.last ?? null;
-  const hasChip = modelChip(d.live?.model_status) != null;
+  const hasChip = modelChip(effectiveModelStatus(d.live?.model_status, d.live?.predictions)) != null;
+  const selBackup = backupTitleFor(sel, d.live);
   let badge: ReactNode;
   if (d.mode === 'sample') {
     badge = (
@@ -172,7 +173,7 @@ function StatusBar({ d, tick, now, compact, sel, stub }: { d: PredictData; tick:
           <span className="hidden sm:inline text-[11px]"><Delta v={d.live?.price.change_1h} /></span>
           {sel && (
             <span className={`hidden md:inline text-[11px] ${stub ? 'text-muted' : ''}`}>
-              {sel.horizon} → <Px value={sel.pred_price} /> {stub ? '· placeholder' : `· P(up) ${fmtRate(sel.p_up, 0)}`}
+              {sel.horizon} → <Px value={sel.pred_price} /> {stub ? '· placeholder' : `${selBackup ? '· backup ' : ''}· P(up) ${fmtRate(sel.p_up, 0)}`}
             </span>
           )}
         </span>
@@ -190,7 +191,7 @@ function StatusBar({ d, tick, now, compact, sel, stub }: { d: PredictData; tick:
 function ModelChip({ live }: { live: LiveSnapshot | null | undefined }) {
   // Reason/version: the snapshot's own, else the first backup call's.
   const fb = live?.predictions.find((p) => isFallbackCall(p, live.model_status));
-  const c = modelChip(live?.model_status, live?.fallback_reason ?? fb?.fallback_reason, live?.model_version ?? fb?.model_version);
+  const c = modelChip(effectiveModelStatus(live?.model_status, live?.predictions), live?.fallback_reason ?? fb?.fallback_reason, live?.model_version ?? fb?.model_version);
   if (!c) return null;
   const cls = c.kind === 'stub' ? 'border-dashed border-ink/60 text-ink' : c.kind === 'fallback' ? 'border-dotted border-ink/60 text-ink' : 'border-ink/30';
   return (
@@ -552,7 +553,7 @@ function HorizonToggle({ value, onChange, id }: { value: Horizon; onChange: (h: 
 }
 
 /** Chart key. Each swatch is drawn the way its line is drawn on the chart. */
-function ChartLegend({ horizon, sel, stub, className = '' }: { horizon: Horizon; sel: Prediction | undefined; stub: boolean; className?: string }) {
+function ChartLegend({ horizon, sel, stub, backup = null, className = '' }: { horizon: Horizon; sel: Prediction | undefined; stub: boolean; backup?: string | null; className?: string }) {
   return (
     <div className={`flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px] text-muted ${className}`}>
       <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-4 h-0.5 bg-ink" />Actual</span>
@@ -561,7 +562,7 @@ function ChartLegend({ horizon, sel, stub, className = '' }: { horizon: Horizon;
         <span aria-hidden className="relative w-5 h-2 bg-ink/15 border-y border-dashed border-ink/40">
           <span className="absolute left-0 right-0 top-1/2 border-t-2 border-dotted border-ink" />
         </span>
-        Forecast{stub ? ' (placeholder)' : ''}
+        <span title={backup ?? undefined}>Forecast{stub ? ' (placeholder)' : backup ? ' (backup model)' : ''}</span>
       </span>
       {sel && (
         <span className={`ml-auto tabular-nums ${stub ? 'text-muted' : 'text-ink'}`}>
@@ -1002,7 +1003,7 @@ export default function PredictPage() {
             <section className={`${PANEL} lg:col-span-8 min-w-0`} aria-labelledby="pd-chart">
               <PanelHead title="Actual vs predicted · 30m bars" sample={sample} right={<HorizonToggle value={horizon} onChange={setHorizon} id="pd-chart-toggle" />} />
               <h2 id="pd-chart" className="sr-only">Actual price for the last 72 hours with the {horizon} prediction band and forward path</h2>
-              <ChartLegend horizon={horizon} sel={sel} stub={stub} className="px-4 pt-2.5" />
+              <ChartLegend horizon={horizon} sel={sel} stub={stub} backup={backupTitleFor(sel, d.live)} className="px-4 pt-2.5" />
               <div className="h-[300px] sm:h-[380px] lg:h-[440px] p-1">
                 {d.bars && d.bars.length ? (
                   <MainChart bars={d.bars} history={d.history?.[horizon] ?? null} predictions={predictions} horizon={horizon} livePrice={tick.price} reducedMotion={reduced} />

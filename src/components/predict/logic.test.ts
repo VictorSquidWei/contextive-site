@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { acceptSeed, ascUnique, bestHorizon, buildForwardPath, callLean, callSummary, GESTURE_WINDOW_MS, initialFit, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, nextFit, emptyTrackText, fallbackReasonText, isFallbackCall, modelChip, nextResolutionIn, pastCalls, unscoredStatus, priceSourceLabel, rangeMoved, STEP } from './logic';
+import { acceptSeed, ascUnique, bestHorizon, buildForwardPath, callLean, callSummary, GESTURE_WINDOW_MS, initialFit, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, nextFit, effectiveModelStatus, emptyTrackText, fallbackReasonText, isFallbackCall, modelChip, nextResolutionIn, pastCalls, unscoredStatus, priceSourceLabel, rangeMoved, STEP } from './logic';
 import { fmtPrice, fmtPriceRange, priceParts } from './format';
 import { buildFixtures } from './fixtures';
 import type { BacktestHorizon, HistoryRow, Horizon, Prediction } from './types';
@@ -408,5 +408,18 @@ describe('isFallbackCall', () => {
     expect(isFallbackCall({}, 'fallback')).toBe(true);
     expect(isFallbackCall({}, 'live')).toBe(false);
     expect(isFallbackCall(undefined, 'fallback')).toBe(false);
+  });
+});
+
+describe('effectiveModelStatus', () => {
+  it('reports backup when any row fell back under a live or missing snapshot status', () => {
+    expect(effectiveModelStatus('live', [{ model_status: 'live' }, { model_status: 'fallback' }])).toBe('fallback');
+    expect(effectiveModelStatus(undefined, [{ fallback_reason: 'tinker_unavailable' }])).toBe('fallback');
+    expect(effectiveModelStatus('live', [{ model_status: 'live' }])).toBe('live');
+  });
+  it('keeps explicit stub/none/fallback and unknown statuses as they are', () => {
+    expect(effectiveModelStatus('stub', [{ model_status: 'fallback' }])).toBe('stub');
+    expect(effectiveModelStatus('none', [])).toBe('none');
+    expect(effectiveModelStatus('shadow', [{ model_status: 'fallback' }])).toBe('shadow');
   });
 });

@@ -287,6 +287,18 @@ export function modelChip(
   return { kind: 'unknown', text: 'Model: status unknown', short: 'Model: unknown', title: `The prediction service reported an unrecognised model status (${status})` };
 }
 
+/** The status the chip should show. Rows can report their own fallback while the
+ *  snapshot still says `live` (or nothing); then the chip says backup, not primary. */
+export function effectiveModelStatus(
+  status: string | null | undefined,
+  rows: { model_status?: string | null; fallback_reason?: string | null }[] | null | undefined
+): string | null | undefined {
+  if (status === 'stub' || status === 'none' || status === 'fallback') return status;
+  const known = status == null || status === '' || status === 'live';
+  if (known && (rows ?? []).some((r) => isFallbackCall(r, status))) return 'fallback';
+  return status;
+}
+
 /** Whether a call came from the price-only backup. A row's own provenance wins;
  *  otherwise it inherits the snapshot-level status. */
 export function isFallbackCall(p: { model_status?: string | null; fallback_reason?: string | null } | null | undefined, liveStatus: string | null | undefined): boolean {

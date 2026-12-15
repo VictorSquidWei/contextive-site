@@ -258,6 +258,27 @@ export function MainChart({
   // Wide enough to label every forward marker; tracked so a resize across the
   // breakpoint relabels them.
   const [roomy, setRoomy] = useState(false);
+  const roomyRef = useRef(roomy);
+  roomyRef.current = roomy;
+  const markSrc = useRef<{ preds: Prediction[]; anchorT: number; horizon: Horizon } | null>(null);
+  // On narrow charts the horizon labels crowd into each other; label only the selected one.
+  const paintMarks = () => {
+    const a = api.current;
+    const m = markSrc.current;
+    if (!a || !m) return;
+    a.marks.setMarkers(
+      m.preds.map(
+        (p): SeriesMarker<Time> => ({
+          time: forwardTime(p, m.anchorT) as UTCTimestamp,
+          position: 'aboveBar',
+          shape: 'circle',
+          color: p.horizon === m.horizon ? C.ink : C.faint,
+          text: roomyRef.current || p.horizon === m.horizon ? p.horizon : '',
+          size: p.horizon === m.horizon ? 1 : 0.5,
+        })
+      )
+    );
+  };
   useEffect(() => {
     const node = el.current;
     if (!node) return;
@@ -337,19 +358,8 @@ export function MainChart({
     const { points, band, preds } = buildForwardPath(predictions, horizon, anchorT, lastBar.current?.value);
     a.fwd.setData(points.map((p) => (p.value == null ? { time: p.time as UTCTimestamp } : { time: p.time as UTCTimestamp, value: p.value })) as (LineData<Time> | WhitespaceData<Time>)[]);
     a.fwdBand.setData(band);
-    // On narrow charts the horizon labels crowd into each other; label only the selected one.
-    a.marks.setMarkers(
-      preds.map(
-        (p): SeriesMarker<Time> => ({
-          time: forwardTime(p, anchorT) as UTCTimestamp,
-          position: 'aboveBar',
-          shape: 'circle',
-          color: p.horizon === horizon ? C.ink : C.faint,
-          text: roomy || p.horizon === horizon ? p.horizon : '',
-          size: p.horizon === horizon ? 1 : 0.5,
-        })
-      )
-    );
+    markSrc.current = { preds, anchorT, horizon };
+    paintMarks();
     // Phones get the last 24h plus the forward path; wider screens the full 72h.
     vp.sync(); // range shifts caused by new data are ours, not the user's
     const f = nextFit(fit.current, `${gen}|${horizon}`, line.length > 0);
@@ -359,7 +369,13 @@ export function MainChart({
     const endT = band.length ? band[band.length - 1].time + STEP * 2 : anchorT + STEP * 2;
     const fromT = wide ? t0 : Math.max(t0, anchorT - 24 * 3600);
     vp.programmatic(() => a.chart.timeScale().setVisibleRange({ from: fromT as UTCTimestamp, to: endT as UTCTimestamp }));
-  }, [bars, history, predictions, horizon, gen, roomy]);
+  }, [bars, history, predictions, horizon, gen]);
+
+  // A resize across the breakpoint only relabels the markers; it must not rewrite the
+  // series (that would drop the live tick drawn on top of the polled bars).
+  useEffect(() => {
+    paintMarks();
+  }, [roomy, gen]);
 
   // Live ticks update the current 30m bar's close (or open a new bar).
   useEffect(() => {
