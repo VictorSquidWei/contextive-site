@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus } from './logic';
+import { acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, segmentHorizon, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus } from './logic';
 import { fmtPrice, fmtPriceRange, priceParts } from './format';
 import { buildFixtures } from './fixtures';
 import type { BacktestHorizon, HistoryRow, Horizon, Prediction } from './types';
@@ -499,5 +499,19 @@ describe('readoutKind (crosshair: past call vs forecast)', () => {
     expect(readoutKind(50, 1, null, 100)).toBe('past');
     expect(readoutKind(150, null, 2, 100)).toBe('forecast');
     expect(readoutKind(150, null, null, 100)).toBeNull();
+  });
+});
+
+describe('segmentHorizon (whose call is under the crosshair)', () => {
+  const marks = [{ horizon: '1h' as const, time: 100 }, { horizon: '3h' as const, time: 300 }, { horizon: '24h' as const, time: 2400 }];
+  it('picks the horizon that ends the hovered segment', () => {
+    expect(segmentHorizon(marks, 50)).toBe('1h');
+    expect(segmentHorizon(marks, 100)).toBe('1h');
+    expect(segmentHorizon(marks, 101)).toBe('3h');
+    expect(segmentHorizon(marks, 2000)).toBe('24h');
+  });
+  it('is null past the last point', () => {
+    expect(segmentHorizon(marks, 2401)).toBeNull();
+    expect(segmentHorizon([], 1)).toBeNull();
   });
 });

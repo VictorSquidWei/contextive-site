@@ -367,6 +367,16 @@ export interface Readout {
   call: number | null;
   band: { lo: number; hi: number } | null;
   kind: 'past' | 'forecast' | null;
+  /** Forecasts: the horizon whose segment of the forward path is under the crosshair
+   *  (each horizon's call can come from a different model). */
+  fwdHorizon?: Horizon | null;
+}
+
+/** The forward-path segment at time t belongs to the first horizon whose target is at or
+ *  after t. `marks` are the forward points in time order. */
+export function segmentHorizon(marks: { horizon: Horizon; time: number }[], t: number): Horizon | null {
+  for (const m of marks) if (m.time >= t) return m.horizon;
+  return null;
 }
 
 /** The full-screen chart is open when the URL hash is #chart (so a shared link opens it

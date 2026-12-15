@@ -563,7 +563,7 @@ function HorizonToggle({ value, onChange, id }: { value: Horizon; onChange: (h: 
 }
 
 /** Chart key. Each swatch is drawn the way its line is drawn on the chart. */
-function ChartLegend({ horizon, sel, stub, backup = null, className = '', hover = null }: { horizon: Horizon; sel: Prediction | undefined; stub: boolean; backup?: string | null; className?: string; hover?: Readout | null }) {
+function ChartLegend({ horizon, sel, stub, backup = null, backupOf, className = '', hover = null }: { horizon: Horizon; sel: Prediction | undefined; stub: boolean; backup?: string | null; backupOf?: (h: Horizon) => boolean; className?: string; hover?: Readout | null }) {
   return (
     <div className={`flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px] text-muted ${className}`}>
       <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-4 h-0.5 bg-ink" />Actual</span>
@@ -575,7 +575,7 @@ function ChartLegend({ horizon, sel, stub, backup = null, className = '', hover 
         <span title={backup ?? undefined}>Forecast{stub ? ' (placeholder)' : backup ? ' (backup model)' : ''}</span>
       </span>
       {hover ? (
-        <span className="ml-auto"><ReadoutLine r={hover} horizon={horizon} stub={stub} backup={!!backup} /></span>
+        <span className="ml-auto"><ReadoutLine r={hover} horizon={horizon} stub={stub} backupOf={backupOf} /></span>
       ) : (
         sel && (
           <span className={`ml-auto tabular-nums ${stub ? 'text-muted' : 'text-ink'}`}>
@@ -592,8 +592,11 @@ const fmtWhen = (t: number) =>
   new Date(t * 1000).toLocaleString('en-US', { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
 
 /** What's under the crosshair: time, actual, the call (past or forecast) and its band. */
-function ReadoutLine({ r, horizon, stub, backup = false }: { r: Readout; horizon: Horizon; stub: boolean; backup?: boolean }) {
-  const callLabel = r.kind === 'forecast' ? (stub ? 'Forecast (placeholder)' : backup ? 'Forecast (backup)' : 'Forecast') : `${horizon} call`;
+function ReadoutLine({ r, horizon, stub, backupOf }: { r: Readout; horizon: Horizon; stub: boolean; backupOf?: (h: Horizon) => boolean }) {
+  // A forecast's provenance is per horizon: label the segment under the crosshair by its own call.
+  const seg = r.fwdHorizon ?? horizon;
+  const fwdLabel = `Forecast${r.fwdHorizon ? ` → ${r.fwdHorizon}` : ''}`;
+  const callLabel = r.kind === 'forecast' ? (stub ? `${fwdLabel} (placeholder)` : backupOf?.(seg) ? `${fwdLabel} (backup)` : fwdLabel) : `${horizon} call`;
   return (
     <span className="inline-flex flex-wrap items-baseline gap-x-3 gap-y-0.5 tabular-nums">
       <span className="text-ink">{fmtWhen(r.time)}</span>
@@ -661,6 +664,9 @@ function ChartOverlay({
   const closeBtn = useRef<HTMLButtonElement>(null);
   const sel = predictions.find((p) => p.horizon === horizon);
   const selBackup = backupTitleFor(sel, d.live);
+  // All horizons drawn: the legend flags backup if any drawn call came from it.
+  const anyBackup = predictions.map((p) => backupTitleFor(p, d.live)).find((t) => t != null) ?? null;
+  const backupOf = (h: Horizon) => !!backupTitleFor(predictions.find((p) => p.horizon === h), d.live);
 
   useEffect(() => {
     const prev = { body: document.body.style.overflow, html: document.documentElement.style.overflow };
@@ -752,7 +758,7 @@ function ChartOverlay({
         </div>
         <div className="px-3 sm:px-4 py-1.5 min-h-[30px] border-b border-ink/10 font-mono text-[11px] text-muted flex items-center" aria-live="off">
           {hover ? (
-            <ReadoutLine r={hover} horizon={horizon} stub={stub} backup={!!selBackup} />
+            <ReadoutLine r={hover} horizon={horizon} stub={stub} backupOf={backupOf} />
           ) : (
             <span className="tabular-nums">
               Live <Px value={tick.price ?? d.live?.price.last} className="text-ink" />
@@ -783,7 +789,7 @@ function ChartOverlay({
             <div className="p-4"><Pending>{d.failed.bars ? 'Price bars unavailable' : 'Loading price bars'}</Pending></div>
           )}
         </div>
-        <ChartLegend horizon={horizon} sel={undefined} stub={stub} backup={selBackup} className="px-3 sm:px-4 py-2 border-t border-ink/10" />
+        <ChartLegend horizon={horizon} sel={undefined} stub={stub} backup={allPaths ? anyBackup : selBackup} className="px-3 sm:px-4 py-2 border-t border-ink/10" />
       </div>
     </div>,
     document.body
@@ -1264,7 +1270,7 @@ export default function PredictPage() {
                 }
               />
               <h2 id="pd-chart" className="sr-only">Actual price for the last 72 hours with the {horizon} prediction band and forward path</h2>
-              <ChartLegend horizon={horizon} sel={sel} stub={stub} backup={backupTitleFor(sel, d.live)} hover={hover} className="px-4 pt-2.5 min-h-[24px]" />
+              <ChartLegend horizon={horizon} sel={sel} stub={stub} backup={backupTitleFor(sel, d.live)} backupOf={(h) => !!backupTitleFor(predictions.find((p) => p.horizon === h), d.live)} hover={hover} className="px-4 pt-2.5 min-h-[24px]" />
               <div className="h-[300px] sm:h-[380px] lg:h-[440px] p-1">
                 {d.bars && d.bars.length ? (
                   <MainChart bars={d.bars} history={d.history?.[horizon] ?? null} predictions={predictions} horizon={horizon} livePrice={tick.price} reducedMotion={reduced} onHover={setHover} />

@@ -23,7 +23,7 @@ import {
 } from 'lightweight-charts';
 import { fmtPrice, toSec } from './format';
 import { type Bar, type Horizon, type HistoryRow, type Prediction } from './types';
-import { ascUnique, bandAt, bandExtent, buildForwardPath, forwardTime, initialFit, interpAt, pastCalls, isUserRangeChange, nextFit, rangeFrom, readoutKind, STEP, type ChartRange, type FitState, type LogicalRange, type Readout } from './logic';
+import { ascUnique, bandAt, bandExtent, buildForwardPath, forwardTime, initialFit, interpAt, pastCalls, isUserRangeChange, nextFit, rangeFrom, readoutKind, segmentHorizon, STEP, type ChartRange, type FitState, type LogicalRange, type Readout } from './logic';
 
 type CanvasRenderingTarget2D = Parameters<IPrimitivePaneRenderer['draw']>[0];
 
@@ -380,7 +380,9 @@ export function MainChart({
     const kind = readoutKind(t, past, fwd, pastPts.length ? pastPts[pastPts.length - 1].time : null);
     const call = kind === 'past' ? past : kind === 'forecast' ? fwd : null;
     const band = kind === 'past' ? bandAt(a.pastBand.points(), t) : kind === 'forecast' ? bandAt(a.fwdBand.points(), t) : null;
-    return { time: t, actual, call, band, kind };
+    const m = markSrc.current;
+    const fwdHorizon = kind === 'forecast' && m ? segmentHorizon(m.preds.map((p) => ({ horizon: p.horizon, time: forwardTime(p, m.anchorT) })), t) : null;
+    return { time: t, actual, call, band, kind, fwdHorizon };
   };
   const refreshHover = () => {
     const cb = hoverRef.current;
