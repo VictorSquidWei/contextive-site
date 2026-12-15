@@ -23,7 +23,7 @@ import {
 } from 'lightweight-charts';
 import { fmtPrice, toSec } from './format';
 import { type Bar, type Horizon, type HistoryRow, type Prediction } from './types';
-import { ascUnique, buildForwardPath, forwardTime, initialFit, isUserRangeChange, nextFit, STEP, type FitState, type LogicalRange } from './logic';
+import { ascUnique, buildForwardPath, forwardTime, initialFit, pastCalls, isUserRangeChange, nextFit, STEP, type FitState, type LogicalRange } from './logic';
 
 type CanvasRenderingTarget2D = Parameters<IPrimitivePaneRenderer['draw']>[0];
 
@@ -310,14 +310,15 @@ export function MainChart({
     lastBar.current = line.length ? { time: line[line.length - 1].time as number, value: line[line.length - 1].value } : null;
     const t0 = line.length ? (line[0].time as number) : 0;
 
-    const hist = (history ?? [])
-      .map((r) => ({ ...r, ts: toSec(r.target_time) }))
-      .filter((r) => r.ts >= t0 && Number.isFinite(r.pred_price));
+    // Past calls only: a call whose target time is still ahead belongs to the forward
+    // path, not here, or it draws a second band and line on top of the forecast.
+    const anchorT = lastBar.current?.time ?? Math.floor(Date.now() / 1000);
+    // Cutoff is "now" (or the last bar if later), so due calls still show while bars lag a poll.
+    const hist = pastCalls(history ?? [], t0, Math.max(anchorT, Math.floor(Date.now() / 1000)));
     a.past.setData(ascUnique(hist.map((r) => ({ time: r.ts as UTCTimestamp, value: r.pred_price }))));
     a.pastBand.setData(hist.map((r) => ({ time: r.ts, lo: r.band_lo, hi: r.band_hi })).sort((x, y) => x.time - y.time));
 
     // Forward path: from the last bar through each horizon up to the selected one.
-    const anchorT = lastBar.current?.time ?? Math.floor(Date.now() / 1000);
     const { points, band, preds } = buildForwardPath(predictions, horizon, anchorT, lastBar.current?.value);
     a.fwd.setData(points.map((p) => (p.value == null ? { time: p.time as UTCTimestamp } : { time: p.time as UTCTimestamp, value: p.value })) as (LineData<Time> | WhitespaceData<Time>)[]);
     a.fwdBand.setData(band);

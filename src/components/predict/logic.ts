@@ -165,3 +165,15 @@ export function priceSourceLabel(source: 'websocket' | 'rest-seed' | 'rest' | 's
 export function acceptSeed(s: { cancelled: boolean; pricedAlready: boolean; fallbackStarted: boolean }): boolean {
   return !s.cancelled && !s.pricedAlready && !s.fallbackStarted;
 }
+
+/** History rows to draw as "past calls": target time inside the chart and already
+ *  reached (at or before the last bar). Calls still pending are the forward path. */
+export function pastCalls<T extends { target_time: string; pred_price: number }>(
+  rows: T[],
+  t0: number,
+  anchorT: number
+): (T & { ts: number })[] {
+  return rows
+    .map((r) => ({ ...r, ts: toSec(r.target_time) }))
+    .filter((r) => r.ts >= t0 && r.ts <= anchorT && Number.isFinite(r.pred_price));
+}
