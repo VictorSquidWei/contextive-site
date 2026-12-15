@@ -629,8 +629,12 @@ function ReadoutLine({ r, horizon, stub, backupOf, stubOf }: { r: Readout; horiz
  *  same grid cell, so hovering never resizes it (the chart doesn't move under the pointer)
  *  and nothing is clipped. */
 function ReadoutSlot({ horizon, price, idle, children, className = '' }: { horizon: Horizon; price: number | null | undefined; idle: ReactNode; children: ReactNode; className?: string }) {
+  // Widest values at this price's magnitude: all significant digits, and a band that crosses
+  // a magnitude boundary (fmtPriceRange then prints two full prices).
   const p = price != null && Number.isFinite(price) && price > 0 ? price : 3.4567e-6;
-  const longest: Readout = { time: 0, actual: p, call: p, band: { lo: p * 0.97, hi: p * 1.03 }, kind: 'forecast', fwdHorizon: '12h' };
+  const m = 10 ** Math.floor(Math.log10(p));
+  const wide = m * 9.9999;
+  const longest: Readout = { time: 0, actual: wide, call: wide, band: { lo: m * 0.999, hi: m * 9.99 }, kind: 'forecast', fwdHorizon: '12h' };
   return (
     <div className={`grid leading-4 ${className}`} aria-live="off">
       <div aria-hidden className="invisible [grid-area:1/1]">{idle}</div>
