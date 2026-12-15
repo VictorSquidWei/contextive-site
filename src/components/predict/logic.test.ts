@@ -414,6 +414,8 @@ describe('isFallbackCall', () => {
     expect(isFallbackCall({}, 'fallback')).toBe(true);
     expect(isFallbackCall({}, 'live')).toBe(false);
     expect(isFallbackCall(undefined, 'fallback')).toBe(false);
+  });
+});
 
 describe('rangeFrom (chart range control)', () => {
   const t0 = 1_000_000;

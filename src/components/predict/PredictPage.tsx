@@ -7,13 +7,14 @@
 //     page says "Sample data" in the status bar, a banner, and on each panel;
 //   * posts show a paraphrase and a "view on X" link only; never a username.
 
-import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { mockFallback, mockForced, mockStub, mockXPaused } from './config';
 import { usePredictData, type PredictData } from './usePredictData';
 import { useLivePrice, useNow, usePrefersReducedMotion, type LiveTick } from './useLivePrice';
 import { MainChart, TrackRecordChart } from './charts';
-import { bestHorizon, callLean, callSummary, effectiveModelStatus, emptyTrackText, isFallbackCall, leanBar, modelChip, MIN_N_EFF, priceSourceLabel } from './logic';
+import { bestHorizon, callLean, callSummary, CHART_HASH, CHART_RANGES, effectiveModelStatus, emptyTrackText, isChartHash, isFallbackCall, leanBar, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout } from './logic';
 import { fmtAgo, fmtClock, fmtCountdown, fmtDay, fmtNum, fmtPct, fmtPriceRange, fmtRate, priceParts } from './format';
 import {
   HORIZONS,
@@ -562,7 +563,7 @@ function HorizonToggle({ value, onChange, id }: { value: Horizon; onChange: (h: 
 }
 
 /** Chart key. Each swatch is drawn the way its line is drawn on the chart. */
-function ChartLegend({ horizon, sel, stub, backup = null, className = '' }: { horizon: Horizon; sel: Prediction | undefined; stub: boolean; backup?: string | null; className?: string }) {
+function ChartLegend({ horizon, sel, stub, backup = null, className = '', hover = null }: { horizon: Horizon; sel: Prediction | undefined; stub: boolean; backup?: string | null; className?: string; hover?: Readout | null }) {
   return (
     <div className={`flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px] text-muted ${className}`}>
       <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-4 h-0.5 bg-ink" />Actual</span>
@@ -573,12 +574,206 @@ function ChartLegend({ horizon, sel, stub, backup = null, className = '' }: { ho
         </span>
         <span title={backup ?? undefined}>Forecast{stub ? ' (placeholder)' : backup ? ' (backup model)' : ''}</span>
       </span>
-      {sel && (
-        <span className={`ml-auto tabular-nums ${stub ? 'text-muted' : 'text-ink'}`}>
-          {horizon} → <Px value={sel.pred_price} /> at {fmtClock(sel.target_time)}
-        </span>
+      {hover ? (
+        <span className="ml-auto"><ReadoutLine r={hover} horizon={horizon} stub={stub} /></span>
+      ) : (
+        sel && (
+          <span className={`ml-auto tabular-nums ${stub ? 'text-muted' : 'text-ink'}`}>
+            {horizon} → <Px value={sel.pred_price} /> at {fmtClock(sel.target_time)}
+          </span>
+        )
       )}
     </div>
+  );
+}
+
+// ── Chart readout + full-screen chart ────────────────────────────────────────
+const fmtWhen = (t: number) =>
+  new Date(t * 1000).toLocaleString('en-US', { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
+
+/** What's under the crosshair: time, actual, the call (past or forecast) and its band. */
+function ReadoutLine({ r, horizon, stub }: { r: Readout; horizon: Horizon; stub: boolean }) {
+  const callLabel = r.kind === 'forecast' ? (stub ? 'Forecast (placeholder)' : 'Forecast') : `${horizon} call`;
+  return (
+    <span className="inline-flex flex-wrap items-baseline gap-x-3 gap-y-0.5 tabular-nums">
+      <span className="text-ink">{fmtWhen(r.time)}</span>
+      <span>Actual <Px value={r.actual} className="text-ink" /></span>
+      {r.call != null && (
+        <span>
+          {callLabel} <Px value={r.call} className={stub ? 'text-muted' : 'text-ink'} />
+        </span>
+      )}
+      {r.band && <span>Band <span className="text-ink">{fmtPriceRange(r.band.lo, r.band.hi)}</span></span>}
+    </span>
+  );
+}
+
+function RangeToggle({ value, onChange }: { value: ChartRange; onChange: (r: ChartRange) => void }) {
+  return (
+    <div role="group" aria-label="Chart range" className="flex border border-ink/25">
+      {CHART_RANGES.map((r, i) => (
+        <button
+          key={r}
+          type="button"
+          aria-pressed={value === r}
+          onClick={() => onChange(r)}
+          className={`font-mono text-[11px] min-w-[44px] sm:min-w-[40px] min-h-[44px] sm:min-h-[30px] px-2 tabular-nums transition-colors ${
+            value === r ? 'bg-ink text-paper' : 'text-muted hover:text-ink'
+          } ${i ? 'border-l border-ink/25' : ''}`}
+        >
+          {r}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const FOCUSABLE = 'button:not([disabled]), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
+
+/** Full-viewport chart. Same MainChart as the inline one, with a range control, an
+ *  all-horizons toggle and a crosshair readout. Esc, the close button and browser back
+ *  close it; focus stays inside while open and the page behind doesn't scroll. */
+function ChartOverlay({
+  d,
+  horizon,
+  setHorizon,
+  predictions,
+  tick,
+  reduced,
+  stub,
+  sample,
+  onClose,
+}: {
+  d: PredictData;
+  horizon: Horizon;
+  setHorizon: (h: Horizon) => void;
+  predictions: Prediction[];
+  tick: LiveTick;
+  reduced: boolean;
+  stub: boolean;
+  sample: boolean;
+  onClose: () => void;
+}) {
+  const [range, setRange] = useState<ChartRange>('24h');
+  const [allPaths, setAllPaths] = useState(false);
+  const [hover, setHover] = useState<Readout | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const closeBtn = useRef<HTMLButtonElement>(null);
+  const sel = predictions.find((p) => p.horizon === horizon);
+
+  useEffect(() => {
+    const prev = { body: document.body.style.overflow, html: document.documentElement.style.overflow };
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    closeBtn.current?.focus();
+    return () => {
+      document.body.style.overflow = prev.body;
+      document.documentElement.style.overflow = prev.html;
+    };
+  }, []);
+
+  const onKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      onClose();
+      return;
+    }
+    if (e.key !== 'Tab' || !box.current) return;
+    const els = [...box.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.offsetParent !== null);
+    if (!els.length) return;
+    const first = els[0];
+    const last = els[els.length - 1];
+    if (e.shiftKey && (document.activeElement === first || !box.current.contains(document.activeElement))) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
+
+  return createPortal(
+    <div className="dark">
+      <div
+        ref={box}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="pd-full-title"
+        onKeyDown={onKey}
+        className="fixed inset-0 z-[70] bg-paper text-ink flex flex-col h-[100dvh] pd-in"
+        style={{ paddingLeft: 'env(safe-area-inset-left)', paddingRight: 'env(safe-area-inset-right)', paddingBottom: 'env(safe-area-inset-bottom)' }}
+      >
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 sm:px-4 py-2 border-b border-ink/15">
+          <span aria-hidden className="inline-block w-1.5 h-1.5 rotate-45 bg-ink shrink-0" />
+          <h2 id="pd-full-title" className="small-caps text-[10px] tracking-[0.22em] text-ink">PEPE · Actual vs predicted</h2>
+          <SampleTag on={sample} />
+          {stub && <StubTag />}
+          <div className="flex flex-wrap items-center gap-2 ml-auto">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="small-caps text-[9px] tracking-[0.18em] text-muted">Call</span>
+              <HorizonToggle value={horizon} onChange={setHorizon} id="pd-full-h" />
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="small-caps text-[9px] tracking-[0.18em] text-muted">Window</span>
+              <RangeToggle value={range} onChange={setRange} />
+            </span>
+            <button
+              type="button"
+              aria-pressed={allPaths}
+              onClick={() => setAllPaths((v) => !v)}
+              title="Draw the forecast through every horizon, 1h to 24h"
+              className={`font-mono text-[11px] px-2.5 min-h-[44px] sm:min-h-[30px] border transition-colors ${allPaths ? 'bg-ink text-paper border-ink' : 'border-ink/25 text-muted hover:text-ink'}`}
+            >
+              All horizons
+            </button>
+            <button
+              ref={closeBtn}
+              type="button"
+              onClick={onClose}
+              aria-label="Close full-screen chart"
+              className="min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[30px] border border-ink/25 hover:border-ink text-ink font-mono text-[14px] leading-none"
+            >
+              <span aria-hidden>✕</span>
+            </button>
+          </div>
+        </div>
+        <div className="px-3 sm:px-4 py-1.5 min-h-[30px] border-b border-ink/10 font-mono text-[11px] text-muted flex items-center" aria-live="off">
+          {hover ? (
+            <ReadoutLine r={hover} horizon={horizon} stub={stub} />
+          ) : (
+            <span className="tabular-nums">
+              Live <Px value={tick.price ?? d.live?.price.last} className="text-ink" />
+              {sel && (
+                <span className="ml-3">
+                  {horizon} → <Px value={sel.pred_price} className={stub ? '' : 'text-ink'} /> at {fmtClock(sel.target_time)}
+                  {stub ? ' · placeholder' : ` · P(up) ${fmtRate(sel.p_up, 0)}`}
+                </span>
+              )}
+              <span className="hidden sm:inline ml-3">· hover or drag for values · Esc closes</span>
+            </span>
+          )}
+        </div>
+        <div className="flex-1 min-h-0 p-1">
+          {d.bars && d.bars.length ? (
+            <MainChart
+              bars={d.bars}
+              history={d.history?.[horizon] ?? null}
+              predictions={predictions}
+              horizon={horizon}
+              livePrice={tick.price}
+              reducedMotion={reduced}
+              range={range}
+              allPaths={allPaths}
+              onHover={setHover}
+            />
+          ) : (
+            <div className="p-4"><Pending>{d.failed.bars ? 'Price bars unavailable' : 'Loading price bars'}</Pending></div>
+          )}
+        </div>
+        <ChartLegend horizon={horizon} sel={undefined} stub={stub} className="px-3 sm:px-4 py-2 border-t border-ink/10" />
+      </div>
+    </div>,
+    document.body
   );
 }
 
@@ -908,7 +1103,9 @@ function Accuracy({
 
 // ── Page ─────────────────────────────────────────────────────────────────────
 export default function PredictPage() {
-  const { search } = useLocation();
+  const location = useLocation();
+  const { search } = location;
+  const navigate = useNavigate();
   const forced = mockForced(search);
   const d = usePredictData(forced, { xPaused: mockXPaused(search), stub: mockStub(search), fallback: mockFallback(search) });
   const sample = d.mode === 'sample';
@@ -930,6 +1127,21 @@ export default function PredictPage() {
   const accEmpty = testAccEmpty(d);
   const heroRef = useRef<HTMLElement>(null);
   const heroOut = useOutOfView(heroRef);
+  const [hover, setHover] = useState<Readout | null>(null);
+  // Full-screen chart lives in the URL (#chart): shared links open it, browser back closes it.
+  const full = isChartHash(location.hash);
+  const fullBtn = useRef<HTMLButtonElement>(null);
+  const wasFull = useRef(full);
+  const openFull = () => navigate({ pathname: location.pathname, search, hash: CHART_HASH }, { state: { pdChart: true } });
+  const closeFull = () => {
+    // Opened from this page: step back so Back doesn't reopen it. Opened from a link: drop the hash.
+    if ((location.state as { pdChart?: boolean } | null)?.pdChart) navigate(-1);
+    else navigate({ pathname: location.pathname, search, hash: '' }, { replace: true });
+  };
+  useEffect(() => {
+    if (wasFull.current && !full) fullBtn.current?.focus();
+    wasFull.current = full;
+  }, [full]);
 
   useEffect(() => {
     const prev = document.title;
@@ -1010,12 +1222,32 @@ export default function PredictPage() {
             </section>
 
             <section className={`${PANEL} lg:col-span-8 min-w-0`} aria-labelledby="pd-chart">
-              <PanelHead title="Actual vs predicted · 30m bars" sample={sample} right={<HorizonToggle value={horizon} onChange={setHorizon} id="pd-chart-toggle" />} />
+              <PanelHead
+                title="Actual vs predicted · 30m bars"
+                sample={sample}
+                right={
+                  <div className="flex items-center gap-2">
+                    <HorizonToggle value={horizon} onChange={setHorizon} id="pd-chart-toggle" />
+                    <button
+                      ref={fullBtn}
+                      type="button"
+                      onClick={openFull}
+                      aria-label="Open chart full screen"
+                      title="Full screen"
+                      className="min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[30px] border border-ink/25 hover:border-ink text-ink inline-flex items-center justify-center"
+                    >
+                      <svg aria-hidden viewBox="0 0 12 12" className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="1.4">
+                        <path d="M1 4.5V1h3.5M7.5 1H11v3.5M11 7.5V11H7.5M4.5 11H1V7.5" />
+                      </svg>
+                    </button>
+                  </div>
+                }
+              />
               <h2 id="pd-chart" className="sr-only">Actual price for the last 72 hours with the {horizon} prediction band and forward path</h2>
-              <ChartLegend horizon={horizon} sel={sel} stub={stub} backup={backupTitleFor(sel, d.live)} className="px-4 pt-2.5" />
+              <ChartLegend horizon={horizon} sel={sel} stub={stub} backup={backupTitleFor(sel, d.live)} hover={hover} className="px-4 pt-2.5 min-h-[24px]" />
               <div className="h-[300px] sm:h-[380px] lg:h-[440px] p-1">
                 {d.bars && d.bars.length ? (
-                  <MainChart bars={d.bars} history={d.history?.[horizon] ?? null} predictions={predictions} horizon={horizon} livePrice={tick.price} reducedMotion={reduced} />
+                  <MainChart bars={d.bars} history={d.history?.[horizon] ?? null} predictions={predictions} horizon={horizon} livePrice={tick.price} reducedMotion={reduced} onHover={setHover} />
                 ) : (
                   <div className="p-4"><Pending>{d.failed.bars ? 'Price bars unavailable' : 'Loading price bars'}</Pending></div>
                 )}
@@ -1028,6 +1260,9 @@ export default function PredictPage() {
             <Accuracy d={d} rows={btRows} best={best} win={win} setWin={setWin} sample={sample} />
           </div>
 
+          {full && (
+            <ChartOverlay d={d} horizon={horizon} setHorizon={setHorizon} predictions={predictions} tick={tick} reduced={reduced} stub={stub} sample={sample} onClose={closeFull} />
+          )}
           <footer className="border-t border-ink/15 px-3 sm:px-4 py-4 grid gap-4 md:grid-cols-2 text-[12px] leading-relaxed text-muted">
             <p>
               <span className="small-caps text-[9px] tracking-[0.2em] text-ink block mb-1">Not financial advice</span>
