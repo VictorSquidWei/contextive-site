@@ -313,7 +313,8 @@ export function MainChart({
     // Past calls only: a call whose target time is still ahead belongs to the forward
     // path, not here, or it draws a second band and line on top of the forecast.
     const anchorT = lastBar.current?.time ?? Math.floor(Date.now() / 1000);
-    const hist = pastCalls(history ?? [], t0, anchorT);
+    // Cutoff is "now" (or the last bar if later), so due calls still show while bars lag a poll.
+    const hist = pastCalls(history ?? [], t0, Math.max(anchorT, Math.floor(Date.now() / 1000)));
     a.past.setData(ascUnique(hist.map((r) => ({ time: r.ts as UTCTimestamp, value: r.pred_price }))));
     a.pastBand.setData(hist.map((r) => ({ time: r.ts, lo: r.band_lo, hi: r.band_hi })).sort((x, y) => x.time - y.time));
 
