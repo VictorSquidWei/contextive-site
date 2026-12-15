@@ -263,7 +263,6 @@ export const FALLBACK_REASONS: Record<string, string> = {
   tinker_timeout: 'Primary model timed out',
   breaker_open: 'Primary model paused after repeated failures',
   llm_error: 'Primary model error',
-  gbm_error: 'Backup model reported an error',
 };
 
 /** One line for the backup tooltip's cause. Known reasons get friendly text; unknown
@@ -276,6 +275,21 @@ export function fallbackReasonText(reason: string | null | undefined): string {
   return raw ? `Primary model unavailable (${raw})` : 'Primary model unavailable';
 }
 
+/** Tooltip for placeholder calls. Names no model: no model made them. */
+export const PLACEHOLDER_TITLE = 'Prediction models unavailable; placeholder values shown, not a forecast.';
+
+type Provenance = { model_status?: string | null; fallback_reason?: string | null; is_stub?: boolean | null };
+
+/** Whether the placeholder served a call: the snapshot is a stub, the row is flagged
+ *  is_stub / model_status "stub", or the serve chain fell through the GBM too
+ *  (fallback_reason "gbm_error": LLM → GBM → stub). Such calls are never a forecast,
+ *  a badge candidate or part of model accuracy. */
+export function isPlaceholderCall(p: Provenance | null | undefined, liveStatus: string | null | undefined): boolean {
+  if (liveStatus === 'stub') return true;
+  if (!p) return false;
+  return p.is_stub === true || p.model_status === 'stub' || (p.fallback_reason ?? '').trim().toLowerCase() === 'gbm_error';
+}
+
 /** Status-bar chip for the model behind the current calls. `live` (the primary model)
  *  and a missing status get no chip; anything unrecognised gets a neutral
  *  "status unknown" chip rather than passing as the primary model. */
@@ -285,8 +299,10 @@ export function modelChip(
   version?: string | null
 ): { kind: ModelChipKind; text: string; short: string; title: string } | null {
   if (status == null || status === '' || status === 'live') return null;
-  if (status === 'stub') return { kind: 'stub', text: 'Model: placeholder', short: 'Placeholder', title: 'The prediction service is running a placeholder, not the trained model' };
+  if (status === 'stub') return { kind: 'stub', text: 'Model: placeholder', short: 'Placeholder', title: PLACEHOLDER_TITLE };
   if (status === 'none') return { kind: 'none', text: 'Model: no calls yet', short: 'No calls yet', title: 'No model has made a call yet' };
+  // gbm_error: the backup failed too, so the placeholder served it; never call it a backup.
+  if (status === 'fallback' && (reason ?? '').trim().toLowerCase() === 'gbm_error') return modelChip('stub');
   if (status === 'fallback') {
     const title = [
       `${fallbackReasonText(reason)}; price-only backup model in use.`,
@@ -303,9 +319,12 @@ export function modelChip(
  *  snapshot still says `live` (or nothing); then the chip says backup, not primary. */
 export function effectiveModelStatus(
   status: string | null | undefined,
-  rows: { model_status?: string | null; fallback_reason?: string | null }[] | null | undefined
+  rows: Provenance[] | null | undefined
 ): string | null | undefined {
-  if (status === 'stub' || status === 'none' || status === 'fallback') return status;
+  if (status === 'stub' || status === 'none') return status;
+  // Any placeholder row (the whole serve chain failed) wins over backup and live.
+  if ((rows ?? []).some((r) => isPlaceholderCall(r, status))) return 'stub';
+  if (status === 'fallback') return status;
   const known = status == null || status === '' || status === 'live';
   if (known && (rows ?? []).some((r) => isFallbackCall(r, status))) return 'fallback';
   return status;
@@ -313,8 +332,8 @@ export function effectiveModelStatus(
 
 /** Whether a call came from the price-only backup. A row's own provenance wins;
  *  otherwise it inherits the snapshot-level status. */
-export function isFallbackCall(p: { model_status?: string | null; fallback_reason?: string | null } | null | undefined, liveStatus: string | null | undefined): boolean {
-  if (!p) return false;
+export function isFallbackCall(p: Provenance | null | undefined, liveStatus: string | null | undefined): boolean {
+  if (!p || isPlaceholderCall(p, liveStatus)) return false;
   if (p.model_status != null && p.model_status !== '') return p.model_status === 'fallback';
   if (p.fallback_reason) return true;
   return liveStatus === 'fallback';

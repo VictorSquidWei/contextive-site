@@ -10,11 +10,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { mockFallback, mockForced, mockStub, mockXPaused } from './config';
+import { mockFallback, mockForced, mockGbmError, mockStub, mockXPaused } from './config';
 import { usePredictData, type PredictData } from './usePredictData';
 import { useLivePrice, useNow, usePrefersReducedMotion, type LiveTick } from './useLivePrice';
 import { MainChart, TrackRecordChart } from './charts';
-import { bestHorizon, callLean, callSummary, CHART_HASH, CHART_RANGES, effectiveModelStatus, emptyTrackText, isChartHash, isFallbackCall, leanBar, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout } from './logic';
+import { bestHorizon, callLean, callSummary, CHART_HASH, CHART_RANGES, effectiveModelStatus, emptyTrackText, isChartHash, isFallbackCall, isPlaceholderCall, leanBar, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout } from './logic';
 import { fmtAgo, fmtClock, fmtCountdown, fmtDay, fmtNum, fmtPct, fmtPriceRange, fmtRate, priceParts } from './format';
 import {
   HORIZONS,
@@ -280,7 +280,8 @@ function TickerTape({ items, reduced, now }: { items: FeedItem[]; reduced: boole
 
 // ── Price hero ────────────────────────────────────────────────────────────────
 function PriceHero({ d, tick, reduced, sample, now, heroRef }: { d: PredictData; tick: LiveTick; reduced: boolean; sample: boolean; now: number; heroRef?: Ref<HTMLElement> }) {
-  const stub = d.live?.model_status === 'stub';
+  const p1Row = d.live?.predictions.find((p) => p.horizon === '1h');
+  const stub = isPlaceholderCall(p1Row, d.live?.model_status);
   const price = tick.price ?? d.live?.price.last ?? null;
   const p1 = d.live?.predictions.find((p) => p.horizon === '1h') ?? null;
   const backup1 = backupTitleFor(p1, d.live);
@@ -563,7 +564,7 @@ function HorizonToggle({ value, onChange, id }: { value: Horizon; onChange: (h: 
 }
 
 /** Chart key. Each swatch is drawn the way its line is drawn on the chart. */
-function ChartLegend({ horizon, sel, stub, backup = null, backupOf, className = '', hover = null }: { horizon: Horizon; sel: Prediction | undefined; stub: boolean; backup?: string | null; backupOf?: (h: Horizon) => boolean; className?: string; hover?: Readout | null }) {
+function ChartLegend({ horizon, sel, stub, backup = null, backupOf, stubOf, className = '', hover = null }: { horizon: Horizon; sel: Prediction | undefined; stub: boolean; backup?: string | null; backupOf?: (h: Horizon) => boolean; stubOf?: (h: Horizon) => boolean; className?: string; hover?: Readout | null }) {
   return (
     <div className={`flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px] text-muted ${className}`}>
       <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-4 h-0.5 bg-ink" />Actual</span>
@@ -575,7 +576,7 @@ function ChartLegend({ horizon, sel, stub, backup = null, backupOf, className = 
         <span title={backup ?? undefined}>Forecast{stub ? ' (placeholder)' : backup ? ' (backup model)' : ''}</span>
       </span>
       {hover ? (
-        <span className="ml-auto"><ReadoutLine r={hover} horizon={horizon} stub={stub} backupOf={backupOf} /></span>
+        <span className="ml-auto"><ReadoutLine r={hover} horizon={horizon} stub={stub} backupOf={backupOf} stubOf={stubOf} /></span>
       ) : (
         sel && (
           <span className={`ml-auto tabular-nums ${stub ? 'text-muted' : 'text-ink'}`}>
@@ -592,11 +593,12 @@ const fmtWhen = (t: number) =>
   new Date(t * 1000).toLocaleString('en-US', { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
 
 /** What's under the crosshair: time, actual, the call (past or forecast) and its band. */
-function ReadoutLine({ r, horizon, stub, backupOf }: { r: Readout; horizon: Horizon; stub: boolean; backupOf?: (h: Horizon) => boolean }) {
+function ReadoutLine({ r, horizon, stub, backupOf, stubOf }: { r: Readout; horizon: Horizon; stub: boolean; backupOf?: (h: Horizon) => boolean; stubOf?: (h: Horizon) => boolean }) {
   // A forecast's provenance is per horizon: label the segment under the crosshair by its own call.
   const seg = r.fwdHorizon ?? horizon;
   const fwdLabel = `Forecast${r.fwdHorizon ? ` → ${r.fwdHorizon}` : ''}`;
-  const callLabel = r.kind === 'forecast' ? (stub ? `${fwdLabel} (placeholder)` : backupOf?.(seg) ? `${fwdLabel} (backup)` : fwdLabel) : `${horizon} call`;
+  const segStub = stubOf ? stubOf(seg) : stub;
+  const callLabel = r.kind === 'forecast' ? (segStub ? `${fwdLabel} (placeholder)` : backupOf?.(seg) ? `${fwdLabel} (backup)` : fwdLabel) : `${horizon} call`;
   return (
     <span className="inline-flex flex-wrap items-baseline gap-x-3 gap-y-0.5 tabular-nums">
       <span className="text-ink">{fmtWhen(r.time)}</span>
@@ -666,6 +668,7 @@ function ChartOverlay({
   const selBackup = backupTitleFor(sel, d.live);
   // All horizons drawn: the legend flags backup if any drawn call came from it.
   const anyBackup = predictions.map((p) => backupTitleFor(p, d.live)).find((t) => t != null) ?? null;
+  const stubOf = (h: Horizon) => isPlaceholderCall(predictions.find((p) => p.horizon === h), d.live?.model_status);
   const backupOf = (h: Horizon) => !!backupTitleFor(predictions.find((p) => p.horizon === h), d.live);
 
   useEffect(() => {
@@ -758,7 +761,7 @@ function ChartOverlay({
         </div>
         <div className="px-3 sm:px-4 py-1.5 min-h-[30px] border-b border-ink/10 font-mono text-[11px] text-muted flex items-center" aria-live="off">
           {hover ? (
-            <ReadoutLine r={hover} horizon={horizon} stub={stub} backupOf={backupOf} />
+            <ReadoutLine r={hover} horizon={horizon} stub={stub} backupOf={backupOf} stubOf={stubOf} />
           ) : (
             <span className="tabular-nums">
               Live <Px value={tick.price ?? d.live?.price.last} className="text-ink" />
@@ -789,7 +792,7 @@ function ChartOverlay({
             <div className="p-4"><Pending>{d.failed.bars ? 'Price bars unavailable' : 'Loading price bars'}</Pending></div>
           )}
         </div>
-        <ChartLegend horizon={horizon} sel={undefined} stub={stub} backup={allPaths ? anyBackup : selBackup} className="px-3 sm:px-4 py-2 border-t border-ink/10" />
+        <ChartLegend horizon={horizon} sel={undefined} stub={allPaths ? stub || HORIZONS.some(stubOf) : stub} backup={allPaths ? anyBackup : selBackup} className="px-3 sm:px-4 py-2 border-t border-ink/10" />
       </div>
     </div>,
     document.body
@@ -914,17 +917,18 @@ function Broadcast({
 // ── Track record ─────────────────────────────────────────────────────────────
 function TrackRecord({ rows, horizon, setHorizon, sample, failed, now }: { rows: HistoryRow[] | null; horizon: Horizon; setHorizon: (h: Horizon) => void; sample: boolean; failed: boolean; now: number }) {
   // `failed` is per horizon: this horizon's last /history request failed.
-  const resolved = (rows ?? []).filter((r) => r.hit != null);
+  // Placeholder rows (is_stub / gbm_error) are drawn but never counted as model accuracy.
+  const resolved = (rows ?? []).filter((r) => r.hit != null && !isPlaceholderCall(r, null));
   const hits = resolved.filter((r) => r.hit).length;
   const inBand = resolved.filter((r) => (r.in_band ?? (r.actual_price != null && r.actual_price >= r.band_lo && r.actual_price <= r.band_hi))).length;
-  const stub = (rows ?? []).some((r) => r.is_stub);
+  const stub = (rows ?? []).some((r) => isPlaceholderCall(r, null));
   return (
     <section className={`${PANEL} lg:col-span-7 min-w-0`} aria-labelledby="pd-track">
       <PanelHead title={`Forward test · ${horizon} · last 7 days`} sample={sample} right={<HorizonToggle value={horizon} onChange={setHorizon} id="pd-track-toggle" />} />
       {stub && (
         <p className="px-4 py-2 border-b border-dashed border-ink/30 text-[11px] text-muted">
           <span className="small-caps text-[9px] tracking-[0.2em] text-ink mr-2">Model: placeholder</span>
-          Some calls below came from the placeholder model, not the trained one.
+          Some calls below are placeholder values, not a model's; they are left out of the hit rates.
         </p>
       )}
       {failed && rows && (
@@ -1126,7 +1130,7 @@ export default function PredictPage() {
   const { search } = location;
   const navigate = useNavigate();
   const forced = mockForced(search);
-  const d = usePredictData(forced, { xPaused: mockXPaused(search), stub: mockStub(search), fallback: mockFallback(search) });
+  const d = usePredictData(forced, { xPaused: mockXPaused(search), stub: mockStub(search), fallback: mockFallback(search), gbmError: mockGbmError(search) });
   const sample = d.mode === 'sample';
   const reduced = usePrefersReducedMotion();
   const now = useNow(1000);
@@ -1142,7 +1146,13 @@ export default function PredictPage() {
   const price = tick.price ?? d.live?.price.last ?? null;
   const predictions = d.live?.predictions ?? [];
   const sel = predictions.find((p) => p.horizon === horizon);
-  const stub = d.live?.model_status === 'stub';
+  // Placeholder provenance is per call: a stub snapshot, or rows the whole serve chain
+  // failed for (is_stub / gbm_error). `stub` is the selected call's; `anyStub` any call's.
+  const stubOf = (p: Prediction | undefined) => isPlaceholderCall(p, d.live?.model_status);
+  const stub = stubOf(sel) || (!sel && d.live?.model_status === 'stub');
+  const stubCalls = predictions.filter((p) => stubOf(p));
+  const anyStub = d.live?.model_status === 'stub' || stubCalls.length > 0;
+  const allStub = d.live?.model_status === 'stub' || (predictions.length > 0 && stubCalls.length === predictions.length);
   const accEmpty = testAccEmpty(d);
   const heroRef = useRef<HTMLElement>(null);
   const heroOut = useOutOfView(heroRef);
@@ -1201,10 +1211,14 @@ export default function PredictPage() {
                 : 'The prediction API is not answering yet, so every number below is generated sample data, not a measurement.'}
             </div>
           )}
-          {stub && (
+          {anyStub && (
             <div className="pd-stub px-3 sm:px-4 py-2 border-b border-dashed border-ink/30 text-[12px] text-muted" role="note">
-              <span className="small-caps text-[9px] tracking-[0.2em] text-ink mr-2">Placeholder model</span>
-              The service is running a stand-in, not the trained model. Its calls are not forecasts; read them as layout only.
+              <span className="small-caps text-[9px] tracking-[0.2em] text-ink mr-2">Placeholder{d.live?.model_status === 'stub' ? ' model' : ''}</span>
+              {d.live?.model_status === 'stub'
+                ? 'The service is running a stand-in, not the trained model. Its calls are not forecasts; read them as layout only.'
+                : allStub
+                  ? 'Prediction models are unavailable, so every call below is a placeholder value, not a forecast.'
+                  : `Prediction models are unavailable for the ${stubCalls.map((p) => p.horizon).join(', ')} call${stubCalls.length === 1 ? '' : 's'}; ${stubCalls.length === 1 ? 'it shows a placeholder value' : 'they show placeholder values'}, not a forecast.`}
             </div>
           )}
           <TickerTape items={feed} reduced={reduced} now={now} />
@@ -1225,7 +1239,7 @@ export default function PredictPage() {
                   selected: horizon === h,
                   onSelect: () => setHorizon(h),
                   livePrice: price,
-                  stub,
+                  stub: stubOf(predictions.find((p) => p.horizon === h)),
                   accEmpty,
                   backup: backupTitleFor(predictions.find((p) => p.horizon === h), d.live),
                 });
@@ -1234,7 +1248,7 @@ export default function PredictPage() {
                     <div className={`sm:hidden ${PANEL} divide-y divide-ink/10`}>
                       <div className="flex items-center justify-between px-3 py-2 small-caps text-[9px] tracking-[0.2em] text-muted">
                         <span>Calls · tap to chart</span>
-                        <span className="flex items-center gap-2">{stub && <StubTag />}<SampleTag on={sample} /></span>
+                        <span className="flex items-center gap-2">{anyStub && <StubTag />}<SampleTag on={sample} /></span>
                       </div>
                       {HORIZONS.map((h) => <HorizonRow key={h} {...props(h)} />)}
                     </div>
@@ -1270,7 +1284,7 @@ export default function PredictPage() {
                 }
               />
               <h2 id="pd-chart" className="sr-only">Actual price for the last 72 hours with the {horizon} prediction band and forward path</h2>
-              <ChartLegend horizon={horizon} sel={sel} stub={stub} backup={backupTitleFor(sel, d.live)} backupOf={(h) => !!backupTitleFor(predictions.find((p) => p.horizon === h), d.live)} hover={hover} className="px-4 pt-2.5 min-h-[24px]" />
+              <ChartLegend horizon={horizon} sel={sel} stub={stub} backup={backupTitleFor(sel, d.live)} backupOf={(h) => !!backupTitleFor(predictions.find((p) => p.horizon === h), d.live)} stubOf={(h) => stubOf(predictions.find((p) => p.horizon === h))} hover={hover} className="px-4 pt-2.5 min-h-[24px]" />
               <div className="h-[300px] sm:h-[380px] lg:h-[440px] p-1">
                 {d.bars && d.bars.length ? (
                   <MainChart bars={d.bars} history={d.history?.[horizon] ?? null} predictions={predictions} horizon={horizon} livePrice={tick.price} reducedMotion={reduced} onHover={setHover} />

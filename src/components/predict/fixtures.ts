@@ -51,12 +51,20 @@ export interface Fixtures {
   backtest: Backtest;
 }
 
-export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stub?: boolean; fallback?: boolean } = {}): Fixtures {
+export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stub?: boolean; fallback?: boolean; gbmError?: boolean } = {}): Fixtures {
   // opts.stub previews the placeholder-model state: every call 50/50 at the last close.
   const stub = !!opts.stub;
+  // opts.gbmError previews the whole serve chain failing (LLM → GBM → stub): the API says
+  // "fallback" but every row is the placeholder (is_stub, fallback_reason gbm_error).
+  const gbm = !stub && !!opts.gbmError;
   // opts.fallback previews the backup-model state: real-looking calls from the price-only GBM.
-  const fb = !stub && !!opts.fallback;
-  const FB = fb ? { model_status: 'fallback', model_version: 'pepe-gbm-pa-20261215-ab12cd3', fallback_reason: 'tinker_timeout' } : {};
+  const fb = !stub && (gbm || !!opts.fallback);
+  const FB = gbm
+    ? { model_status: 'fallback', model_version: 'pepe-stub-v0', fallback_reason: 'gbm_error', is_stub: true }
+    : fb
+      ? { model_status: 'fallback', model_version: 'pepe-gbm-pa-20261215-ab12cd3', fallback_reason: 'tinker_timeout' }
+      : {};
+  const flat = stub || gbm; // placeholder values: 50/50 at the last close
   const r = rng(20260101);
   const nowS = Math.floor(nowMs / 1000);
   const lastT = nowS - (nowS % STEP);
@@ -92,13 +100,13 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stu
   const predictions: Prediction[] = HORIZONS.map((h, k) => {
     const hrs = HORIZON_HOURS[h];
     const sd = VOL * Math.sqrt(hrs * 2);
-    const mu = stub ? 0 : [0.0018, 0.004, 0.0062, -0.0031, 0.0081][k];
+    const mu = flat ? 0 : [0.0018, 0.004, 0.0062, -0.0031, 0.0081][k];
     const pred = lastClosed * (1 + mu);
     return {
       horizon: h,
       made_at: iso(lastT),
       target_time: iso(lastT + hrs * 3600),
-      p_up: stub ? 0.5 : [0.54, 0.57, 0.6, 0.46, 0.58][k],
+      p_up: flat ? 0.5 : [0.54, 0.57, 0.6, 0.46, 0.58][k],
       pred_price: pred,
       band_lo: pred * Math.exp(-1.28 * sd),
       band_hi: pred * Math.exp(1.28 * sd),

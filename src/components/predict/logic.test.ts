@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, segmentHorizon, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus } from './logic';
+import { isPlaceholderCall, PLACEHOLDER_TITLE, acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, segmentHorizon, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus } from './logic';
 import { fmtPrice, fmtPriceRange, priceParts } from './format';
 import { buildFixtures } from './fixtures';
 import type { BacktestHorizon, HistoryRow, Horizon, Prediction } from './types';
@@ -399,7 +399,6 @@ describe('modelChip (status label mapping)', () => {
     expect(fallbackReasonText('tinker_timeout')).toBe('Primary model timed out');
     expect(fallbackReasonText('breaker_open')).toBe('Primary model paused after repeated failures');
     expect(fallbackReasonText('llm_error')).toBe('Primary model error');
-    expect(fallbackReasonText('gbm_error')).toBe('Backup model reported an error');
     expect(fallbackReasonText('quota_hit')).toBe('Primary model unavailable (quota hit)');
     expect(fallbackReasonText('  ')).toBe('Primary model unavailable');
     expect(fallbackReasonText(null)).toBe('Primary model unavailable');
@@ -520,5 +519,47 @@ describe('segmentHorizon (whose call is under the crosshair)', () => {
   it('is null past the last point', () => {
     expect(segmentHorizon(marks, 2401)).toBeNull();
     expect(segmentHorizon([], 1)).toBeNull();
+  });
+});
+
+describe('gbm_error / stub rows are placeholders, not backup', () => {
+  it('flags gbm_error, is_stub and stub rows (and everything under a stub snapshot)', () => {
+    expect(isPlaceholderCall({ fallback_reason: 'gbm_error', model_status: 'fallback' }, 'fallback')).toBe(true);
+    expect(isPlaceholderCall({ is_stub: true }, 'fallback')).toBe(true);
+    expect(isPlaceholderCall({ model_status: 'stub' }, 'live')).toBe(true);
+    expect(isPlaceholderCall({}, 'stub')).toBe(true);
+    expect(isPlaceholderCall({ fallback_reason: 'tinker_timeout' }, 'fallback')).toBe(false);
+    expect(isPlaceholderCall({}, 'live')).toBe(false);
+  });
+  it('never counts a placeholder row as a backup call', () => {
+    expect(isFallbackCall({ fallback_reason: 'gbm_error', model_status: 'fallback' }, 'fallback')).toBe(false);
+    expect(isFallbackCall({ is_stub: true }, 'fallback')).toBe(false);
+  });
+  it('placeholder wins over backup and live in the chip status', () => {
+    expect(effectiveModelStatus('fallback', [{ fallback_reason: 'tinker_timeout' }, { fallback_reason: 'gbm_error' }])).toBe('stub');
+    expect(effectiveModelStatus('fallback', [{ is_stub: true }])).toBe('stub');
+    expect(effectiveModelStatus('live', [{ model_status: 'live' }, { model_status: 'stub' }])).toBe('stub');
+    expect(effectiveModelStatus('fallback', [{ fallback_reason: 'tinker_timeout' }])).toBe('fallback');
+  });
+  it('labels placeholders without naming a model', () => {
+    const c = modelChip('stub');
+    expect(c?.text).toBe('Model: placeholder');
+    expect(c?.short).toBe('Placeholder');
+    expect(c?.title).toBe('Prediction models unavailable; placeholder values shown, not a forecast.');
+    expect(PLACEHOLDER_TITLE).not.toMatch(/pepe-|gbm|tinker/i);
+    const viaFallback = modelChip('fallback', 'gbm_error', 'stub-v0');
+    expect(viaFallback?.kind).toBe('stub');
+    expect(viaFallback?.title).not.toContain('stub-v0');
+  });
+});
+
+describe('?mock=gbm_error fixture', () => {
+  it('reports fallback but serves only placeholder rows', () => {
+    const live = buildFixtures(Date.parse('2026-12-15T00:00:00Z'), { gbmError: true }).live;
+    expect(live.model_status).toBe('fallback');
+    expect(live.predictions.every((p) => isPlaceholderCall(p, live.model_status))).toBe(true);
+    expect(live.predictions.some((p) => isFallbackCall(p, live.model_status))).toBe(false);
+    expect(effectiveModelStatus(live.model_status, live.predictions)).toBe('stub');
+    expect(modelChip(effectiveModelStatus(live.model_status, live.predictions))?.text).toBe('Model: placeholder');
   });
 });

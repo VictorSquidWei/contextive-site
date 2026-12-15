@@ -15,6 +15,8 @@ export interface ModelProvenance {
   model_status?: ModelStatus;
   model_version?: string | null;
   fallback_reason?: string | null;
+  /** The placeholder served this row (e.g. LLM and GBM both failed: fallback_reason "gbm_error"). */
+  is_stub?: boolean;
 }
 
 export interface Prediction extends ModelProvenance {

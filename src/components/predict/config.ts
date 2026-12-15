@@ -26,7 +26,7 @@ export const BINANCE_REST = 'https://data-api.binance.vision/api/v3/ticker/price
 /** ?mock=1 forces sample data (fixtures) even if the API is up. */
 export function mockForced(search: string): boolean {
   const v = new URLSearchParams(search).get('mock');
-  return v === '1' || v === 'true' || v === 'paused' || v === 'stub' || v === 'fallback';
+  return v === '1' || v === 'true' || v === 'paused' || v === 'stub' || v === 'fallback' || v === 'gbm_error';
 }
 
 /** ?mock=paused previews the X feed's credit-exhausted pause state with sample data. */
@@ -42,4 +42,10 @@ export function mockStub(search: string): boolean {
 /** ?mock=fallback previews the backup-model state (LLM unavailable, price-only GBM served the calls). */
 export function mockFallback(search: string): boolean {
   return new URLSearchParams(search).get('mock') === 'fallback';
+}
+
+/** ?mock=gbm_error previews the whole serve chain failing (LLM → GBM → stub): the API
+ *  reports model_status "fallback" but every row is the placeholder (is_stub, gbm_error). */
+export function mockGbmError(search: string): boolean {
+  return new URLSearchParams(search).get('mock') === 'gbm_error';
 }
