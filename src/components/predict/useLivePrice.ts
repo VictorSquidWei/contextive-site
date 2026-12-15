@@ -3,6 +3,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { BINANCE_REST, BINANCE_WS, POLL_MS } from './config';
+import { acceptSeed } from './logic';
 
 /** websocket: trade stream · rest-seed: one REST read while the stream connects ·
  *  rest: REST polling fallback while the stream is down · sample: simulated · none: no price yet */
@@ -41,8 +42,10 @@ export function useLivePrice(mode: 'live' | 'sample' | 'off', samplePrice: numbe
     let pending: { p: number; src: PriceSource } | null = null;
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
+    let pushed = false; // any price (stream, fallback poll or seed) has been accepted
     const push = (p: number, src: PriceSource) => {
       if (!Number.isFinite(p) || p <= 0) return;
+      pushed = true;
       pending = { p, src };
       if (flushTimer) return;
       flushTimer = setTimeout(() => {
@@ -86,23 +89,29 @@ export function useLivePrice(mode: 'live' | 'sample' | 'off', samplePrice: numbe
     let retryId: ReturnType<typeof setTimeout> | null = null;
     let watchdog: ReturnType<typeof setTimeout> | null = null;
     let attempts = 0;
-    let gotStream = false; // a stream tick always beats the REST seed
+    let restStarted = false;
+    const seedCtl = new AbortController();
 
     // Seed the price at once from REST so the header doesn't wait for the first stream
-    // trade (often several seconds). Dropped if the stream answers first.
+    // trade (often several seconds). Accepted only if no other price has landed and the
+    // fallback poll hasn't started; aborted when the fallback starts or on cleanup.
     (async () => {
       try {
-        const r = await fetch(BINANCE_REST);
+        const r = await fetch(BINANCE_REST, { signal: seedCtl.signal });
         if (!r.ok) return;
         const j = (await r.json()) as { price?: string };
-        if (!cancelled && !gotStream && j.price) push(Number(j.price), 'rest-seed');
+        if (j.price && acceptSeed({ cancelled: cancelled || seedCtl.signal.aborted, pricedAlready: pushed, fallbackStarted: restStarted })) {
+          push(Number(j.price), 'rest-seed');
+        }
       } catch {
-        /* the stream or the REST fallback will cover it */
+        /* aborted, or the stream / REST fallback will cover it */
       }
     })();
 
     const startRest = () => {
       if (restId || cancelled) return;
+      restStarted = true;
+      seedCtl.abort(); // the fallback poll owns REST from here
       const poll = async () => {
         try {
           const r = await fetch(BINANCE_REST);
@@ -142,7 +151,6 @@ export function useLivePrice(mode: 'live' | 'sample' | 'off', samplePrice: numbe
           const m = JSON.parse(ev.data as string) as { p?: string; c?: string };
           const v = Number(m.p ?? m.c);
           if (Number.isFinite(v)) {
-            gotStream = true;
             stopRest();
             armWatchdog();
             push(v, 'websocket');
@@ -163,6 +171,7 @@ export function useLivePrice(mode: 'live' | 'sample' | 'off', samplePrice: numbe
 
     return () => {
       cancelled = true;
+      seedCtl.abort();
       if (ws) {
         ws.onclose = null;
         ws.close();

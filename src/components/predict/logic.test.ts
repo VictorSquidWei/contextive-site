@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ascUnique, bestHorizon, buildForwardPath, GESTURE_WINDOW_MS, initialFit, isUserRangeChange, mergeHistory, MIN_N_EFF, nextFit, priceSourceLabel, rangeMoved, STEP } from './logic';
+import { acceptSeed, ascUnique, bestHorizon, buildForwardPath, GESTURE_WINDOW_MS, initialFit, isUserRangeChange, mergeHistory, MIN_N_EFF, nextFit, priceSourceLabel, rangeMoved, STEP } from './logic';
 import { fmtPrice, priceParts } from './format';
 import { buildFixtures } from './fixtures';
 import type { BacktestHorizon, HistoryRow, Horizon, Prediction } from './types';
@@ -250,5 +250,21 @@ describe('priceSourceLabel', () => {
       expect(priceSourceLabel('none', m)).not.toMatch(/pending/i);
     }
     expect(priceSourceLabel('none', 'sample')).toBe('Simulated ticks');
+  });
+});
+
+describe('acceptSeed (late REST seed never overwrites a newer price)', () => {
+  const base = { cancelled: false, pricedAlready: false, fallbackStarted: false };
+  it('accepts the seed when it is the first price', () => {
+    expect(acceptSeed(base)).toBe(true);
+  });
+  it('drops it once any price has landed (stream or fallback poll)', () => {
+    expect(acceptSeed({ ...base, pricedAlready: true })).toBe(false);
+  });
+  it('drops it once fallback polling has started, even before its first answer', () => {
+    expect(acceptSeed({ ...base, fallbackStarted: true })).toBe(false);
+  });
+  it('drops it after cleanup or abort', () => {
+    expect(acceptSeed({ ...base, cancelled: true })).toBe(false);
   });
 });
