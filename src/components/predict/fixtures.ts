@@ -9,11 +9,13 @@ import {
   HORIZONS,
   HORIZON_HOURS,
   type Backtest,
+  type BacktestHorizon,
   type Bar,
   type HistoryRow,
   type LiveSnapshot,
   type NewsItem,
   type Post,
+  type PostsResponse,
   type Prediction,
 } from './types';
 
@@ -44,12 +46,12 @@ export interface Fixtures {
   live: LiveSnapshot;
   bars: Bar[];
   history: Record<string, HistoryRow[]>;
-  posts: Post[];
+  posts: PostsResponse;
   news: NewsItem[];
   backtest: Backtest;
 }
 
-export function buildFixtures(nowMs = Date.now()): Fixtures {
+export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean } = {}): Fixtures {
   const r = rng(20260101);
   const nowS = Math.floor(nowMs / 1000);
   const lastT = nowS - (nowS % STEP);
@@ -63,7 +65,7 @@ export function buildFixtures(nowMs = Date.now()): Fixtures {
     const c = o * Math.exp(drift + VOL * gauss(r));
     const h = Math.max(o, c) * (1 + Math.abs(gauss(r)) * VOL * 0.5);
     const l = Math.min(o, c) * (1 - Math.abs(gauss(r)) * VOL * 0.5);
-    bars.push({ t, o, h, l, c, v: Math.round(4e12 + r() * 6e12) });
+    bars.push({ t, o, h, l, c, v: Math.round(15000 + r() * 40000), n: Math.round(800 + r() * 2400), closed: i < N - 1 });
     p = c;
   }
   // Rescale so the sample walk ends at BASE_PRICE.
@@ -80,11 +82,13 @@ export function buildFixtures(nowMs = Date.now()): Fixtures {
   };
 
   const last = bars[bars.length - 1].c;
+  // Calls are made from the latest closed 30m bar (the forming bar is excluded).
+  const lastClosed = bars[bars.length - 2].c;
   const predictions: Prediction[] = HORIZONS.map((h, k) => {
     const hrs = HORIZON_HOURS[h];
     const sd = VOL * Math.sqrt(hrs * 2);
     const mu = [0.0018, 0.004, 0.0062, 0.0049, 0.0081][k];
-    const pred = last * (1 + mu);
+    const pred = lastClosed * (1 + mu);
     return {
       horizon: h,
       made_at: iso(lastT),
@@ -93,7 +97,9 @@ export function buildFixtures(nowMs = Date.now()): Fixtures {
       pred_price: pred,
       band_lo: pred * Math.exp(-1.28 * sd),
       band_hi: pred * Math.exp(1.28 * sd),
+      base_price: lastClosed,
       model: 'sample',
+      kind: 'closed',
     };
   });
 
@@ -119,7 +125,11 @@ export function buildFixtures(nowMs = Date.now()): Fixtures {
         band_lo: pred * Math.exp(-1.28 * sd),
         band_hi: pred * Math.exp(1.28 * sd),
         p_up: Math.min(0.9, Math.max(0.1, 0.5 + (callUp ? 1 : -1) * (0.03 + r() * 0.12))),
+        base_price: p0,
         actual_price: actual,
+        in_band: actual == null ? null : actual >= pred * Math.exp(-1.28 * sd) && actual <= pred * Math.exp(1.28 * sd),
+        model: 'sample',
+        is_stub: false,
         hit: actual == null ? null : callUp === actual > p0,
       });
     }
@@ -130,11 +140,14 @@ export function buildFixtures(nowMs = Date.now()): Fixtures {
   const p24hAgo = closeAt(lastT - 86400) ?? last;
   const live: LiveSnapshot = {
     as_of: iso(nowS),
+    symbol: 'PEPEUSDT',
     price: { last, change_1h: last / p1hAgo - 1, change_24h: last / p24hAgo - 1 },
     predictions,
+    model_status: 'stub',
+    x_feed: opts.xPaused ? 'paused, X credit exhausted' : null,
     sentiment: {
       score: 0.21,
-      label: 'Mildly positive',
+      label: 'bullish',
       change_1h: 0.04,
       posts_24h: 1840,
       mention_velocity_pct: 12,
@@ -156,12 +169,14 @@ export function buildFixtures(nowMs = Date.now()): Fixtures {
     ['A post celebrates a new high in holder count and calls it organic growth.', 0.7, 'holder', 'holders'],
     ['A trader says funding rates look stretched and expects a shakeout first.', -0.4, 'trader', 'derivatives'],
   ];
+  const lab = (x: number) => (x > 0.15 ? 'bullish' : x < -0.15 ? 'bearish' : 'neutral');
   const posts: Post[] = POSTS.map(([paraphrase, sentiment, role, topic], i) => ({
     created_at: iso(nowS - 90 - i * 7 * 60 - Math.floor(r() * 120)),
     paraphrase,
-    sentiment,
-    role,
+    sentiment: lab(sentiment),
+    speaker_role: role,
     topic,
+    intensity: Math.max(1, Math.round(Math.abs(sentiment) * 3)),
     url: null,
   }));
 
@@ -176,42 +191,78 @@ export function buildFixtures(nowMs = Date.now()): Fixtures {
     ['Crypto market wrap: majors steady, memes mixed', 0.0],
   ];
   const news: NewsItem[] = NEWS.map(([title, tone], i) => ({
-    published_at: iso(nowS - 240 - i * 23 * 60),
+    seendate: iso(nowS - 240 - i * 23 * 60),
     title,
     domain: 'sample.wire',
     url: null,
     tone,
+    source: 'sample',
   }));
 
+  // Extended backtest schema: two test windows. In the sample, the no-LLM window beats
+  // both baselines on AUC at some horizons; the post-release LLM window beats neither,
+  // so the UI shows no "most accurate" badge there.
   const testEnd = iso(lastT).slice(0, 10);
-  const BT: [number, number, number, number, number, number, number][] = [
-    // test_n, model_acc, model_auc, baseline_acc, baseline_auc, brier_skill, mae_pct
-    [15400, 0.512, 0.521, 0.503, 0.5, 0.004, 0.0061],
-    [5130, 0.527, 0.538, 0.506, 0.5, 0.011, 0.0112],
-    [2560, 0.541, 0.556, 0.509, 0.5, 0.019, 0.0158],
-    [1280, 0.533, 0.547, 0.512, 0.5, 0.012, 0.0231],
-    [640, 0.519, 0.529, 0.515, 0.5, 0.003, 0.0334],
+  type Row = [number, number, number, number, number, number, number, number, number, number, number, number, number];
+  //            n, acc,  auc,  po_acc, po_auc, nv_acc, nv_auc, brier, cover, mae,   nv_mae, ret_fee, ret_bh
+  const GBM: Row[] = [
+    [15400, 0.512, 0.518, 0.509, 0.515, 0.503, 0.5, 0.002, 0.79, 0.0061, 0.0063, -0.084, 0.142],
+    [5130, 0.527, 0.536, 0.519, 0.524, 0.506, 0.5, 0.009, 0.8, 0.0112, 0.0118, -0.021, 0.142],
+    [2560, 0.541, 0.556, 0.524, 0.531, 0.509, 0.5, 0.017, 0.81, 0.0158, 0.0169, 0.063, 0.142],
+    [1280, 0.533, 0.545, 0.522, 0.538, 0.512, 0.5, 0.011, 0.78, 0.0231, 0.0242, 0.031, 0.142],
+    [640, 0.519, 0.522, 0.521, 0.527, 0.515, 0.5, -0.004, 0.76, 0.0334, 0.0338, -0.012, 0.142],
   ];
-  const backtest: Backtest = {
-    generated_at: iso(nowS - 3 * 3600),
-    horizons: HORIZONS.map((h, k) => {
-      const [test_n, model_acc, model_auc, baseline_acc, baseline_auc, brier_skill, mae_pct] = BT[k];
+  const LLM: Row[] = [
+    [1830, 0.506, 0.509, 0.508, 0.512, 0.501, 0.5, -0.003, 0.77, 0.0058, 0.0058, -0.041, -0.063],
+    [610, 0.514, 0.517, 0.516, 0.521, 0.503, 0.5, -0.006, 0.78, 0.0109, 0.0111, -0.022, -0.063],
+    [305, 0.52, 0.524, 0.523, 0.529, 0.508, 0.5, -0.002, 0.79, 0.0151, 0.0153, -0.009, -0.063],
+    [152, 0.513, 0.515, 0.519, 0.526, 0.51, 0.5, -0.011, 0.75, 0.0226, 0.0229, -0.035, -0.063],
+    [76, 0.5, 0.503, 0.511, 0.52, 0.513, 0.5, -0.018, 0.72, 0.0329, 0.033, -0.051, -0.063],
+  ];
+  const rowsFor = (window: string, start: string, rows: Row[]): BacktestHorizon[] =>
+    HORIZONS.map((h, k) => {
+      const [test_n, model_acc, model_auc, price_only_acc, price_only_auc, naive_acc, naive_auc, brier_skill, band_coverage, mae_pct, naive_mae_pct, ret_after_fees, ret_buy_hold] = rows[k];
       return {
         horizon: h,
+        window,
         test_n,
         model_acc,
         model_auc,
-        baseline_acc,
-        baseline_auc,
+        price_only_acc,
+        price_only_auc,
+        naive_acc,
+        naive_auc,
+        baseline_acc: naive_acc,
+        baseline_auc: naive_auc,
         brier_skill,
         direction_hit_rate: model_acc,
+        band_coverage,
         mae_pct,
-        test_start: '2026-01-01',
+        naive_mae_pct,
+        ret_after_fees,
+        ret_buy_hold,
+        test_start: start,
         test_end: testEnd,
       };
-    }),
+    });
+  const backtest: Backtest = {
+    generated_at: iso(nowS - 3 * 3600),
+    variants_tried: 24,
+    fee_bps: 10,
+    windows: [
+      { id: 'gbm_2026', label: 'No-LLM model · 2026', start: '2026-01-01', end: testEnd, model: 'sample-gbm' },
+      { id: 'llm_post_release', label: 'LLM in loop · post-release', start: '2026-11-06', end: testEnd, model: 'sample-llm' },
+    ],
+    horizons: [...rowsFor('gbm_2026', '2026-01-01', GBM), ...rowsFor('llm_post_release', '2026-11-06', LLM)],
   };
 
   // The bars endpoint serves 72h; the extra days only feed the sample history.
-  return { live, bars: bars.slice(-(72 * 2 + 1)), history, posts, news, backtest };
+  return {
+    live,
+    bars: bars.slice(-(72 * 2 + 1)),
+    history,
+    posts: { feed_status: opts.xPaused ? 'paused, X credit exhausted' : 'ok', items: opts.xPaused ? posts.slice(4) : posts },
+    news,
+    backtest,
+  };
 }

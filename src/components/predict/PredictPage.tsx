@@ -9,13 +9,14 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { mockForced } from './config';
+import { mockForced, mockXPaused } from './config';
 import { usePredictData, type PredictData } from './usePredictData';
 import { useLivePrice, useNow, usePrefersReducedMotion, type LiveTick } from './useLivePrice';
 import { MainChart, TrackRecordChart } from './charts';
 import { fmtAgo, fmtClock, fmtCountdown, fmtDay, fmtNum, fmtPct, fmtPrice, fmtRate, priceParts } from './format';
 import {
   HORIZONS,
+  type Backtest,
   type BacktestHorizon,
   type Horizon,
   type HistoryRow,
@@ -119,12 +120,24 @@ function StatusBar({ d, tick, now }: { d: PredictData; tick: LiveTick; now: numb
       <span className="font-bold text-ink text-[10px]" role="status">{badge}</span>
       <span className="font-display font-bold text-[12px] tracking-[0.14em] text-ink normal-case">PEPE / USDT</span>
       <span>{src}</span>
+      <ModelChip status={d.live?.model_status} />
       {d.liveUpdatedAt != null && <span className="tabular-nums">Model {fmtAgo(new Date(d.liveUpdatedAt).toISOString(), now)}</span>}
       <span className="ml-auto tabular-nums hidden sm:inline">
         {new Date(now).toLocaleTimeString('en-US', { hour12: false, timeZoneName: 'short' })}
       </span>
     </div>
   );
+}
+
+function ModelChip({ status }: { status: string | undefined }) {
+  if (status === 'stub')
+    return (
+      <span className="px-1.5 py-0.5 border border-dashed border-ink/60 text-ink" title="The prediction service is running a placeholder, not the trained model">
+        Model: placeholder
+      </span>
+    );
+  if (status === 'none') return <span className="px-1.5 py-0.5 border border-ink/30">Model: no calls yet</span>;
+  return null;
 }
 
 // ── Ticker tape ───────────────────────────────────────────────────────────────
@@ -135,13 +148,13 @@ function toFeed(posts: Post[] | null, news: NewsItem[] | null): FeedItem[] {
     kind: 'x',
     at: p.created_at,
     text: p.paraphrase,
-    meta: [p.role, p.topic].filter(Boolean).join(' · '),
+    meta: [p.speaker_role, p.topic].filter(Boolean).join(' · '),
     url: p.url,
-    tone: typeof p.sentiment === 'number' ? p.sentiment : null,
+    tone: p.sentiment === 'bullish' ? 1 : p.sentiment === 'bearish' ? -1 : p.sentiment === 'neutral' ? 0 : null,
   }));
   const b: FeedItem[] = (news ?? []).map((n) => ({
     kind: 'news',
-    at: n.published_at,
+    at: n.seendate,
     text: n.title,
     meta: n.domain,
     url: n.url,
@@ -207,7 +220,12 @@ function PriceHero({ d, tick, reduced, sample }: { d: PredictData; tick: LiveTic
           </div>
         </div>
         <div className="p-4 sm:p-5 border-t sm:border-t-0 border-ink/10 min-w-0">
-          <div className={LABEL}>Model · next hour</div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={LABEL}>Model · next hour</span>
+            {d.live?.model_status === 'stub' && (
+              <span className="small-caps text-[8px] tracking-[0.18em] px-1.5 py-0.5 border border-dashed border-ink/60 text-ink">Model: placeholder</span>
+            )}
+          </div>
           <div className="mt-2 font-mono font-bold text-[40px] sm:text-[48px] leading-none tracking-tight text-ink/80">
             <Px value={p1?.pred_price} />
           </div>
@@ -236,7 +254,7 @@ function PriceHero({ d, tick, reduced, sample }: { d: PredictData; tick: LiveTic
 // ── Sentiment gauge ──────────────────────────────────────────────────────────
 function SentimentGauge({ d, sample }: { d: PredictData; sample: boolean }) {
   const s = d.live?.sentiment;
-  const score = s ? Math.max(-1, Math.min(1, s.score)) : null;
+  const score = s && s.score != null ? Math.max(-1, Math.min(1, s.score)) : null;
   const R = 70;
   const cx = 90;
   const cy = 86;
@@ -274,7 +292,7 @@ function SentimentGauge({ d, sample }: { d: PredictData; sample: boolean }) {
         <div className="font-mono font-bold text-[28px] leading-none text-ink tabular-nums">
           {score == null ? '—' : `${score > 0 ? '+' : score < 0 ? '−' : ''}${Math.abs(score).toFixed(2)}`}
         </div>
-        <div className="mt-1 small-caps text-[9px] tracking-[0.2em] text-ink">{s?.label ?? 'Pending'}</div>
+        <div className="mt-1 small-caps text-[9px] tracking-[0.2em] text-ink">{s?.label ?? (score == null ? 'No tagged posts yet' : '—')}</div>
         <div className="mt-1 font-mono text-[11px] text-muted">
           1h <Delta v={s?.change_1h}>{s?.change_1h == null ? '—' : `${s.change_1h > 0 ? '+' : s.change_1h < 0 ? '−' : '±'}${Math.abs(s.change_1h).toFixed(2)}`}</Delta>
         </div>
@@ -363,10 +381,25 @@ function HorizonCard({
   );
 }
 
+/** "Most accurate" only where the model beats BOTH baselines (price-only and naive) on
+ *  AUC; among those, the highest model AUC. Otherwise no horizon gets a badge. */
 function bestHorizon(rows: BacktestHorizon[] | undefined): Horizon | null {
-  if (!rows?.length) return null;
-  const sorted = [...rows].sort((a, b) => b.model_acc - a.model_acc || (b.model_auc ?? 0) - (a.model_auc ?? 0));
-  return sorted[0].horizon;
+  const beats = (rows ?? []).filter(
+    (r) =>
+      r.model_auc != null &&
+      r.price_only_auc != null &&
+      r.naive_auc != null &&
+      r.model_auc > r.price_only_auc &&
+      r.model_auc > r.naive_auc
+  );
+  if (!beats.length) return null;
+  return [...beats].sort((a, b) => (b.model_auc ?? 0) - (a.model_auc ?? 0))[0].horizon;
+}
+
+/** Rows for one test window. Rows without a window field (older schema) count for every window. */
+function rowsForWindow(bt: Backtest | null, win: string | null): BacktestHorizon[] {
+  if (!bt) return [];
+  return bt.horizons.filter((r) => !r.window || !win || r.window === win);
 }
 
 function HorizonToggle({ value, onChange, id }: { value: Horizon; onChange: (h: Horizon) => void; id: string }) {
@@ -390,7 +423,7 @@ function HorizonToggle({ value, onChange, id }: { value: Horizon; onChange: (h: 
 }
 
 // ── Broadcast (TV) window ────────────────────────────────────────────────────
-function Broadcast({ items, reduced, sample, now }: { items: FeedItem[]; reduced: boolean; sample: boolean; now: number }) {
+function Broadcast({ items, reduced, sample, now, xPause }: { items: FeedItem[]; reduced: boolean; sample: boolean; now: number; xPause: string | null }) {
   const [idx, setIdx] = useState(0);
   const [paused, setPaused] = useState(false);
   const n = Math.min(items.length, 12);
@@ -421,6 +454,12 @@ function Broadcast({ items, reduced, sample, now }: { items: FeedItem[]; reduced
         }
       />
       <h2 id="pd-tv" className="sr-only">Newest posts and headlines</h2>
+      {xPause && (
+        <div role="status" className="px-4 py-2 border-b border-dashed border-ink/30 bg-ink/[0.04] flex items-baseline gap-2 text-[12px] text-muted">
+          <span className="small-caps text-[8px] tracking-[0.2em] px-1.5 py-0.5 border border-ink/40 text-ink whitespace-nowrap">X feed</span>
+          <span className="first-letter:uppercase">{xPause}. New X posts resume when the feed restarts; headlines keep updating.</span>
+        </div>
+      )}
       <div className="relative pd-scan border-b border-ink/10 min-h-[176px] flex flex-col">
         {cur ? (
           <div key={`${idx}-${cur.at}`} className="pd-in p-4 sm:p-5 flex-1 flex flex-col">
@@ -474,10 +513,17 @@ function Broadcast({ items, reduced, sample, now }: { items: FeedItem[]; reduced
 function TrackRecord({ rows, horizon, setHorizon, sample, failed }: { rows: HistoryRow[] | null; horizon: Horizon; setHorizon: (h: Horizon) => void; sample: boolean; failed: boolean }) {
   const resolved = (rows ?? []).filter((r) => r.hit != null);
   const hits = resolved.filter((r) => r.hit).length;
-  const inBand = resolved.filter((r) => r.actual_price != null && r.actual_price >= r.band_lo && r.actual_price <= r.band_hi).length;
+  const inBand = resolved.filter((r) => (r.in_band ?? (r.actual_price != null && r.actual_price >= r.band_lo && r.actual_price <= r.band_hi))).length;
+  const stub = (rows ?? []).some((r) => r.is_stub);
   return (
     <section className={`${PANEL} lg:col-span-7 min-w-0`} aria-labelledby="pd-track">
-      <PanelHead title={`Track record · ${horizon} · last 7 days`} sample={sample} right={<HorizonToggle value={horizon} onChange={setHorizon} id="pd-track-toggle" />} />
+      <PanelHead title={`Forward test · ${horizon} · last 7 days`} sample={sample} right={<HorizonToggle value={horizon} onChange={setHorizon} id="pd-track-toggle" />} />
+      {stub && (
+        <p className="px-4 py-2 border-b border-dashed border-ink/30 text-[11px] text-muted">
+          <span className="small-caps text-[8px] tracking-[0.2em] text-ink mr-2">Model: placeholder</span>
+          Some calls below came from the placeholder model, not the trained one.
+        </p>
+      )}
       <h2 id="pd-track" className="sr-only">Past predictions versus realized prices, {horizon} horizon</h2>
       <dl className="grid grid-cols-3 border-b border-ink/10">
         {[
@@ -505,66 +551,149 @@ function TrackRecord({ rows, horizon, setHorizon, sample, failed }: { rows: Hist
 }
 
 // ── Accuracy by horizon ──────────────────────────────────────────────────────
-function Accuracy({ d, best, sample }: { d: PredictData; best: Horizon | null; sample: boolean }) {
-  const rows = d.backtest?.horizons ?? [];
-  const lo = 0.45;
-  const hi = Math.max(0.6, ...rows.map((r) => Math.max(r.model_acc, r.baseline_acc) + 0.01));
-  const w = (v: number) => `${Math.max(0, Math.min(1, (v - lo) / (hi - lo))) * 100}%`;
-  const range = rows[0] ? `${fmtDay(rows[0].test_start)} – ${fmtDay(rows[0].test_end)}` : null;
+function WindowToggle({ windows, value, onChange }: { windows: Backtest['windows']; value: string | null; onChange: (id: string) => void }) {
+  if (windows.length < 2) return null;
+  return (
+    <div role="group" aria-label="Backtest test window" className="flex border border-ink/25">
+      {windows.map((w, i) => (
+        <button
+          key={w.id}
+          type="button"
+          aria-pressed={value === w.id}
+          onClick={() => onChange(w.id)}
+          title={`${w.label}: test from ${w.start}`}
+          className={`font-mono text-[10px] px-2 py-1.5 whitespace-nowrap transition-colors ${
+            value === w.id ? 'bg-ink text-paper' : 'text-muted hover:text-ink'
+          } ${i ? 'border-l border-ink/25' : ''}`}
+        >
+          {w.id === 'gbm_2026' ? 'No LLM · 2026' : w.id === 'llm_post_release' ? 'LLM · post-release' : w.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const fmtAuc = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? '—' : v.toFixed(3));
+
+function Accuracy({
+  d,
+  rows,
+  best,
+  win,
+  setWin,
+  sample,
+}: {
+  d: PredictData;
+  rows: BacktestHorizon[];
+  best: Horizon | null;
+  win: string | null;
+  setWin: (id: string) => void;
+  sample: boolean;
+}) {
+  const bt = d.backtest;
+  const windows = bt?.windows ?? [];
+  const w = windows.find((x) => x.id === win) ?? null;
+  const aucs = rows.flatMap((r) => [r.model_auc, r.price_only_auc, r.naive_auc]).filter((v): v is number => v != null);
+  const lo = Math.min(0.48, ...aucs.map((v) => v - 0.01));
+  const hi = Math.max(0.58, ...aucs.map((v) => v + 0.01));
+  const width = (v: number | null) => (v == null ? '0%' : `${Math.max(0, Math.min(1, (v - lo) / (hi - lo))) * 100}%`);
+  const start = w?.start ?? rows[0]?.test_start;
+  const end = w?.end ?? rows[0]?.test_end;
+  const BARS: [string, (r: BacktestHorizon) => number | null, string][] = [
+    ['Model', (r) => r.model_auc, 'bg-ink'],
+    ['Price only', (r) => r.price_only_auc, 'bg-ink/45'],
+    ['Naive', (r) => r.naive_auc, 'border border-ink/60'],
+  ];
+
   return (
     <section className={`${PANEL} lg:col-span-5 min-w-0`} aria-labelledby="pd-acc">
-      <PanelHead title="Accuracy by horizon · held-out test" sample={sample} />
-      <h2 id="pd-acc" className="sr-only">Backtest accuracy by horizon, model versus market baseline</h2>
+      <PanelHead title="Accuracy by horizon · held-out test" sample={sample} right={<WindowToggle windows={windows} value={win} onChange={setWin} />} />
+      <h2 id="pd-acc" className="sr-only">Backtest by horizon: model versus price-only and naive baselines</h2>
       {!rows.length ? (
-        <div className="p-4"><Pending>{d.failed.backtest ? 'Backtest unavailable' : 'Backtest pending'}</Pending></div>
+        <div className="p-4">
+          <Pending>{d.backtestPending ? 'Backtest not published yet' : d.failed.backtest ? 'Backtest unavailable' : 'Backtest pending'}</Pending>
+        </div>
       ) : (
         <>
-          <div className="px-4 pt-3 flex flex-wrap gap-x-5 gap-y-1 font-mono text-[10px] text-muted">
-            <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-3 h-2 bg-ink" />Model</span>
-            <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-3 h-2 border border-ink/60" />Market baseline</span>
-            <span>Direction accuracy</span>
+          <div className="px-4 pt-3 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[10px] text-muted">
+            {BARS.map(([k, , cls]) => (
+              <span key={k} className="inline-flex items-center gap-1.5"><span aria-hidden className={`w-3 h-2 ${cls}`} />{k}</span>
+            ))}
+            <span className="ml-auto">AUC · 0.5 = coin flip</span>
           </div>
           <ul className="px-4 py-3 space-y-3">
             {rows.map((r) => (
               <li key={r.horizon} className="grid grid-cols-[36px_1fr_auto] items-center gap-3">
                 <span className="font-display font-bold text-[14px] text-ink">{r.horizon}</span>
-                <div className="space-y-1" aria-hidden>
-                  <div className="h-2.5 bg-ink/[0.06] relative"><div className="absolute inset-y-0 left-0 bg-ink" style={{ width: w(r.model_acc) }} /></div>
-                  <div className="h-2.5 bg-ink/[0.06] relative"><div className="absolute inset-y-0 left-0 border border-ink/60" style={{ width: w(r.baseline_acc) }} /></div>
+                <div className="space-y-[3px]" aria-hidden>
+                  {BARS.map(([k, get, cls]) => (
+                    <div key={k} className="h-2 bg-ink/[0.06] relative">
+                      <div className={`absolute inset-y-0 left-0 ${cls}`} style={{ width: width(get(r)) }} />
+                    </div>
+                  ))}
                 </div>
-                <div className="font-mono text-[11px] tabular-nums text-right leading-tight w-[92px]">
-                  <div className="text-ink">{fmtRate(r.model_acc)} {best === r.horizon && <span className="small-caps text-[7px] tracking-[0.14em] px-1 bg-ink text-paper align-middle">Best</span>}</div>
-                  <div className="text-muted">{fmtRate(r.baseline_acc)}</div>
+                <div className="font-mono text-[10px] tabular-nums text-right leading-[1.25] w-[84px]">
+                  <div className="text-ink">
+                    {best === r.horizon && <span className="small-caps text-[7px] tracking-[0.14em] px-1 mr-1 bg-ink text-paper align-middle">Best</span>}
+                    {fmtAuc(r.model_auc)}
+                  </div>
+                  <div className="text-muted">{fmtAuc(r.price_only_auc)}</div>
+                  <div className="text-muted">{fmtAuc(r.naive_auc)}</div>
+                  <span className="sr-only">
+                    {r.horizon}: model AUC {fmtAuc(r.model_auc)}, price-only {fmtAuc(r.price_only_auc)}, naive {fmtAuc(r.naive_auc)}
+                  </span>
                 </div>
               </li>
             ))}
           </ul>
-          <div className="overflow-x-auto overscroll-x-contain border-t border-ink/10">
+          <div className="sm:hidden px-4 pt-2 border-t border-ink/10 small-caps text-[8px] tracking-[0.18em] text-muted" aria-hidden>
+            Swipe for band, returns and n →
+          </div>
+          <div className="overflow-x-auto overscroll-x-contain sm:border-t border-ink/10">
             <table className="w-full font-mono text-[11px] tabular-nums">
-              <caption className="sr-only">Backtest metrics by horizon</caption>
+              <caption className="sr-only">Backtest metrics by horizon for the selected test window</caption>
               <thead>
                 <tr className="text-muted">
-                  {['H', 'AUC', 'Base AUC', 'Brier skill', 'MAE', 'Test n'].map((h) => (
-                    <th key={h} scope="col" className={`small-caps text-[8px] tracking-[0.1em] font-medium text-right first:text-left px-2 sm:px-3 py-2 whitespace-nowrap ${h === 'Base AUC' ? 'hidden sm:table-cell' : ''}`}>{h}</th>
+                  {[
+                    ['H', 'Horizon'],
+                    ['Acc', 'Model direction accuracy'],
+                    ['Price', 'Price-only direction accuracy'],
+                    ['Naive', 'Naive direction accuracy'],
+                    ['Band', 'Share of outcomes inside the band'],
+                    ['After fees', 'Strategy return after fees'],
+                    ['Hold', 'Buy-and-hold return'],
+                    ['n', 'Test calls'],
+                  ].map(([h, t]) => (
+                    <th key={h} scope="col" title={t} className="small-caps text-[8px] tracking-[0.1em] font-medium text-right first:text-left first:sticky first:left-0 first:bg-canvas px-2 sm:px-2.5 py-2 whitespace-nowrap">
+                      {h}
+                    </th>
                   ))}
                 </tr>
               </thead>
               <tbody className="divide-y divide-ink/10">
                 {rows.map((r) => (
                   <tr key={r.horizon} className={best === r.horizon ? 'bg-ink/[0.05]' : ''}>
-                    <th scope="row" className="text-left px-2 sm:px-3 py-1.5 text-ink font-medium">{r.horizon}</th>
-                    <td className="text-right px-2 sm:px-3 py-1.5 text-ink">{r.model_auc?.toFixed(3) ?? '—'}</td>
-                    <td className="text-right px-2 sm:px-3 py-1.5 text-muted hidden sm:table-cell">{r.baseline_auc?.toFixed(3) ?? '—'}</td>
-                    <td className="text-right px-2 sm:px-3 py-1.5 text-ink">{r.brier_skill == null ? '—' : `${r.brier_skill > 0 ? '+' : ''}${r.brier_skill.toFixed(3)}`}</td>
-                    <td className="text-right px-2 sm:px-3 py-1.5 text-ink">{fmtRate(r.mae_pct, 2)}</td>
-                    <td className="text-right px-2 sm:px-3 py-1.5 text-muted">{fmtNum(r.test_n)}</td>
+                    <th scope="row" className={`text-left px-2 sm:px-2.5 py-1.5 text-ink font-medium sticky left-0 ${best === r.horizon ? 'bg-[rgb(30,30,29)]' : 'bg-canvas'}`}>{r.horizon}</th>
+                    <td className="text-right px-2 sm:px-2.5 py-1.5 text-ink">{fmtRate(r.model_acc)}</td>
+                    <td className="text-right px-2 sm:px-2.5 py-1.5 text-muted">{fmtRate(r.price_only_acc)}</td>
+                    <td className="text-right px-2 sm:px-2.5 py-1.5 text-muted">{fmtRate(r.naive_acc)}</td>
+                    <td className="text-right px-2 sm:px-2.5 py-1.5 text-ink">{fmtRate(r.band_coverage, 0)}</td>
+                    <td className="text-right px-2 sm:px-2.5 py-1.5 text-ink">{fmtPct(r.ret_after_fees, 1)}</td>
+                    <td className="text-right px-2 sm:px-2.5 py-1.5 text-muted">{fmtPct(r.ret_buy_hold, 1)}</td>
+                    <td className="text-right px-2 sm:px-2.5 py-1.5 text-muted">{fmtNum(r.test_n)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
           <p className="px-4 py-2.5 border-t border-ink/10 text-[11px] text-muted leading-relaxed">
-            {range ? `Test window ${range}. ` : ''}"Best" is the highest direction accuracy on the held-out test.
+            {w ? `${w.label}. ` : ''}
+            {start && end ? `Test ${fmtDay(start)} – ${fmtDay(end)}. ` : ''}
+            {bt?.variants_tried != null ? `${fmtNum(bt.variants_tried)} variants tried. ` : ''}
+            {bt?.fee_bps != null ? `Returns after ${bt.fee_bps} bps fees per trade. ` : ''}
+            {best
+              ? `"Best" marks the highest model AUC among horizons where it beats both price-only and naive.`
+              : 'No horizon beats both baselines on AUC in this window, so none is marked best.'}
           </p>
         </>
       )}
@@ -576,14 +705,19 @@ function Accuracy({ d, best, sample }: { d: PredictData; best: Horizon | null; s
 export default function PredictPage() {
   const { search } = useLocation();
   const forced = mockForced(search);
-  const d = usePredictData(forced);
+  const d = usePredictData(forced, { xPaused: mockXPaused(search) });
   const sample = d.mode === 'sample';
   const reduced = usePrefersReducedMotion();
   const now = useNow(1000);
   const tick = useLivePrice(d.mode === 'live' ? 'live' : d.mode === 'sample' ? 'sample' : 'off', sample ? d.live?.price.last ?? null : null);
   const [horizon, setHorizon] = useState<Horizon>('6h');
   const feed = useMemo(() => toFeed(d.posts, d.news), [d.posts, d.news]);
-  const best = bestHorizon(d.backtest?.horizons);
+  const [winPick, setWin] = useState<string | null>(null);
+  const windows = d.backtest?.windows ?? [];
+  const win = windows.find((w) => w.id === winPick)?.id ?? windows[0]?.id ?? null;
+  const btRows = rowsForWindow(d.backtest, win);
+  const best = bestHorizon(btRows);
+  const xPause = d.live?.x_feed || (d.postsStatus && d.postsStatus !== 'ok' ? d.postsStatus : null);
   const price = tick.price ?? d.live?.price.last ?? null;
   const predictions = d.live?.predictions ?? [];
   const sel = predictions.find((p) => p.horizon === horizon);
@@ -635,7 +769,7 @@ export default function PredictPage() {
                     key={h}
                     h={h}
                     p={predictions.find((p) => p.horizon === h)}
-                    bt={d.backtest?.horizons.find((b) => b.horizon === h)}
+                    bt={btRows.find((b) => b.horizon === h)}
                     best={best === h}
                     now={now}
                     selected={horizon === h}
@@ -669,10 +803,10 @@ export default function PredictPage() {
               </div>
             </section>
 
-            <Broadcast items={feed} reduced={reduced} sample={sample} now={now} />
+            <Broadcast items={feed} reduced={reduced} sample={sample} now={now} xPause={xPause} />
 
             <TrackRecord rows={d.history?.[horizon] ?? null} horizon={horizon} setHorizon={setHorizon} sample={sample} failed={d.failed.history} />
-            <Accuracy d={d} best={best} sample={sample} />
+            <Accuracy d={d} rows={btRows} best={best} win={win} setWin={setWin} sample={sample} />
           </div>
 
           <footer className="border-t border-ink/15 px-3 sm:px-4 py-4 grid gap-4 md:grid-cols-2 text-[12px] leading-relaxed text-muted">
@@ -682,9 +816,11 @@ export default function PredictPage() {
             </p>
             <p>
               <span className="small-caps text-[9px] tracking-[0.2em] text-ink block mb-1">Methodology</span>
-              The model is trained on X mention volume, X post sentiment and price history. Accuracy is measured on a
-              held-out test from 2026-01-01, against a market baseline. Live price from Binance's public PEPE/USDT feed.
-              Posts are shown as paraphrases, without usernames.
+              The model is trained on X mention volume, X post sentiment and price history. Sentiment uses only posts
+              first seen before the bar being predicted, and prices use the latest closed 30m bar. The no-LLM model is
+              tested on held-out data from 2026-01-01; any variant with an LLM in the loop is tested only after every
+              model's release date. The live track record above is the forward test. Live price from Binance's public
+              PEPE/USDT feed. Posts are shown as paraphrases, without usernames.
             </p>
           </footer>
         </div>

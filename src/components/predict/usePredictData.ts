@@ -13,6 +13,7 @@ import {
   type LiveSnapshot,
   type NewsItem,
   type Post,
+  type PostsResponse,
 } from './types';
 
 export type DataMode = 'connecting' | 'live' | 'sample';
@@ -55,6 +56,9 @@ export interface PredictData {
   bars: Bar[] | null;
   history: Record<string, HistoryRow[]> | null;
   posts: Post[] | null;
+  /** "ok", a pause message from the API, or null before the first answer */
+  postsStatus: string | null;
+  backtestPending: boolean;
   news: NewsItem[] | null;
   backtest: Backtest | null;
   failed: { bars: boolean; history: boolean; posts: boolean; news: boolean; backtest: boolean };
@@ -88,8 +92,9 @@ function usePoll(enabled: boolean, ms: number, run: (signal: AbortSignal) => Pro
   }, [enabled, ms]);
 }
 
-export function usePredictData(forcedSample: boolean): PredictData {
-  const fixtures = useMemo(() => (forcedSample ? buildFixtures() : null), [forcedSample]);
+export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean } = {}): PredictData {
+  const xPaused = !!opts.xPaused;
+  const fixtures = useMemo(() => (forcedSample ? buildFixtures(Date.now(), { xPaused }) : null), [forcedSample, xPaused]);
   const [mode, setMode] = useState<DataMode>(forcedSample ? 'sample' : 'connecting');
   const [sampleReason, setSampleReason] = useState<SampleReason>(forcedSample ? 'forced' : null);
   const [sample, setSample] = useState(fixtures);
@@ -99,6 +104,8 @@ export function usePredictData(forcedSample: boolean): PredictData {
   const [bars, setBars] = useState<Bar[] | null>(null);
   const [history, setHistory] = useState<Record<string, HistoryRow[]> | null>(null);
   const [posts, setPosts] = useState<Post[] | null>(null);
+  const [postsStatus, setPostsStatus] = useState<string | null>(null);
+  const [backtestPending, setBacktestPending] = useState(false);
   const [news, setNews] = useState<NewsItem[] | null>(null);
   const [backtest, setBacktest] = useState<Backtest | null>(null);
   const [failed, setFailed] = useState({ bars: false, history: false, posts: false, news: false, backtest: false });
@@ -120,7 +127,7 @@ export function usePredictData(forcedSample: boolean): PredictData {
       if (signal.aborted) return;
       if (everLive.current) setLiveStale(true);
       else {
-        setSample((s) => s ?? buildFixtures());
+        setSample((s) => s ?? buildFixtures(Date.now(), { xPaused }));
         setMode('sample');
         setSampleReason('api-unavailable');
       }
@@ -130,7 +137,9 @@ export function usePredictData(forcedSample: boolean): PredictData {
   const isLive = mode === 'live';
   usePoll(isLive, POLL_MS.feed, async (signal) => {
     try {
-      setPosts(asList<Post>(await getJson('/posts?limit=20', signal)));
+      const res = await getJson<PostsResponse | Post[]>('/posts?limit=20', signal);
+      setPosts(asList<Post>(res));
+      setPostsStatus(!Array.isArray(res) && typeof res?.feed_status === 'string' ? res.feed_status : 'ok');
       fail('posts', false);
     } catch {
       if (!signal.aborted) fail('posts', true);
@@ -163,9 +172,17 @@ export function usePredictData(forcedSample: boolean): PredictData {
   });
   usePoll(isLive, POLL_MS.slow, async (signal) => {
     try {
-      const bt = await getJson<Backtest>('/backtest', signal);
-      if (!bt || !Array.isArray(bt.horizons)) throw new Error('bad shape');
-      setBacktest(bt);
+      const bt = await getJson<Backtest | { status?: string }>('/backtest', signal);
+      if (bt && (bt as { status?: string }).status === 'pending') {
+        setBacktest(null);
+        setBacktestPending(true);
+        fail('backtest', false);
+        return;
+      }
+      const b = bt as Backtest;
+      if (!b || !Array.isArray(b.horizons)) throw new Error('bad shape');
+      setBacktest({ ...b, windows: Array.isArray(b.windows) ? b.windows : [] });
+      setBacktestPending(false);
       fail('backtest', false);
     } catch {
       if (!signal.aborted) fail('backtest', true);
@@ -178,14 +195,16 @@ export function usePredictData(forcedSample: boolean): PredictData {
       sampleReason,
       live: sample.live,
       liveStale: false,
-      liveUpdatedAt: Date.parse(sample.live.as_of),
+      liveUpdatedAt: Date.parse(sample.live.as_of ?? ''),
       bars: sample.bars,
       history: sample.history,
-      posts: sample.posts,
+      posts: sample.posts.items,
+      postsStatus: sample.posts.feed_status,
+      backtestPending: false,
       news: sample.news,
       backtest: sample.backtest,
       failed: { bars: false, history: false, posts: false, news: false, backtest: false },
     };
   }
-  return { mode, sampleReason, live, liveStale, liveUpdatedAt, bars, history, posts, news, backtest, failed };
+  return { mode, sampleReason, live, liveStale, liveUpdatedAt, bars, history, posts, postsStatus, backtestPending, news, backtest, failed };
 }
