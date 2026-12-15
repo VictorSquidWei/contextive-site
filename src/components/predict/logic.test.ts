@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ascUnique, bestHorizon, buildForwardPath, initialFit, mergeHistory, MIN_TEST_N, nextFit, STEP } from './logic';
+import { ascUnique, bestHorizon, buildForwardPath, GESTURE_WINDOW_MS, initialFit, isUserRangeChange, mergeHistory, MIN_TEST_N, nextFit, rangeMoved, STEP } from './logic';
 import { fmtPrice, priceParts } from './format';
 import type { BacktestHorizon, HistoryRow, Horizon, Prediction } from './types';
 
@@ -163,5 +163,41 @@ describe('nextFit (chart viewport policy)', () => {
     const s = { key: '1|6h', userAdjusted: true };
     expect(nextFit(s, '1|12h', true)).toEqual({ fit: true, state: { key: '1|12h', userAdjusted: false } });
     expect(nextFit(s, '2|6h', true)).toEqual({ fit: true, state: { key: '2|6h', userAdjusted: false } });
+  });
+});
+
+describe('isUserRangeChange (what counts as the user zooming or panning)', () => {
+  const set = { from: 100, to: 160 };
+  const now = 10_000;
+  const base = { programmatic: false, expected: set, next: set, gestureAt: now - 100, now };
+
+  it('a tap or click without a range change does not mark the chart adjusted', () => {
+    expect(isUserRangeChange(base)).toBe(false);
+    // and the next poll still refits
+    const s = { key: '1|6h', userAdjusted: isUserRangeChange(base) };
+    expect(nextFit(s, '1|6h', true).fit).toBe(true);
+  });
+
+  it('a gesture that moves the range marks it adjusted, and polls then keep the range', () => {
+    const zoomed = { ...base, next: { from: 120, to: 150 } };
+    expect(isUserRangeChange(zoomed)).toBe(true);
+    const s = { key: '1|6h', userAdjusted: isUserRangeChange(zoomed) };
+    expect(nextFit(s, '1|6h', true).fit).toBe(false);
+  });
+
+  it('our own fit/setVisibleRange never counts, even right after a gesture', () => {
+    expect(isUserRangeChange({ ...base, programmatic: true, next: { from: 0, to: 200 } })).toBe(false);
+  });
+
+  it('a range change with no recent gesture (resize, new live bar) does not count', () => {
+    expect(isUserRangeChange({ ...base, gestureAt: null, next: { from: 101, to: 161 } })).toBe(false);
+    expect(isUserRangeChange({ ...base, gestureAt: now - GESTURE_WINDOW_MS - 1, next: { from: 120, to: 150 } })).toBe(false);
+  });
+
+  it('rangeMoved ignores sub-bar jitter and missing ranges', () => {
+    expect(rangeMoved(set, { from: 100.1, to: 160.1 })).toBe(false);
+    expect(rangeMoved(set, { from: 101, to: 160 })).toBe(true);
+    expect(rangeMoved(null, set)).toBe(false);
+    expect(rangeMoved(set, null)).toBe(false);
   });
 });

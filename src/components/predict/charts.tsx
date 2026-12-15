@@ -23,7 +23,7 @@ import {
 } from 'lightweight-charts';
 import { fmtPrice, toSec } from './format';
 import { type Bar, type Horizon, type HistoryRow, type Prediction } from './types';
-import { ascUnique, buildForwardPath, forwardTime, initialFit, nextFit, STEP, type FitState } from './logic';
+import { ascUnique, buildForwardPath, forwardTime, initialFit, isUserRangeChange, nextFit, STEP, type FitState, type LogicalRange } from './logic';
 
 type CanvasRenderingTarget2D = Parameters<IPrimitivePaneRenderer['draw']>[0];
 
@@ -144,18 +144,78 @@ function baseChart(el: HTMLElement): IChartApi {
 
 const PRICE_FORMAT = { type: 'custom' as const, formatter: (p: number) => fmtPrice(p, 4), minMove: 1e-12 };
 
-/** Marks the viewport as user-adjusted on any direct zoom/pan gesture on the chart. */
-function useUserAdjust(el: RefObject<HTMLDivElement>, fit: MutableRefObject<FitState>) {
+/** Viewport tracking. The chart counts as user-adjusted only when its visible logical range
+ *  really changes after a direct gesture, never because of our own fit/setVisibleRange calls
+ *  (see isUserRangeChange). Returns `programmatic(fn)` for our own range changes and `sync()`
+ *  to call after data updates. */
+function useViewport(
+  el: RefObject<HTMLDivElement>,
+  api: MutableRefObject<{ chart: IChartApi } | null>,
+  fit: MutableRefObject<FitState>,
+  gen: number
+) {
+  const st = useRef<{ programmatic: number; expected: LogicalRange | null; gestureAt: number | null }>({
+    programmatic: 0,
+    expected: null,
+    gestureAt: null,
+  });
+
   useEffect(() => {
     const node = el.current;
-    if (!node) return;
-    const mark = () => {
-      if (fit.current.key != null) fit.current = { ...fit.current, userAdjusted: true };
+    const chart = api.current?.chart;
+    if (!node || !chart) return;
+    const ts = chart.timeScale();
+    const gesture = () => (st.current.gestureAt = Date.now());
+    const drag = (e: Event) => (e as PointerEvent).buttons && gesture();
+    // Capture phase: the chart library stops propagation of some pointer/mouse events.
+    const evs: [string, EventListener][] = [
+      ['wheel', gesture],
+      ['pointerdown', gesture],
+      ['mousedown', gesture],
+      ['touchstart', gesture],
+      ['pointermove', drag],
+      ['mousemove', drag],
+      ['touchmove', gesture],
+      ['keydown', gesture],
+    ];
+    const opts = { capture: true, passive: true };
+    evs.forEach(([e, f]) => node.addEventListener(e, f, opts));
+    const onRange = (r: LogicalRange | null) => {
+      const s = st.current;
+      if (
+        fit.current.key != null &&
+        isUserRangeChange({ programmatic: s.programmatic > 0, expected: s.expected, next: r, gestureAt: s.gestureAt, now: Date.now() })
+      ) {
+        fit.current = { ...fit.current, userAdjusted: true };
+      }
+      s.expected = r; // follow the latest range (ours, a resize, a live bar, or the user's)
     };
-    const evs = ['wheel', 'pointerdown', 'touchstart'] as const;
-    evs.forEach((e) => node.addEventListener(e, mark, { passive: true }));
-    return () => evs.forEach((e) => node.removeEventListener(e, mark));
-  }, [el, fit]);
+    ts.subscribeVisibleLogicalRangeChange(onRange);
+    return () => {
+      ts.unsubscribeVisibleLogicalRangeChange(onRange);
+      evs.forEach(([e, f]) => node.removeEventListener(e, f, opts));
+    };
+  }, [el, api, fit, gen]);
+
+  /** Re-read the visible range right after our own changes (new data or a fit), so a later
+   *  range notification for that change compares equal and never counts as the user's. No
+   *  time-based suppression: a real zoom or pan landing next to a data update still counts. */
+  const sync = () => {
+    const r = api.current?.chart.timeScale().getVisibleLogicalRange();
+    st.current.expected = r ? { from: r.from, to: r.to } : null;
+  };
+  /** Run one of our own range changes; notifications fired during it are ignored. */
+  const programmatic = (fn: () => void) => {
+    const s = st.current;
+    s.programmatic += 1;
+    try {
+      fn();
+    } finally {
+      s.programmatic -= 1;
+      sync();
+    }
+  };
+  return { programmatic, sync };
 }
 
 // ── Main chart: actual price + selected-horizon bands + forward path ──────────
@@ -191,7 +251,7 @@ export function MainChart({
   // Visible range: set on a new instance or horizon, follow new data until the user
   // zooms or pans, then keep their range (see nextFit).
   const fit = useRef<FitState>(initialFit);
-  useUserAdjust(el, fit);
+  const vp = useViewport(el, api, fit, gen);
 
   useEffect(() => {
     if (!el.current) return;
@@ -274,13 +334,14 @@ export function MainChart({
       )
     );
     // Phones get the last 24h plus the forward path; wider screens the full 72h.
+    vp.sync(); // range shifts caused by new data are ours, not the user's
     const f = nextFit(fit.current, `${gen}|${horizon}`, line.length > 0);
     fit.current = f.state;
     if (!f.fit) return;
     const wide = (el.current?.clientWidth ?? 0) >= 640;
     const endT = band.length ? band[band.length - 1].time + STEP * 2 : anchorT + STEP * 2;
     const fromT = wide ? t0 : Math.max(t0, anchorT - 24 * 3600);
-    a.chart.timeScale().setVisibleRange({ from: fromT as UTCTimestamp, to: endT as UTCTimestamp });
+    vp.programmatic(() => a.chart.timeScale().setVisibleRange({ from: fromT as UTCTimestamp, to: endT as UTCTimestamp }));
   }, [bars, history, predictions, horizon, gen]);
 
   // Live ticks update the current 30m bar's close (or open a new bar).
@@ -294,6 +355,7 @@ export function MainChart({
     try {
       a.actual.update({ time: t as UTCTimestamp, value: livePrice });
       lastBar.current = { time: t, value: livePrice };
+      vp.sync(); // a new live bar can shift the range; that's not the user
     } catch {
       /* out-of-order update; ignore */
     }
@@ -314,7 +376,7 @@ export function TrackRecordChart({ rows, resetKey }: { rows: HistoryRow[]; reset
   } | null>(null);
   const [gen, setGen] = useState(0);
   const fit = useRef<FitState>(initialFit);
-  useUserAdjust(el, fit);
+  const vp = useViewport(el, api, fit, gen);
 
   useEffect(() => {
     if (!el.current) return;
@@ -374,7 +436,8 @@ export function TrackRecordChart({ rows, resetKey }: { rows: HistoryRow[]; reset
     // zoomed or panned since the last instance/horizon change.
     const f = nextFit(fit.current, `${gen}|${resetKey ?? ''}`, done.length > 0);
     fit.current = f.state;
-    if (f.fit) a.chart.timeScale().fitContent();
+    vp.sync(); // range shifts caused by new data are ours, not the user's
+    if (f.fit) vp.programmatic(() => a.chart.timeScale().fitContent());
   }, [rows, gen, resetKey]);
 
   return <div ref={el} className="w-full h-full" />;

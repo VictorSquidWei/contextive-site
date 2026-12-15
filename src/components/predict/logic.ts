@@ -110,3 +110,33 @@ export function nextFit(s: FitState, key: string, hasData: boolean): { fit: bool
   if (key !== s.key) return { fit: true, state: { key, userAdjusted: false } };
   return { fit: !s.userAdjusted, state: s };
 }
+
+export interface LogicalRange {
+  from: number;
+  to: number;
+}
+
+/** True when the visible range differs from the expected one by more than `eps` bars. */
+export function rangeMoved(expected: LogicalRange | null, next: LogicalRange | null, eps = 0.25): boolean {
+  if (!expected || !next) return false;
+  return Math.abs(next.from - expected.from) > eps || Math.abs(next.to - expected.to) > eps;
+}
+
+/** How long after a direct gesture (wheel, drag, pinch, key) a range change counts as the user's. */
+export const GESTURE_WINDOW_MS = 1500;
+
+/** A visible-range change marks the chart as user-adjusted only if (1) it isn't one of our own
+ *  fit/setVisibleRange calls, (2) the range actually moved from the last range we set or
+ *  accepted, and (3) it follows a direct gesture. A tap or a page scroll (no range change) never
+ *  counts; neither does a resize or a new live bar shifting the range (no gesture). */
+export function isUserRangeChange(a: {
+  programmatic: boolean;
+  expected: LogicalRange | null;
+  next: LogicalRange | null;
+  gestureAt: number | null;
+  now: number;
+}): boolean {
+  if (a.programmatic) return false;
+  if (a.gestureAt == null || a.now - a.gestureAt > GESTURE_WINDOW_MS) return false;
+  return rangeMoved(a.expected, a.next);
+}
