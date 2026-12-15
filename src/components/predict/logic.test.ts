@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { acceptSeed, ascUnique, bestHorizon, buildForwardPath, GESTURE_WINDOW_MS, initialFit, isUserRangeChange, mergeHistory, MIN_N_EFF, nextFit, pastCalls, priceSourceLabel, rangeMoved, STEP } from './logic';
-import { fmtPrice, priceParts } from './format';
+import { acceptSeed, ascUnique, bestHorizon, buildForwardPath, callLean, callSummary, GESTURE_WINDOW_MS, initialFit, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeMoved, STEP } from './logic';
+import { fmtPrice, fmtPriceRange, priceParts } from './format';
 import { buildFixtures } from './fixtures';
 import type { BacktestHorizon, HistoryRow, Horizon, Prediction } from './types';
 
@@ -279,5 +279,71 @@ describe('pastCalls (the past-calls layer never draws over the forecast)', () =>
   });
   it('drops rows without a finite prediction', () => {
     expect(pastCalls([{ ...row('2026-12-15T06:00:00Z'), pred_price: NaN }], 0, at('2026-12-15T07:00:00Z'))).toEqual([]);
+  });
+});
+
+describe('callLean / callSummary (one-line reading of a call)', () => {
+  it('treats 50% as no call and reads leans vs firm calls', () => {
+    expect(callLean(0.5)).toEqual({ dir: 0, firm: false });
+    expect(callLean(0.503)).toEqual({ dir: 0, firm: false });
+    expect(callLean(0.54)).toEqual({ dir: 1, firm: false });
+    expect(callLean(0.62)).toEqual({ dir: 1, firm: true });
+    expect(callLean(0.38)).toEqual({ dir: -1, firm: true });
+    expect(callLean(null)).toEqual({ dir: 0, firm: false });
+    expect(callLean(NaN)).toEqual({ dir: 0, firm: false });
+  });
+
+  it('never gives a placeholder model a directional reading', () => {
+    expect(callSummary(0.9, true)).toBe('Placeholder · no real call');
+    expect(callSummary(0.5, true)).toBe('Placeholder · no real call');
+  });
+
+  it('summarises live calls in a few words', () => {
+    expect(callSummary(0.5, false)).toBe('50/50 · no lean');
+    expect(callSummary(0.54, false)).toBe('Leans up');
+    expect(callSummary(0.45, false)).toBe('Leans down');
+    expect(callSummary(0.7, false)).toBe('Calls up');
+    expect(callSummary(undefined, false)).toBe('No call yet');
+  });
+});
+
+describe('leanBar (diverging P(up) bar)', () => {
+  it('draws nothing at 50% and grows from the centre', () => {
+    expect(leanBar(0.5)).toEqual({ left: 50, width: 0 });
+    expect(leanBar(0.6).left).toBe(50);
+    expect(leanBar(0.6).width).toBeCloseTo(10);
+    expect(leanBar(0.3).left).toBeCloseTo(30);
+    expect(leanBar(0.3).width).toBeCloseTo(20);
+    expect(leanBar(1.4)).toEqual({ left: 50, width: 50 });
+    expect(leanBar(null)).toEqual({ left: 50, width: 0 });
+  });
+});
+
+describe('nextResolutionIn (what an empty track record is waiting for)', () => {
+  const now = Date.parse('2026-12-15T00:00:00Z');
+  it('returns the soonest unresolved target in the future', () => {
+    const rows = [
+      { target_time: '2026-12-15T03:00:00Z', actual_price: null },
+      { target_time: '2026-12-15T01:00:00Z', actual_price: null },
+      { target_time: '2026-12-14T23:00:00Z', actual_price: null }, // overdue: being scored
+      { target_time: '2026-12-15T00:30:00Z', actual_price: 1e-6 }, // already resolved
+    ];
+    expect(nextResolutionIn(rows, now)).toBe(3600_000);
+  });
+  it('is null with nothing pending', () => {
+    expect(nextResolutionIn([], now)).toBeNull();
+    expect(nextResolutionIn(null, now)).toBeNull();
+  });
+});
+
+describe('fmtPriceRange', () => {
+  it('writes the shared subscript-zero prefix once', () => {
+    expect(fmtPriceRange(3.36e-6, 3.42e-6)).toBe('0.0₅336–342');
+  });
+  it('falls back to two full prices across a zero-count boundary', () => {
+    expect(fmtPriceRange(9.9e-7, 1.02e-6)).toBe('0.0₆990–0.0₅102');
+  });
+  it('dashes missing input', () => {
+    expect(fmtPriceRange(null, 1e-6)).toBe('—');
   });
 });

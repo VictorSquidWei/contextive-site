@@ -177,3 +177,53 @@ export function pastCalls<T extends { target_time: string; pred_price: number }>
     .map((r) => ({ ...r, ts: toSec(r.target_time) }))
     .filter((r) => r.ts >= t0 && r.ts <= anchorT && Number.isFinite(r.pred_price));
 }
+
+// ── Reading a call at a glance ───────────────────────────────────────────────
+
+/** P(up) within this distance of 0.5 reads as "50/50": no directional call. */
+export const FLAT_EPS = 0.005;
+/** P(up) at least this far from 0.5 reads as a firm call rather than a lean. */
+export const FIRM_EPS = 0.1;
+
+export type Lean = { dir: 1 | -1 | 0; firm: boolean };
+
+/** Direction and strength of a call from its P(up). Non-finite input is "no call". */
+export function callLean(pUp: number | null | undefined): Lean {
+  if (pUp == null || !Number.isFinite(pUp)) return { dir: 0, firm: false };
+  const d = pUp - 0.5;
+  if (Math.abs(d) < FLAT_EPS) return { dir: 0, firm: false };
+  return { dir: d > 0 ? 1 : -1, firm: Math.abs(d) >= FIRM_EPS };
+}
+
+/** Two-to-four word reading of one horizon's call, e.g. "Leans up". A placeholder
+ *  (stub) model never gets a directional reading, whatever its numbers say. */
+export function callSummary(pUp: number | null | undefined, stub: boolean): string {
+  if (stub) return 'Placeholder · no real call';
+  if (pUp == null || !Number.isFinite(pUp)) return 'No call yet';
+  const l = callLean(pUp);
+  if (l.dir === 0) return '50/50 · no lean';
+  const word = l.dir > 0 ? 'up' : 'down';
+  return l.firm ? `Calls ${word}` : `Leans ${word}`;
+}
+
+/** Diverging P(up) bar geometry, in percent of the track: a bar grows from the 50% centre
+ *  toward 100% (up) or 0% (down), so a 50/50 call draws nothing. */
+export function leanBar(pUp: number | null | undefined): { left: number; width: number } {
+  if (pUp == null || !Number.isFinite(pUp)) return { left: 50, width: 0 };
+  const p = Math.max(0, Math.min(1, pUp)) * 100;
+  return p >= 50 ? { left: 50, width: p - 50 } : { left: p, width: 50 - p };
+}
+
+/** Milliseconds until the next unresolved call's target time (the next row that will be
+ *  scored), or null when none is pending. Used to say what an empty track record waits on. */
+export function nextResolutionIn(rows: { target_time: string; actual_price: number | null }[] | null | undefined, now: number): number | null {
+  let best: number | null = null;
+  for (const r of rows ?? []) {
+    if (r.actual_price != null) continue;
+    const t = Date.parse(r.target_time);
+    if (!Number.isFinite(t)) continue;
+    const ms = t - now;
+    if (ms > 0 && (best == null || ms < best)) best = ms;
+  }
+  return best;
+}

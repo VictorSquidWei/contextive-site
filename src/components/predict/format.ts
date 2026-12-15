@@ -98,3 +98,13 @@ export function fmtDay(iso: string): string {
   if (Number.isNaN(d.getTime())) return '—';
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 }
+
+/** A low–high price range with the shared "0.0₅" prefix written once: 0.0₅336–342.
+ *  Falls back to two full prices when the zero counts differ. */
+export function fmtPriceRange(lo: number | null | undefined, hi: number | null | undefined, sig = 3): string {
+  if (lo == null || hi == null || !Number.isFinite(lo) || !Number.isFinite(hi)) return '—';
+  const a = priceParts(lo, sig);
+  const b = priceParts(hi, sig);
+  if (a.zeros != null && a.zeros === b.zeros && a.lead === b.lead) return `${fmtPrice(lo, sig)}–${b.digits}`;
+  return `${fmtPrice(lo, sig)}–${fmtPrice(hi, sig)}`;
+}
