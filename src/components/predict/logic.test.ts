@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { acceptSeed, ascUnique, bestHorizon, buildForwardPath, callLean, callSummary, GESTURE_WINDOW_MS, initialFit, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, nextFit, effectiveModelStatus, emptyTrackText, fallbackReasonText, isFallbackCall, modelChip, nextResolutionIn, pastCalls, unscoredStatus, priceSourceLabel, rangeMoved, STEP } from './logic';
+import { isPlaceholderCall, PLACEHOLDER_TITLE, acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, segmentHorizon, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus } from './logic';
 import { fmtPrice, fmtPriceRange, priceParts } from './format';
 import { buildFixtures } from './fixtures';
 import type { BacktestHorizon, HistoryRow, Horizon, Prediction } from './types';
@@ -399,7 +399,6 @@ describe('modelChip (status label mapping)', () => {
     expect(fallbackReasonText('tinker_timeout')).toBe('Primary model timed out');
     expect(fallbackReasonText('breaker_open')).toBe('Primary model paused after repeated failures');
     expect(fallbackReasonText('llm_error')).toBe('Primary model error');
-    expect(fallbackReasonText('gbm_error')).toBe('Backup model reported an error');
     expect(fallbackReasonText('quota_hit')).toBe('Primary model unavailable (quota hit)');
     expect(fallbackReasonText('  ')).toBe('Primary model unavailable');
     expect(fallbackReasonText(null)).toBe('Primary model unavailable');
@@ -417,6 +416,49 @@ describe('isFallbackCall', () => {
   });
 });
 
+describe('rangeFrom (chart range control)', () => {
+  const t0 = 1_000_000;
+  const a = t0 + 8 * 86400;
+  it('keeps the inline default for auto', () => {
+    expect(rangeFrom('auto', t0, a, true)).toBe(t0);
+    expect(rangeFrom('auto', t0, a, false)).toBe(a - 86400);
+  });
+  it('shows the requested span, never before the first bar', () => {
+    expect(rangeFrom('12h', t0, a, true)).toBe(a - 12 * 3600);
+    expect(rangeFrom('3d', t0, a, true)).toBe(a - 3 * 86400);
+    expect(rangeFrom('3d', t0, t0 + 3600, true)).toBe(t0);
+  });
+});
+
+describe('interpAt / bandAt (crosshair readout)', () => {
+  const pts = [{ time: 10, value: 1 }, { time: 20 }, { time: 30, value: 3 }];
+  it('interpolates like the drawn line, skipping whitespace', () => {
+    expect(interpAt(pts, 10)).toBe(1);
+    expect(interpAt(pts, 20)).toBe(2);
+    expect(interpAt(pts, 30)).toBe(3);
+  });
+  it('is null outside the drawn span or with no values', () => {
+    expect(interpAt(pts, 5)).toBeNull();
+    expect(interpAt(pts, 31)).toBeNull();
+    expect(interpAt([{ time: 1 }], 1)).toBeNull();
+  });
+  it('reads both band edges', () => {
+    const band = [{ time: 0, lo: 1, hi: 3 }, { time: 10, lo: 2, hi: 6 }];
+    expect(bandAt(band, 5)).toEqual({ lo: 1.5, hi: 4.5 });
+    expect(bandAt(band, 11)).toBeNull();
+  });
+});
+
+describe('isChartHash', () => {
+  it('opens only on #chart', () => {
+    expect(isChartHash('#chart')).toBe(true);
+    expect(isChartHash('#CHART')).toBe(true);
+    expect(isChartHash('')).toBe(false);
+    expect(isChartHash('#campaigns')).toBe(false);
+    expect(isChartHash(undefined)).toBe(false);
+  });
+});
+
 describe('effectiveModelStatus', () => {
   it('reports backup when any row fell back under a live or missing snapshot status', () => {
     expect(effectiveModelStatus('live', [{ model_status: 'live' }, { model_status: 'fallback' }])).toBe('fallback');
@@ -427,5 +469,97 @@ describe('effectiveModelStatus', () => {
     expect(effectiveModelStatus('stub', [{ model_status: 'fallback' }])).toBe('stub');
     expect(effectiveModelStatus('none', [])).toBe('none');
     expect(effectiveModelStatus('shadow', [{ model_status: 'fallback' }])).toBe('shadow');
+  });
+});
+
+describe('bandExtent (band autoscale over the visible range)', () => {
+  const band = [{ time: 0, lo: 10, hi: 20 }, { time: 10_000, lo: 30, hi: 60 }];
+  it('counts a sparse band where it crosses the view, with no point inside', () => {
+    expect(bandExtent(band, 4_000, 6_000)).toEqual({ minValue: 18, maxValue: 44 });
+  });
+  it('includes points inside the view plus the interpolated edges', () => {
+    const b3 = [...band, { time: 20_000, lo: 5, hi: 25 }];
+    expect(bandExtent(b3, 5_000, 15_000)).toEqual({ minValue: 17.5, maxValue: 60 });
+  });
+  it('covers everything for an unbounded range, nothing outside the band', () => {
+    expect(bandExtent(band, -Infinity, Infinity)).toEqual({ minValue: 10, maxValue: 60 });
+    expect(bandExtent(band, 20_000, 30_000)).toBeNull();
+    expect(bandExtent([], 0, 1)).toBeNull();
+  });
+});
+
+describe('readoutKind (crosshair: past call vs forecast)', () => {
+  it('prefers the past call where both are drawn, up to the last past call', () => {
+    expect(readoutKind(100, 1, 2, 100)).toBe('past'); // latest due call on the forecast start
+    expect(readoutKind(90, 1, 2, 100)).toBe('past'); // due call drawn past the last bar
+  });
+  it('shows the forecast beyond the last past call, and either one alone', () => {
+    expect(readoutKind(110, 1, 2, 100)).toBe('forecast');
+    expect(readoutKind(50, 1, null, 100)).toBe('past');
+    expect(readoutKind(150, null, 2, 100)).toBe('forecast');
+    expect(readoutKind(150, null, null, 100)).toBeNull();
+  });
+});
+
+describe('segmentHorizon (whose call is under the crosshair)', () => {
+  const marks = [{ horizon: '1h' as const, time: 100 }, { horizon: '3h' as const, time: 300 }, { horizon: '24h' as const, time: 2400 }];
+  it('picks the horizon that ends the hovered segment', () => {
+    expect(segmentHorizon(marks, 50)).toBe('1h');
+    expect(segmentHorizon(marks, 100)).toBe('1h');
+    expect(segmentHorizon(marks, 101)).toBe('3h');
+    expect(segmentHorizon(marks, 2000)).toBe('24h');
+  });
+  it('follows drawn (time) order: crossing horizons, and ties keep the drawn one', () => {
+    const crossed = [{ horizon: '3h' as const, time: 500 }, { horizon: '6h' as const, time: 400 }];
+    expect(segmentHorizon(crossed, 350)).toBe('6h');
+    const tied = [{ horizon: '1h' as const, time: 100 }, { horizon: '3h' as const, time: 100 }, { horizon: '6h' as const, time: 600 }];
+    expect(segmentHorizon(tied, 100)).toBe('3h');
+    expect(segmentHorizon(tied, 101)).toBe('6h');
+  });
+  it('is null past the last point', () => {
+    expect(segmentHorizon(marks, 2401)).toBeNull();
+    expect(segmentHorizon([], 1)).toBeNull();
+  });
+});
+
+describe('gbm_error / stub rows are placeholders, not backup', () => {
+  it('flags gbm_error, is_stub and stub rows (and everything under a stub snapshot)', () => {
+    expect(isPlaceholderCall({ fallback_reason: 'gbm_error', model_status: 'fallback' }, 'fallback')).toBe(true);
+    expect(isPlaceholderCall({ is_stub: true }, 'fallback')).toBe(true);
+    expect(isPlaceholderCall({ model_status: 'stub' }, 'live')).toBe(true);
+    expect(isPlaceholderCall({}, 'stub')).toBe(true);
+    expect(isPlaceholderCall({ fallback_reason: 'tinker_timeout' }, 'fallback')).toBe(false);
+    expect(isPlaceholderCall({}, 'live')).toBe(false);
+  });
+  it('never counts a placeholder row as a backup call', () => {
+    expect(isFallbackCall({ fallback_reason: 'gbm_error', model_status: 'fallback' }, 'fallback')).toBe(false);
+    expect(isFallbackCall({ is_stub: true }, 'fallback')).toBe(false);
+  });
+  it('placeholder wins over backup and live in the chip status', () => {
+    expect(effectiveModelStatus('fallback', [{ fallback_reason: 'tinker_timeout' }, { fallback_reason: 'gbm_error' }])).toBe('stub');
+    expect(effectiveModelStatus('fallback', [{ is_stub: true }])).toBe('stub');
+    expect(effectiveModelStatus('live', [{ model_status: 'live' }, { model_status: 'stub' }])).toBe('stub');
+    expect(effectiveModelStatus('fallback', [{ fallback_reason: 'tinker_timeout' }])).toBe('fallback');
+  });
+  it('labels placeholders without naming a model', () => {
+    const c = modelChip('stub');
+    expect(c?.text).toBe('Model: placeholder');
+    expect(c?.short).toBe('Placeholder');
+    expect(c?.title).toBe('Prediction models unavailable; placeholder values shown, not a forecast.');
+    expect(PLACEHOLDER_TITLE).not.toMatch(/pepe-|gbm|tinker/i);
+    const viaFallback = modelChip('fallback', 'gbm_error', 'stub-v0');
+    expect(viaFallback?.kind).toBe('stub');
+    expect(viaFallback?.title).not.toContain('stub-v0');
+  });
+});
+
+describe('?mock=gbm_error fixture', () => {
+  it('reports fallback but serves only placeholder rows', () => {
+    const live = buildFixtures(Date.parse('2026-12-15T00:00:00Z'), { gbmError: true }).live;
+    expect(live.model_status).toBe('fallback');
+    expect(live.predictions.every((p) => isPlaceholderCall(p, live.model_status))).toBe(true);
+    expect(live.predictions.some((p) => isFallbackCall(p, live.model_status))).toBe(false);
+    expect(effectiveModelStatus(live.model_status, live.predictions)).toBe('stub');
+    expect(modelChip(effectiveModelStatus(live.model_status, live.predictions))?.text).toBe('Model: placeholder');
   });
 });

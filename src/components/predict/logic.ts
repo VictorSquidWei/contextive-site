@@ -263,7 +263,6 @@ export const FALLBACK_REASONS: Record<string, string> = {
   tinker_timeout: 'Primary model timed out',
   breaker_open: 'Primary model paused after repeated failures',
   llm_error: 'Primary model error',
-  gbm_error: 'Backup model reported an error',
 };
 
 /** One line for the backup tooltip's cause. Known reasons get friendly text; unknown
@@ -276,6 +275,21 @@ export function fallbackReasonText(reason: string | null | undefined): string {
   return raw ? `Primary model unavailable (${raw})` : 'Primary model unavailable';
 }
 
+/** Tooltip for placeholder calls. Names no model: no model made them. */
+export const PLACEHOLDER_TITLE = 'Prediction models unavailable; placeholder values shown, not a forecast.';
+
+type Provenance = { model_status?: string | null; fallback_reason?: string | null; is_stub?: boolean | null };
+
+/** Whether the placeholder served a call: the snapshot is a stub, the row is flagged
+ *  is_stub / model_status "stub", or the serve chain fell through the GBM too
+ *  (fallback_reason "gbm_error": LLM → GBM → stub). Such calls are never a forecast,
+ *  a badge candidate or part of model accuracy. */
+export function isPlaceholderCall(p: Provenance | null | undefined, liveStatus: string | null | undefined): boolean {
+  if (liveStatus === 'stub') return true;
+  if (!p) return false;
+  return p.is_stub === true || p.model_status === 'stub' || (p.fallback_reason ?? '').trim().toLowerCase() === 'gbm_error';
+}
+
 /** Status-bar chip for the model behind the current calls. `live` (the primary model)
  *  and a missing status get no chip; anything unrecognised gets a neutral
  *  "status unknown" chip rather than passing as the primary model. */
@@ -285,8 +299,10 @@ export function modelChip(
   version?: string | null
 ): { kind: ModelChipKind; text: string; short: string; title: string } | null {
   if (status == null || status === '' || status === 'live') return null;
-  if (status === 'stub') return { kind: 'stub', text: 'Model: placeholder', short: 'Placeholder', title: 'The prediction service is running a placeholder, not the trained model' };
+  if (status === 'stub') return { kind: 'stub', text: 'Model: placeholder', short: 'Placeholder', title: PLACEHOLDER_TITLE };
   if (status === 'none') return { kind: 'none', text: 'Model: no calls yet', short: 'No calls yet', title: 'No model has made a call yet' };
+  // gbm_error: the backup failed too, so the placeholder served it; never call it a backup.
+  if (status === 'fallback' && (reason ?? '').trim().toLowerCase() === 'gbm_error') return modelChip('stub');
   if (status === 'fallback') {
     const title = [
       `${fallbackReasonText(reason)}; price-only backup model in use.`,
@@ -303,9 +319,12 @@ export function modelChip(
  *  snapshot still says `live` (or nothing); then the chip says backup, not primary. */
 export function effectiveModelStatus(
   status: string | null | undefined,
-  rows: { model_status?: string | null; fallback_reason?: string | null }[] | null | undefined
+  rows: Provenance[] | null | undefined
 ): string | null | undefined {
-  if (status === 'stub' || status === 'none' || status === 'fallback') return status;
+  if (status === 'stub' || status === 'none') return status;
+  // Any placeholder row (the whole serve chain failed) wins over backup and live.
+  if ((rows ?? []).some((r) => isPlaceholderCall(r, status))) return 'stub';
+  if (status === 'fallback') return status;
   const known = status == null || status === '' || status === 'live';
   if (known && (rows ?? []).some((r) => isFallbackCall(r, status))) return 'fallback';
   return status;
@@ -313,9 +332,108 @@ export function effectiveModelStatus(
 
 /** Whether a call came from the price-only backup. A row's own provenance wins;
  *  otherwise it inherits the snapshot-level status. */
-export function isFallbackCall(p: { model_status?: string | null; fallback_reason?: string | null } | null | undefined, liveStatus: string | null | undefined): boolean {
-  if (!p) return false;
+export function isFallbackCall(p: Provenance | null | undefined, liveStatus: string | null | undefined): boolean {
+  if (!p || isPlaceholderCall(p, liveStatus)) return false;
   if (p.model_status != null && p.model_status !== '') return p.model_status === 'fallback';
   if (p.fallback_reason) return true;
   return liveStatus === 'fallback';
+}
+
+// ── Chart range, crosshair readout, full-screen state ────────────────────────
+
+export type ChartRange = 'auto' | '12h' | '24h' | '3d';
+export const CHART_RANGES: Exclude<ChartRange, 'auto'>[] = ['12h', '24h', '3d'];
+const RANGE_S: Record<Exclude<ChartRange, 'auto'>, number> = { '12h': 12 * 3600, '24h': 24 * 3600, '3d': 72 * 3600 };
+
+/** Left edge of the visible window. "auto" keeps the inline chart's default: all loaded bars
+ *  on wide screens, the last 24h on phones. Never earlier than the first bar. */
+export function rangeFrom(range: ChartRange, t0: number, anchorT: number, wide: boolean): number {
+  if (range === 'auto') return wide ? t0 : Math.max(t0, anchorT - RANGE_S['24h']);
+  return Math.max(t0, anchorT - RANGE_S[range]);
+}
+
+/** Linear interpolation on a time-sorted series, matching how the line is drawn between
+ *  points. Null outside the series' span (the line isn't drawn there). */
+export function interpAt(pts: { time: number; value?: number }[], t: number): number | null {
+  const v = pts.filter((p): p is { time: number; value: number } => typeof p.value === 'number' && Number.isFinite(p.value));
+  if (!v.length || t < v[0].time || t > v[v.length - 1].time) return null;
+  let lo = 0;
+  let hi = v.length - 1;
+  while (hi - lo > 1) {
+    const m = (lo + hi) >> 1;
+    if (v[m].time <= t) lo = m;
+    else hi = m;
+  }
+  const a = v[lo];
+  const b = v[hi];
+  if (t === a.time || a.time === b.time) return a.value;
+  if (t === b.time) return b.value;
+  return a.value + ((b.value - a.value) * (t - a.time)) / (b.time - a.time);
+}
+
+/** Band edges at time t, interpolated the same way as the drawn band. */
+export function bandAt(band: { time: number; lo: number; hi: number }[], t: number): { lo: number; hi: number } | null {
+  const lo = interpAt(band.map((b) => ({ time: b.time, value: b.lo })), t);
+  const hi = interpAt(band.map((b) => ({ time: b.time, value: b.hi })), t);
+  return lo == null || hi == null ? null : { lo, hi };
+}
+
+/** What the crosshair is over. `kind` says whether the call value is a past call (already
+ *  due) or the forward path, so the readout can label it. */
+export interface Readout {
+  time: number;
+  actual: number | null;
+  call: number | null;
+  band: { lo: number; hi: number } | null;
+  kind: 'past' | 'forecast' | null;
+  /** Forecasts: the horizon whose segment of the forward path is under the crosshair
+   *  (each horizon's call can come from a different model). */
+  fwdHorizon?: Horizon | null;
+}
+
+/** The forward-path segment at time t ends at the first drawn point at or after t. Points
+ *  are ordered by time the way the line is (stable sort; on equal times the later horizon
+ *  is the one drawn, as in ascUnique), so overdue or crossing horizons resolve the same. */
+export function segmentHorizon(marks: { horizon: Horizon; time: number }[], t: number): Horizon | null {
+  const sorted = [...marks].sort((a, b) => a.time - b.time);
+  for (let i = 0; i < sorted.length; i++) {
+    if (sorted[i].time < t) continue;
+    let j = i;
+    while (j + 1 < sorted.length && sorted[j + 1].time === sorted[i].time) j++;
+    return sorted[j].horizon;
+  }
+  return null;
+}
+
+/** The full-screen chart is open when the URL hash is #chart (so a shared link opens it
+ *  and browser back closes it). */
+export const CHART_HASH = '#chart';
+export const isChartHash = (hash: string | null | undefined) => (hash ?? '').toLowerCase() === CHART_HASH;
+
+/** Price extent of a band over the visible time range [from, to]: the points inside it plus
+ *  the band interpolated at both edges, so sparse bands (forward points hours apart) still
+ *  count where they cross the view's edges, exactly as the renderer draws them. */
+export function bandExtent(band: { time: number; lo: number; hi: number }[], from: number, to: number): { minValue: number; maxValue: number } | null {
+  let minValue = Infinity;
+  let maxValue = -Infinity;
+  const take = (lo: number, hi: number) => {
+    if (lo < minValue) minValue = lo;
+    if (hi > maxValue) maxValue = hi;
+  };
+  for (const d of band) if (d.time >= from && d.time <= to) take(d.lo, d.hi);
+  for (const t of [from, to]) {
+    if (!Number.isFinite(t)) continue;
+    const e = bandAt(band, t);
+    if (e) take(e.lo, e.hi);
+  }
+  return Number.isFinite(minValue) ? { minValue, maxValue } : null;
+}
+
+/** Which call the crosshair readout shows at time t. A past (already due) call wins
+ *  wherever one is drawn, including the forecast's start point and due calls drawn past
+ *  the last bar while bars lag; the forecast is shown only beyond the last past call. */
+export function readoutKind(t: number, past: number | null, fwd: number | null, lastPastT: number | null): 'past' | 'forecast' | null {
+  if (past != null && (fwd == null || (lastPastT != null && t <= lastPastT))) return 'past';
+  if (fwd != null) return 'forecast';
+  return null;
 }
