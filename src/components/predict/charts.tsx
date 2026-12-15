@@ -255,6 +255,18 @@ export function MainChart({
   // zooms or pans, then keep their range (see nextFit).
   const fit = useRef<FitState>(initialFit);
   const vp = useViewport(el, api, fit, gen);
+  // Wide enough to label every forward marker; tracked so a resize across the
+  // breakpoint relabels them.
+  const [roomy, setRoomy] = useState(false);
+  useEffect(() => {
+    const node = el.current;
+    if (!node) return;
+    const check = () => setRoomy(node.clientWidth >= 640);
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(node);
+    return () => ro.disconnect();
+  }, []);
 
   useEffect(() => {
     if (!el.current) return;
@@ -326,7 +338,6 @@ export function MainChart({
     a.fwd.setData(points.map((p) => (p.value == null ? { time: p.time as UTCTimestamp } : { time: p.time as UTCTimestamp, value: p.value })) as (LineData<Time> | WhitespaceData<Time>)[]);
     a.fwdBand.setData(band);
     // On narrow charts the horizon labels crowd into each other; label only the selected one.
-    const roomy = (el.current?.clientWidth ?? 0) >= 640;
     a.marks.setMarkers(
       preds.map(
         (p): SeriesMarker<Time> => ({
@@ -348,7 +359,7 @@ export function MainChart({
     const endT = band.length ? band[band.length - 1].time + STEP * 2 : anchorT + STEP * 2;
     const fromT = wide ? t0 : Math.max(t0, anchorT - 24 * 3600);
     vp.programmatic(() => a.chart.timeScale().setVisibleRange({ from: fromT as UTCTimestamp, to: endT as UTCTimestamp }));
-  }, [bars, history, predictions, horizon, gen]);
+  }, [bars, history, predictions, horizon, gen, roomy]);
 
   // Live ticks update the current 30m bar's close (or open a new bar).
   useEffect(() => {

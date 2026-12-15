@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { acceptSeed, ascUnique, bestHorizon, buildForwardPath, callLean, callSummary, GESTURE_WINDOW_MS, initialFit, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeMoved, STEP } from './logic';
+import { acceptSeed, ascUnique, bestHorizon, buildForwardPath, callLean, callSummary, GESTURE_WINDOW_MS, initialFit, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, nextFit, emptyTrackText, nextResolutionIn, pastCalls, unscoredStatus, priceSourceLabel, rangeMoved, STEP } from './logic';
 import { fmtPrice, fmtPriceRange, priceParts } from './format';
 import { buildFixtures } from './fixtures';
 import type { BacktestHorizon, HistoryRow, Horizon, Prediction } from './types';
@@ -345,5 +345,26 @@ describe('fmtPriceRange', () => {
   });
   it('dashes missing input', () => {
     expect(fmtPriceRange(null, 1e-6)).toBe('—');
+  });
+});
+
+describe('unscoredStatus / emptyTrackText', () => {
+  const now = Date.parse('2026-12-15T00:00:00Z');
+  const due = { target_time: '2026-12-14T23:00:00Z', actual_price: null };
+  const later = { target_time: '2026-12-15T02:00:00Z', actual_price: null };
+  it('counts due calls separately from upcoming ones', () => {
+    expect(unscoredStatus([due, later], now)).toEqual({ due: 1, nextMs: 2 * 3600_000 });
+  });
+  it('says a due call is waiting to be scored, not that nothing is logged', () => {
+    expect(emptyTrackText([due], now, '6h', false)).toBe('1 6h call due · waiting to be scored');
+    expect(emptyTrackText([due, { ...due }], now, '6h', false)).toBe('2 6h calls due · waiting to be scored');
+  });
+  it('counts down to the first call, then falls back to nothing logged', () => {
+    expect(emptyTrackText([later], now, '6h', false)).toBe('No 6h call scored yet · first scores in 2:00:00');
+    expect(emptyTrackText([], now, '6h', false)).toBe('No 6h calls logged yet');
+  });
+  it('separates loading from failed history', () => {
+    expect(emptyTrackText(null, now, '1h', false)).toBe('Loading history');
+    expect(emptyTrackText(null, now, '1h', true)).toBe('History unavailable · retrying');
   });
 });

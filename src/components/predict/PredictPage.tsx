@@ -13,7 +13,7 @@ import { mockForced, mockStub, mockXPaused } from './config';
 import { usePredictData, type PredictData } from './usePredictData';
 import { useLivePrice, useNow, usePrefersReducedMotion, type LiveTick } from './useLivePrice';
 import { MainChart, TrackRecordChart } from './charts';
-import { bestHorizon, callLean, callSummary, leanBar, MIN_N_EFF, nextResolutionIn, priceSourceLabel } from './logic';
+import { bestHorizon, callLean, callSummary, emptyTrackText, leanBar, MIN_N_EFF, priceSourceLabel } from './logic';
 import { fmtAgo, fmtClock, fmtCountdown, fmtDay, fmtNum, fmtPct, fmtPriceRange, fmtRate, priceParts } from './format';
 import {
   HORIZONS,
@@ -121,6 +121,16 @@ function useNavHeight() {
  *  price + selected call, so the number you came for is always on screen. */
 function StatusBar({ d, tick, now, compact, sel, stub }: { d: PredictData; tick: LiveTick; now: number; compact: boolean; sel: Prediction | undefined; stub: boolean }) {
   const navH = useNavHeight();
+  const bar = useRef<HTMLDivElement>(null);
+  // Keyboard focus and in-page jumps land below the nav + this bar, not under them.
+  useEffect(() => {
+    const root = document.documentElement;
+    const prev = root.style.scrollPaddingTop;
+    root.style.scrollPaddingTop = `${navH + (bar.current?.offsetHeight ?? 40) + 8}px`;
+    return () => {
+      root.style.scrollPaddingTop = prev;
+    };
+  }, [navH, compact]);
   const price = tick.price ?? d.live?.price.last ?? null;
   let badge: ReactNode;
   if (d.mode === 'sample') {
@@ -144,14 +154,17 @@ function StatusBar({ d, tick, now, compact, sel, stub }: { d: PredictData; tick:
   }
   const src = priceSourceLabel(tick.source, d.mode);
   return (
+    // Phones: always one fixed-height line, so going compact swaps content without
+    // changing the bar's height (no scroll jump).
     <div
+      ref={bar}
       style={{ top: navH }}
-      className={`sticky z-30 bg-paper/95 backdrop-blur-sm flex items-center gap-x-5 gap-y-2 px-3 sm:px-4 py-2 border-b border-ink/15 small-caps text-[9px] tracking-[0.2em] text-muted ${compact ? 'flex-nowrap overflow-hidden' : 'flex-wrap'}`}
+      className={`sticky z-30 bg-paper/95 backdrop-blur-sm flex items-center gap-x-5 gap-y-2 px-3 sm:px-4 py-2 min-h-[41px] border-b border-ink/15 small-caps text-[9px] tracking-[0.2em] text-muted flex-nowrap overflow-hidden ${compact ? '' : 'sm:flex-wrap'}`}
     >
       <span className="font-bold text-ink text-[10px] shrink-0" role="status">{badge}</span>
-      <span className="font-display font-bold text-[12px] tracking-[0.14em] text-ink normal-case shrink-0">PEPE / USDT</span>
+      <span className={`font-display font-bold text-[12px] tracking-[0.14em] text-ink normal-case shrink-0 ${compact ? 'hidden sm:inline' : ''}`}>PEPE / USDT</span>
       {compact && (
-        <span className="flex items-baseline gap-3 normal-case tracking-normal font-mono text-[13px] text-ink min-w-0 pd-in" aria-hidden>
+        <span className="flex items-baseline gap-3 normal-case tracking-normal font-mono text-[13px] text-ink shrink-0 pd-in" aria-hidden>
           <Px value={price} className="font-bold" />
           <span className="hidden sm:inline text-[11px]"><Delta v={d.live?.price.change_1h} /></span>
           {sel && (
@@ -161,9 +174,9 @@ function StatusBar({ d, tick, now, compact, sel, stub }: { d: PredictData; tick:
           )}
         </span>
       )}
-      <span className={compact ? 'hidden lg:inline' : ''}>{src}</span>
-      <span className={compact ? 'shrink-0 hidden sm:inline' : ''}><ModelChip status={d.live?.model_status} /></span>
-      {d.liveUpdatedAt != null && <span className={`tabular-nums ${compact ? 'hidden xl:inline' : ''}`}>Model {fmtAgo(new Date(d.liveUpdatedAt).toISOString(), now)}</span>}
+      <span className={compact ? 'hidden lg:inline' : 'hidden sm:inline'}>{src}</span>
+      <span className={compact ? "hidden sm:inline" : ""}><ModelChip status={d.live?.model_status} /></span>
+      {d.liveUpdatedAt != null && <span className={`tabular-nums ${compact ? 'hidden xl:inline' : 'hidden sm:inline'}`}>Model {fmtAgo(new Date(d.liveUpdatedAt).toISOString(), now)}</span>}
       <span className="ml-auto tabular-nums hidden sm:inline">
         {new Date(now).toLocaleTimeString('en-US', { hour12: false, timeZoneName: 'short' })}
       </span>
@@ -287,10 +300,7 @@ function PriceHero({ d, tick, reduced, sample, now, heroRef }: { d: PredictData;
           </>
         ) : (
           <span>
-            {(() => {
-              const ms = nextResolutionIn(d.history?.['1h'], now);
-              return ms != null ? `none yet · first scores in ${fmtCountdown(ms)}` : d.history ? 'none yet · waiting for the first 1h call' : 'loading history';
-            })()}
+            {emptyTrackText(d.history?.['1h'] ?? null, now, '1h', d.failed.history || !!d.historyFailed['1h'])}
           </span>
         )}
       </div>
@@ -390,7 +400,7 @@ function LeanText({ pUp, stub, short = false, className = '' }: { pUp: number | 
 }
 
 /** What the Test acc cell is waiting for when there's no backtest row. */
-const testAccEmpty = (d: PredictData) => (d.backtestPending ? 'not run yet' : d.failed.backtest ? 'unavailable' : '—');
+const testAccEmpty = (d: PredictData) => (d.backtestPending ? 'not run yet' : d.failed.backtest ? 'unavailable' : !d.backtest ? 'loading' : '—');
 
 interface HorizonProps {
   h: Horizon;
@@ -413,7 +423,6 @@ function HorizonCard({ h, p, bt, best, now, selected, onSelect, livePrice, stub,
       type="button"
       onClick={onSelect}
       aria-pressed={selected}
-      aria-label={`${h} call${stub ? ' (placeholder model)' : ''}: ${callSummary(p?.p_up, stub)}. Show on charts`}
       className={`text-left p-3 sm:p-4 border transition-colors min-w-0 ${stub ? 'pd-stub border-dashed' : ''} ${
         selected ? 'border-ink bg-ink/[0.06]' : 'border-ink/15 hover:border-ink/50 bg-canvas'
       }`}
@@ -466,7 +475,6 @@ function HorizonRow({ h, p, best, now, selected, onSelect, livePrice, stub }: Ho
       type="button"
       onClick={onSelect}
       aria-pressed={selected}
-      aria-label={`${h} call${stub ? ' (placeholder model)' : ''}: ${callSummary(p?.p_up, stub)}. Show on charts`}
       className={`w-full text-left grid grid-cols-[40px_1fr_auto] items-center gap-x-3 px-3 py-2.5 min-h-[56px] border-l-2 transition-colors ${
         selected ? 'border-l-ink bg-ink/[0.06]' : 'border-l-transparent'
       } ${stub ? 'pd-stub' : ''}`}
@@ -694,11 +702,7 @@ function TrackRecord({ rows, horizon, setHorizon, sample, failed, now }: { rows:
       ) : (
         <div className="p-4">
           <Pending>
-            {(() => {
-              if (!rows) return failed ? 'History unavailable · retrying' : 'Loading history';
-              const ms = nextResolutionIn(rows, now);
-              return ms != null ? `No ${horizon} call scored yet · first scores in ${fmtCountdown(ms)}` : `No ${horizon} calls logged yet · waiting for the first one`;
-            })()}
+            {emptyTrackText(rows, now, horizon, failed)}
           </Pending>
         </div>
       )}
@@ -773,7 +777,7 @@ function Accuracy({
       <h2 id="pd-acc" className="sr-only">Backtest by horizon: model versus price-only and naive baselines</h2>
       {!rows.length ? (
         <div className="p-4">
-          <Pending>{d.backtestPending ? 'Backtest not published yet' : d.failed.backtest ? 'Backtest unavailable · retrying' : 'Loading backtest'}</Pending>
+          <Pending>{d.backtestPending ? 'Backtest not published yet' : d.failed.backtest ? 'Backtest unavailable · retrying' : d.backtest ? 'No results for this test window' : 'Loading backtest'}</Pending>
         </div>
       ) : (
         <>

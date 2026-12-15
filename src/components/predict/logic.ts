@@ -2,7 +2,7 @@
 // unit-tested (see logic.test.ts).
 
 import { HORIZON_HOURS, type BacktestHorizon, type HistoryRow, type Horizon, type Prediction } from './types';
-import { toSec } from './format';
+import { fmtCountdown, toSec } from './format';
 
 export const STEP = 1800; // 30m grid, seconds
 
@@ -226,4 +226,30 @@ export function nextResolutionIn(rows: { target_time: string; actual_price: numb
     if (ms > 0 && (best == null || ms < best)) best = ms;
   }
   return best;
+}
+
+/** Unscored calls: how many are already due (target time passed, waiting to be scored) and
+ *  how long until the next one comes due. */
+export function unscoredStatus(rows: { target_time: string; actual_price: number | null }[] | null | undefined, now: number): { due: number; nextMs: number | null } {
+  let due = 0;
+  for (const r of rows ?? []) {
+    if (r.actual_price != null) continue;
+    const t = Date.parse(r.target_time);
+    if (Number.isFinite(t) && t <= now) due += 1;
+  }
+  return { due, nextMs: nextResolutionIn(rows, now) };
+}
+
+/** What a horizon's empty track record is waiting for, in one line. */
+export function emptyTrackText(
+  rows: { target_time: string; actual_price: number | null }[] | null | undefined,
+  now: number,
+  h: string,
+  failed: boolean
+): string {
+  if (!rows) return failed ? 'History unavailable · retrying' : 'Loading history';
+  const { due, nextMs } = unscoredStatus(rows, now);
+  if (due > 0) return `${due} ${h} call${due === 1 ? '' : 's'} due · waiting to be scored`;
+  if (nextMs != null) return `No ${h} call scored yet · first scores in ${fmtCountdown(nextMs)}`;
+  return `No ${h} calls logged yet`;
 }
