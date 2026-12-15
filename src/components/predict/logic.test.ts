@@ -510,6 +510,13 @@ describe('segmentHorizon (whose call is under the crosshair)', () => {
     expect(segmentHorizon(marks, 101)).toBe('3h');
     expect(segmentHorizon(marks, 2000)).toBe('24h');
   });
+  it('follows drawn (time) order: crossing horizons, and ties keep the drawn one', () => {
+    const crossed = [{ horizon: '3h' as const, time: 500 }, { horizon: '6h' as const, time: 400 }];
+    expect(segmentHorizon(crossed, 350)).toBe('6h');
+    const tied = [{ horizon: '1h' as const, time: 100 }, { horizon: '3h' as const, time: 100 }, { horizon: '6h' as const, time: 600 }];
+    expect(segmentHorizon(tied, 100)).toBe('3h');
+    expect(segmentHorizon(tied, 101)).toBe('6h');
+  });
   it('is null past the last point', () => {
     expect(segmentHorizon(marks, 2401)).toBeNull();
     expect(segmentHorizon([], 1)).toBeNull();

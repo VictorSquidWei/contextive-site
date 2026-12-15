@@ -372,10 +372,17 @@ export interface Readout {
   fwdHorizon?: Horizon | null;
 }
 
-/** The forward-path segment at time t belongs to the first horizon whose target is at or
- *  after t. `marks` are the forward points in time order. */
+/** The forward-path segment at time t ends at the first drawn point at or after t. Points
+ *  are ordered by time the way the line is (stable sort; on equal times the later horizon
+ *  is the one drawn, as in ascUnique), so overdue or crossing horizons resolve the same. */
 export function segmentHorizon(marks: { horizon: Horizon; time: number }[], t: number): Horizon | null {
-  for (const m of marks) if (m.time >= t) return m.horizon;
+  const sorted = [...marks].sort((a, b) => a.time - b.time);
+  for (let i = 0; i < sorted.length; i++) {
+    if (sorted[i].time < t) continue;
+    let j = i;
+    while (j + 1 < sorted.length && sorted[j + 1].time === sorted[i].time) j++;
+    return sorted[j].horizon;
+  }
   return null;
 }
 
