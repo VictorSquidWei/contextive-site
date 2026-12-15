@@ -319,3 +319,57 @@ export function isFallbackCall(p: { model_status?: string | null; fallback_reaso
   if (p.fallback_reason) return true;
   return liveStatus === 'fallback';
 }
+
+// ── Chart range, crosshair readout, full-screen state ────────────────────────
+
+export type ChartRange = 'auto' | '12h' | '24h' | '3d';
+export const CHART_RANGES: Exclude<ChartRange, 'auto'>[] = ['12h', '24h', '3d'];
+const RANGE_S: Record<Exclude<ChartRange, 'auto'>, number> = { '12h': 12 * 3600, '24h': 24 * 3600, '3d': 72 * 3600 };
+
+/** Left edge of the visible window. "auto" keeps the inline chart's default: all loaded bars
+ *  on wide screens, the last 24h on phones. Never earlier than the first bar. */
+export function rangeFrom(range: ChartRange, t0: number, anchorT: number, wide: boolean): number {
+  if (range === 'auto') return wide ? t0 : Math.max(t0, anchorT - RANGE_S['24h']);
+  return Math.max(t0, anchorT - RANGE_S[range]);
+}
+
+/** Linear interpolation on a time-sorted series, matching how the line is drawn between
+ *  points. Null outside the series' span (the line isn't drawn there). */
+export function interpAt(pts: { time: number; value?: number }[], t: number): number | null {
+  const v = pts.filter((p): p is { time: number; value: number } => typeof p.value === 'number' && Number.isFinite(p.value));
+  if (!v.length || t < v[0].time || t > v[v.length - 1].time) return null;
+  let lo = 0;
+  let hi = v.length - 1;
+  while (hi - lo > 1) {
+    const m = (lo + hi) >> 1;
+    if (v[m].time <= t) lo = m;
+    else hi = m;
+  }
+  const a = v[lo];
+  const b = v[hi];
+  if (t === a.time || a.time === b.time) return a.value;
+  if (t === b.time) return b.value;
+  return a.value + ((b.value - a.value) * (t - a.time)) / (b.time - a.time);
+}
+
+/** Band edges at time t, interpolated the same way as the drawn band. */
+export function bandAt(band: { time: number; lo: number; hi: number }[], t: number): { lo: number; hi: number } | null {
+  const lo = interpAt(band.map((b) => ({ time: b.time, value: b.lo })), t);
+  const hi = interpAt(band.map((b) => ({ time: b.time, value: b.hi })), t);
+  return lo == null || hi == null ? null : { lo, hi };
+}
+
+/** What the crosshair is over. `kind` says whether the call value is a past call (already
+ *  due) or the forward path, so the readout can label it. */
+export interface Readout {
+  time: number;
+  actual: number | null;
+  call: number | null;
+  band: { lo: number; hi: number } | null;
+  kind: 'past' | 'forecast' | null;
+}
+
+/** The full-screen chart is open when the URL hash is #chart (so a shared link opens it
+ *  and browser back closes it). */
+export const CHART_HASH = '#chart';
+export const isChartHash = (hash: string | null | undefined) => (hash ?? '').toLowerCase() === CHART_HASH;

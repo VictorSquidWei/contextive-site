@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { acceptSeed, ascUnique, bestHorizon, buildForwardPath, callLean, callSummary, GESTURE_WINDOW_MS, initialFit, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, nextFit, effectiveModelStatus, emptyTrackText, fallbackReasonText, isFallbackCall, modelChip, nextResolutionIn, pastCalls, unscoredStatus, priceSourceLabel, rangeMoved, STEP } from './logic';
+import { acceptSeed, ascUnique, bandAt, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus } from './logic';
 import { fmtPrice, fmtPriceRange, priceParts } from './format';
 import { buildFixtures } from './fixtures';
 import type { BacktestHorizon, HistoryRow, Horizon, Prediction } from './types';
@@ -414,6 +414,47 @@ describe('isFallbackCall', () => {
     expect(isFallbackCall({}, 'fallback')).toBe(true);
     expect(isFallbackCall({}, 'live')).toBe(false);
     expect(isFallbackCall(undefined, 'fallback')).toBe(false);
+
+describe('rangeFrom (chart range control)', () => {
+  const t0 = 1_000_000;
+  const a = t0 + 8 * 86400;
+  it('keeps the inline default for auto', () => {
+    expect(rangeFrom('auto', t0, a, true)).toBe(t0);
+    expect(rangeFrom('auto', t0, a, false)).toBe(a - 86400);
+  });
+  it('shows the requested span, never before the first bar', () => {
+    expect(rangeFrom('12h', t0, a, true)).toBe(a - 12 * 3600);
+    expect(rangeFrom('3d', t0, a, true)).toBe(a - 3 * 86400);
+    expect(rangeFrom('3d', t0, t0 + 3600, true)).toBe(t0);
+  });
+});
+
+describe('interpAt / bandAt (crosshair readout)', () => {
+  const pts = [{ time: 10, value: 1 }, { time: 20 }, { time: 30, value: 3 }];
+  it('interpolates like the drawn line, skipping whitespace', () => {
+    expect(interpAt(pts, 10)).toBe(1);
+    expect(interpAt(pts, 20)).toBe(2);
+    expect(interpAt(pts, 30)).toBe(3);
+  });
+  it('is null outside the drawn span or with no values', () => {
+    expect(interpAt(pts, 5)).toBeNull();
+    expect(interpAt(pts, 31)).toBeNull();
+    expect(interpAt([{ time: 1 }], 1)).toBeNull();
+  });
+  it('reads both band edges', () => {
+    const band = [{ time: 0, lo: 1, hi: 3 }, { time: 10, lo: 2, hi: 6 }];
+    expect(bandAt(band, 5)).toEqual({ lo: 1.5, hi: 4.5 });
+    expect(bandAt(band, 11)).toBeNull();
+  });
+});
+
+describe('isChartHash', () => {
+  it('opens only on #chart', () => {
+    expect(isChartHash('#chart')).toBe(true);
+    expect(isChartHash('#CHART')).toBe(true);
+    expect(isChartHash('')).toBe(false);
+    expect(isChartHash('#campaigns')).toBe(false);
+    expect(isChartHash(undefined)).toBe(false);
   });
 });
 
