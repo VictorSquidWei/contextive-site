@@ -260,6 +260,16 @@ export function MainChart({
   const [roomy, setRoomy] = useState(false);
   const roomyRef = useRef(roomy);
   roomyRef.current = roomy;
+  const fitSrc = useRef<{ t0: number; anchorT: number; endT: number } | null>(null);
+  // Phones get the last 24h plus the forward path; wider screens the full 72h.
+  const applyFit = () => {
+    const a = api.current;
+    const src = fitSrc.current;
+    if (!a || !src) return;
+    const wide = (el.current?.clientWidth ?? 0) >= 640;
+    const fromT = wide ? src.t0 : Math.max(src.t0, src.anchorT - 24 * 3600);
+    vp.programmatic(() => a.chart.timeScale().setVisibleRange({ from: fromT as UTCTimestamp, to: src.endT as UTCTimestamp }));
+  };
   const markSrc = useRef<{ preds: Prediction[]; anchorT: number; horizon: Horizon } | null>(null);
   // On narrow charts the horizon labels crowd into each other; label only the selected one.
   const paintMarks = () => {
@@ -360,21 +370,19 @@ export function MainChart({
     a.fwdBand.setData(band);
     markSrc.current = { preds, anchorT, horizon };
     paintMarks();
-    // Phones get the last 24h plus the forward path; wider screens the full 72h.
     vp.sync(); // range shifts caused by new data are ours, not the user's
     const f = nextFit(fit.current, `${gen}|${horizon}`, line.length > 0);
     fit.current = f.state;
-    if (!f.fit) return;
-    const wide = (el.current?.clientWidth ?? 0) >= 640;
-    const endT = band.length ? band[band.length - 1].time + STEP * 2 : anchorT + STEP * 2;
-    const fromT = wide ? t0 : Math.max(t0, anchorT - 24 * 3600);
-    vp.programmatic(() => a.chart.timeScale().setVisibleRange({ from: fromT as UTCTimestamp, to: endT as UTCTimestamp }));
+    fitSrc.current = { t0, anchorT, endT: band.length ? band[band.length - 1].time + STEP * 2 : anchorT + STEP * 2 };
+    if (f.fit) applyFit();
   }, [bars, history, predictions, horizon, gen]);
 
-  // A resize across the breakpoint only relabels the markers; it must not rewrite the
+  // A resize across the breakpoint relabels the markers and, unless the user has zoomed
+  // or panned, re-applies the default window for the new width. It must not rewrite the
   // series (that would drop the live tick drawn on top of the polled bars).
   useEffect(() => {
     paintMarks();
+    if (fit.current.key != null && !fit.current.userAdjusted) applyFit();
   }, [roomy, gen]);
 
   // Live ticks update the current 30m bar's close (or open a new bar).

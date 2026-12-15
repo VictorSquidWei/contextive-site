@@ -257,10 +257,23 @@ export function emptyTrackText(
 // ── Model status ─────────────────────────────────────────────────────────────
 export type ModelChipKind = 'stub' | 'none' | 'fallback' | 'unknown';
 
-/** "tinker_timeout" → "tinker timeout"; null for empty/missing reasons. */
-export function fallbackReasonText(reason: string | null | undefined): string | null {
-  const r = (reason ?? '').trim().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
-  return r ? r : null;
+/** Known /live fallback_reason values → a plain-language cause. */
+export const FALLBACK_REASONS: Record<string, string> = {
+  tinker_unavailable: 'Primary model service unavailable',
+  tinker_timeout: 'Primary model timed out',
+  breaker_open: 'Primary model paused after repeated failures',
+  llm_error: 'Primary model error',
+  gbm_error: 'Backup model reported an error',
+};
+
+/** One line for the backup tooltip's cause. Known reasons get friendly text; unknown
+ *  ones are shown humanised ("new_reason" → "Primary model unavailable (new reason)");
+ *  a missing reason falls back to a generic line. */
+export function fallbackReasonText(reason: string | null | undefined): string {
+  const key = (reason ?? '').trim().toLowerCase();
+  if (FALLBACK_REASONS[key]) return FALLBACK_REASONS[key];
+  const raw = key.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return raw ? `Primary model unavailable (${raw})` : 'Primary model unavailable';
 }
 
 /** Status-bar chip for the model behind the current calls. `live` (the primary model)
@@ -275,9 +288,8 @@ export function modelChip(
   if (status === 'stub') return { kind: 'stub', text: 'Model: placeholder', short: 'Placeholder', title: 'The prediction service is running a placeholder, not the trained model' };
   if (status === 'none') return { kind: 'none', text: 'Model: no calls yet', short: 'No calls yet', title: 'No model has made a call yet' };
   if (status === 'fallback') {
-    const why = fallbackReasonText(reason);
     const title = [
-      `The main model was unavailable${why ? ` (${why})` : ''}, so a price-only backup model made these calls.`,
+      `${fallbackReasonText(reason)}; price-only backup model in use.`,
       version ? `Model: ${version}` : '',
     ]
       .filter(Boolean)

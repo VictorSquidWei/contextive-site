@@ -191,7 +191,14 @@ function StatusBar({ d, tick, now, compact, sel, stub }: { d: PredictData; tick:
 function ModelChip({ live }: { live: LiveSnapshot | null | undefined }) {
   // Reason/version: the snapshot's own, else the first backup call's.
   const fb = live?.predictions.find((p) => isFallbackCall(p, live.model_status));
-  const c = modelChip(effectiveModelStatus(live?.model_status, live?.predictions), live?.fallback_reason ?? fb?.fallback_reason, live?.model_version ?? fb?.model_version);
+  // Snapshot-level fallback: the snapshot's reason/version describe the backup. Row-level
+  // fallback under a live snapshot: only the backup row's provenance does.
+  const snapFb = live?.model_status === 'fallback';
+  const c = modelChip(
+    effectiveModelStatus(live?.model_status, live?.predictions),
+    snapFb ? live?.fallback_reason ?? fb?.fallback_reason : fb?.fallback_reason,
+    snapFb ? live?.model_version ?? fb?.model_version : fb?.model_version
+  );
   if (!c) return null;
   const cls = c.kind === 'stub' ? 'border-dashed border-ink/60 text-ink' : c.kind === 'fallback' ? 'border-dotted border-ink/60 text-ink' : 'border-ink/30';
   return (
@@ -205,7 +212,9 @@ function ModelChip({ live }: { live: LiveSnapshot | null | undefined }) {
 /** Tooltip for a call served by the backup model, or null if the main model made it. */
 function backupTitleFor(p: Prediction | null | undefined, live: LiveSnapshot | null | undefined): string | null {
   if (!p || live?.model_status === 'stub' || !isFallbackCall(p, live?.model_status)) return null;
-  return modelChip('fallback', p.fallback_reason ?? live?.fallback_reason, p.model_version ?? live?.model_version)?.title ?? null;
+  // The snapshot's reason/version describe the backup only when the snapshot itself fell back.
+  const snapFb = live?.model_status === 'fallback';
+  return modelChip('fallback', p.fallback_reason ?? (snapFb ? live?.fallback_reason : null), p.model_version ?? (snapFb ? live?.model_version : null))?.title ?? null;
 }
 
 /** A call served by the price-only backup model (the main model failed for that slot). */

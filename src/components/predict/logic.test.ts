@@ -384,19 +384,25 @@ describe('modelChip (status label mapping)', () => {
     expect(c?.kind).toBe('fallback');
     expect(c?.text).toBe('Model: backup (price-only)');
     expect(c?.short).toBe('Backup model');
-    expect(c?.title).toContain('(tinker timeout)');
+    expect(c?.title).toContain('Primary model timed out; price-only backup model in use.');
     expect(c?.title).toContain('pepe-gbm-pa-20261215-ab12cd3');
-    expect(modelChip('fallback')?.title).not.toContain('()');
+    expect(modelChip('fallback')?.title).toBe('Primary model unavailable; price-only backup model in use.');
+    expect(modelChip('fallback', 'llm_error')?.title).toBe('Primary model error; price-only backup model in use.');
   });
   it('degrades unknown statuses to a neutral chip, never the primary model', () => {
     const c = modelChip('shadow');
     expect(c?.kind).toBe('unknown');
     expect(c?.text).toBe('Model: status unknown');
   });
-  it('formats reasons', () => {
-    expect(fallbackReasonText('tinker_unavailable')).toBe('tinker unavailable');
-    expect(fallbackReasonText('  ')).toBeNull();
-    expect(fallbackReasonText(null)).toBeNull();
+  it('maps every known reason to friendly text and degrades unknown ones', () => {
+    expect(fallbackReasonText('tinker_unavailable')).toBe('Primary model service unavailable');
+    expect(fallbackReasonText('tinker_timeout')).toBe('Primary model timed out');
+    expect(fallbackReasonText('breaker_open')).toBe('Primary model paused after repeated failures');
+    expect(fallbackReasonText('llm_error')).toBe('Primary model error');
+    expect(fallbackReasonText('gbm_error')).toBe('Backup model reported an error');
+    expect(fallbackReasonText('quota_hit')).toBe('Primary model unavailable (quota hit)');
+    expect(fallbackReasonText('  ')).toBe('Primary model unavailable');
+    expect(fallbackReasonText(null)).toBe('Primary model unavailable');
   });
 });
 
