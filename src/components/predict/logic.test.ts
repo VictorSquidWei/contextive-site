@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isPlaceholderCall, PLACEHOLDER_TITLE, acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, segmentHorizon, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus } from './logic';
+import { drawnHorizons, forecastSuffix, pastPlaceholderAt, isPlaceholderCall, PLACEHOLDER_TITLE, acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, segmentHorizon, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus } from './logic';
 import { fmtPrice, fmtPriceRange, priceParts } from './format';
 import { buildFixtures } from './fixtures';
 import type { BacktestHorizon, HistoryRow, Horizon, Prediction } from './types';
@@ -561,5 +561,80 @@ describe('?mock=gbm_error fixture', () => {
     expect(live.predictions.some((p) => isFallbackCall(p, live.model_status))).toBe(false);
     expect(effectiveModelStatus(live.model_status, live.predictions)).toBe('stub');
     expect(modelChip(effectiveModelStatus(live.model_status, live.predictions))?.text).toBe('Model: placeholder');
+  });
+});
+
+describe('placeholder provenance from the snapshot', () => {
+  const snap = { model_status: 'fallback', fallback_reason: 'gbm_error' };
+  it('unflagged rows inherit a snapshot gbm_error', () => {
+    expect(isPlaceholderCall({}, snap)).toBe(true);
+    expect(isPlaceholderCall({ model_status: 'fallback' }, snap)).toBe(true);
+    expect(isFallbackCall({}, snap)).toBe(false);
+  });
+  it("a row's own provenance wins over the snapshot", () => {
+    expect(isPlaceholderCall({ model_status: 'live' }, snap)).toBe(false);
+    expect(isPlaceholderCall({ fallback_reason: 'tinker_timeout' }, snap)).toBe(false);
+    expect(isFallbackCall({ fallback_reason: 'tinker_timeout' }, snap)).toBe(true);
+  });
+  it('a plain fallback snapshot is not a placeholder; the status string still works', () => {
+    expect(isPlaceholderCall({}, { model_status: 'fallback', fallback_reason: 'tinker_timeout' })).toBe(false);
+    expect(isPlaceholderCall({}, 'stub')).toBe(true);
+    expect(isFallbackCall({}, 'fallback')).toBe(true);
+  });
+  it('effectiveModelStatus uses the snapshot reason', () => {
+    expect(effectiveModelStatus('fallback', [{}], 'gbm_error')).toBe('stub');
+    expect(effectiveModelStatus('fallback', [{}], 'tinker_timeout')).toBe('fallback');
+  });
+});
+
+describe('forward band order', () => {
+  const anchorT = 1_800_000_000 - (1_800_000_000 % STEP);
+  const pred = (h: Horizon, hours: number, price: number): Prediction => ({
+    horizon: h, made_at: iso(anchorT), target_time: iso(anchorT + hours * 3600), p_up: 0.5,
+    pred_price: price, band_lo: price * 0.9, band_hi: price * 1.1, model: 'test',
+  });
+  it('is time-sorted and unique even when target times cross or clamp', () => {
+    // 3h targets before 1h (crossing); 6h and 12h both overdue → clamped to the same time.
+    const preds = [pred('1h', 2, 1), pred('3h', 1, 2), pred('6h', -5, 3), pred('12h', -3, 4)];
+    const { band, points } = buildForwardPath(preds, '12h', anchorT, 1);
+    const ts = band.map((b) => b.time);
+    expect(ts).toEqual([...ts].sort((a, b) => a - b));
+    expect(new Set(ts).size).toBe(ts.length);
+    // On equal times the later horizon wins, for band and line alike.
+    const clamped = anchorT + 60;
+    expect(band.find((b) => b.time === clamped)?.lo).toBeCloseTo(4 * 0.9);
+    expect(points.find((p) => p.time === clamped)?.value).toBe(4);
+    // bandAt / bandExtent agree with the drawn band.
+    expect(bandAt(band, anchorT + 3600)?.lo).toBeCloseTo(2 * 0.9);
+    expect(bandExtent(band, anchorT + 3600, anchorT + 7200)?.maxValue).toBeCloseTo(2 * 1.1);
+  });
+});
+
+describe('pastPlaceholderAt', () => {
+  const rows = [{ ts: 100 }, { ts: 200, is_stub: true }, { ts: 300 }, { ts: 400, fallback_reason: 'gbm_error' }];
+  it('flags points and segments drawn from a placeholder row', () => {
+    expect(pastPlaceholderAt(rows, 100)).toBe(false);
+    expect(pastPlaceholderAt(rows, 150)).toBe(true); // segment ends at the stub row
+    expect(pastPlaceholderAt(rows, 200)).toBe(true);
+    expect(pastPlaceholderAt(rows, 350)).toBe(true);
+    expect(pastPlaceholderAt([{ ts: 100 }, { ts: 200 }], 150)).toBe(false);
+    expect(pastPlaceholderAt(rows, 50)).toBe(false);
+    expect(pastPlaceholderAt([], 50)).toBe(false);
+  });
+});
+
+describe('forecast legend label', () => {
+  it('reflects every drawn segment, placeholder first', () => {
+    expect(forecastSuffix([{ stub: false, backup: false }])).toBe('');
+    expect(forecastSuffix([{ stub: true, backup: false }, { stub: true, backup: false }])).toBe(' (placeholder)');
+    expect(forecastSuffix([{ stub: true, backup: false }, { stub: false, backup: false }])).toBe(' (partly placeholder)');
+    expect(forecastSuffix([{ stub: false, backup: true }, { stub: true, backup: false }])).toBe(' (partly placeholder)');
+    expect(forecastSuffix([{ stub: false, backup: true }])).toBe(' (backup model)');
+    expect(forecastSuffix([{ stub: false, backup: true }, { stub: false, backup: false }])).toBe(' (partly backup)');
+  });
+  it('drawnHorizons matches the forward path set', () => {
+    const p = (h: Horizon) => ({ horizon: h }) as Prediction;
+    expect(drawnHorizons([p('6h'), p('1h'), p('24h'), p('3h')], '6h')).toEqual(['1h', '3h', '6h']);
+    expect(drawnHorizons([p('6h'), p('1h')], '24h')).toEqual(['1h', '6h']);
   });
 });

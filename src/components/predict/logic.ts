@@ -61,7 +61,9 @@ export function buildForwardPath(
   }
   const end = band[band.length - 1].time + STEP * 2;
   for (let t = anchorT - (anchorT % STEP) + STEP; t <= end; t += STEP) points.push({ time: t });
-  return { points: ascUnique(points), band, preds };
+  // Band in time order like the line (crossing or clamped target times), so bandAt /
+  // bandExtent can search it; on equal times the later horizon wins, as for the line.
+  return { points: ascUnique(points), band: ascUnique(band), preds };
 }
 
 export const forwardTime = (p: Prediction, anchorT: number) => Math.max(toSec(p.target_time), anchorT + 60);
@@ -280,14 +282,25 @@ export const PLACEHOLDER_TITLE = 'Prediction models unavailable; placeholder val
 
 type Provenance = { model_status?: string | null; fallback_reason?: string | null; is_stub?: boolean | null };
 
+/** Snapshot-level provenance: the /live status string, or the snapshot itself (so its
+ *  fallback_reason counts too). */
+export type LiveProvenance = string | Provenance | null | undefined;
+const snapOf = (live: LiveProvenance): Provenance => (live != null && typeof live === 'object' ? live : { model_status: live });
+const isGbmError = (reason: string | null | undefined) => (reason ?? '').trim().toLowerCase() === 'gbm_error';
+
 /** Whether the placeholder served a call: the snapshot is a stub, the row is flagged
  *  is_stub / model_status "stub", or the serve chain fell through the GBM too
- *  (fallback_reason "gbm_error": LLM → GBM → stub). Such calls are never a forecast,
- *  a badge candidate or part of model accuracy. */
-export function isPlaceholderCall(p: Provenance | null | undefined, liveStatus: string | null | undefined): boolean {
-  if (liveStatus === 'stub') return true;
+ *  (fallback_reason "gbm_error": LLM → GBM → stub). A row without its own reason
+ *  inherits a snapshot-level gbm_error unless it says it came from the live model.
+ *  Such calls are never a forecast, a badge candidate or part of model accuracy. */
+export function isPlaceholderCall(p: Provenance | null | undefined, live: LiveProvenance): boolean {
+  const snap = snapOf(live);
+  if (snap.model_status === 'stub') return true;
   if (!p) return false;
-  return p.is_stub === true || p.model_status === 'stub' || (p.fallback_reason ?? '').trim().toLowerCase() === 'gbm_error';
+  if (p.is_stub === true || p.model_status === 'stub' || isGbmError(p.fallback_reason)) return true;
+  if (p.fallback_reason) return false;
+  const own = p.model_status ?? '';
+  return (own === '' || own === 'fallback') && snap.model_status === 'fallback' && isGbmError(snap.fallback_reason);
 }
 
 /** Status-bar chip for the model behind the current calls. `live` (the primary model)
@@ -319,11 +332,13 @@ export function modelChip(
  *  snapshot still says `live` (or nothing); then the chip says backup, not primary. */
 export function effectiveModelStatus(
   status: string | null | undefined,
-  rows: Provenance[] | null | undefined
+  rows: Provenance[] | null | undefined,
+  reason?: string | null
 ): string | null | undefined {
   if (status === 'stub' || status === 'none') return status;
   // Any placeholder row (the whole serve chain failed) wins over backup and live.
-  if ((rows ?? []).some((r) => isPlaceholderCall(r, status))) return 'stub';
+  const snap = { model_status: status, fallback_reason: reason };
+  if ((rows ?? []).some((r) => isPlaceholderCall(r, snap))) return 'stub';
   if (status === 'fallback') return status;
   const known = status == null || status === '' || status === 'live';
   if (known && (rows ?? []).some((r) => isFallbackCall(r, status))) return 'fallback';
@@ -332,8 +347,9 @@ export function effectiveModelStatus(
 
 /** Whether a call came from the price-only backup. A row's own provenance wins;
  *  otherwise it inherits the snapshot-level status. */
-export function isFallbackCall(p: Provenance | null | undefined, liveStatus: string | null | undefined): boolean {
-  if (!p || isPlaceholderCall(p, liveStatus)) return false;
+export function isFallbackCall(p: Provenance | null | undefined, live: LiveProvenance): boolean {
+  if (!p || isPlaceholderCall(p, live)) return false;
+  const liveStatus = snapOf(live).model_status;
   if (p.model_status != null && p.model_status !== '') return p.model_status === 'fallback';
   if (p.fallback_reason) return true;
   return liveStatus === 'fallback';
@@ -389,6 +405,8 @@ export interface Readout {
   /** Forecasts: the horizon whose segment of the forward path is under the crosshair
    *  (each horizon's call can come from a different model). */
   fwdHorizon?: Horizon | null;
+  /** Past calls: the hovered segment comes from a placeholder row, not a model. */
+  pastStub?: boolean;
 }
 
 /** The forward-path segment at time t ends at the first drawn point at or after t. Points
@@ -436,4 +454,37 @@ export function readoutKind(t: number, past: number | null, fwd: number | null, 
   if (past != null && (fwd == null || (lastPastT != null && t <= lastPastT))) return 'past';
   if (fwd != null) return 'forecast';
   return null;
+}
+
+/** Whether the past-call line at time t is drawn from a placeholder row: either end of the
+ *  segment under t (rows sorted by ts, as drawn) was a placeholder, not a model's call. */
+export function pastPlaceholderAt(rows: (Provenance & { ts: number })[], t: number): boolean {
+  const sorted = [...rows].sort((a, b) => a.ts - b.ts);
+  if (!sorted.length || t < sorted[0].ts || t > sorted[sorted.length - 1].ts) return false;
+  const i = sorted.findIndex((r) => r.ts >= t);
+  const b = sorted[i];
+  if (b.ts === t) return sorted.filter((r) => r.ts === t).some((r) => isPlaceholderCall(r, null));
+  const a = sorted[i - 1];
+  return isPlaceholderCall(a, null) || isPlaceholderCall(b, null);
+}
+
+/** Legend label for the forward path, from the calls it draws (each horizon's segment can
+ *  come from a different source). Any placeholder wins: all → "placeholder", some →
+ *  "partly placeholder"; then backup the same way; otherwise no suffix. */
+export function forecastSuffix(drawn: { stub: boolean; backup: boolean }[]): string {
+  const stubs = drawn.filter((d) => d.stub).length;
+  if (stubs) return stubs === drawn.length ? ' (placeholder)' : ' (partly placeholder)';
+  const backups = drawn.filter((d) => d.backup).length;
+  if (backups) return backups === drawn.length ? ' (backup model)' : ' (partly backup)';
+  return '';
+}
+
+/** Horizons whose calls the forward path draws: each one present, up to `upTo`, in order
+ *  (the same set buildForwardPath uses). */
+export function drawnHorizons(predictions: Prediction[], upTo: Horizon): Horizon[] {
+  const maxH = HORIZON_HOURS[upTo];
+  return predictions
+    .filter((p) => HORIZON_HOURS[p.horizon] <= maxH)
+    .sort((x, y) => HORIZON_HOURS[x.horizon] - HORIZON_HOURS[y.horizon])
+    .map((p) => p.horizon);
 }

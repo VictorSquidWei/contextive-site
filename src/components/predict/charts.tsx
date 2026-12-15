@@ -23,7 +23,7 @@ import {
 } from 'lightweight-charts';
 import { fmtPrice, toSec } from './format';
 import { type Bar, type Horizon, type HistoryRow, type Prediction } from './types';
-import { ascUnique, bandAt, bandExtent, buildForwardPath, forwardTime, initialFit, interpAt, pastCalls, isUserRangeChange, nextFit, rangeFrom, readoutKind, segmentHorizon, STEP, type ChartRange, type FitState, type LogicalRange, type Readout } from './logic';
+import { ascUnique, bandAt, pastPlaceholderAt, bandExtent, buildForwardPath, forwardTime, initialFit, interpAt, pastCalls, isUserRangeChange, nextFit, rangeFrom, readoutKind, segmentHorizon, STEP, type ChartRange, type FitState, type LogicalRange, type Readout } from './logic';
 
 type CanvasRenderingTarget2D = Parameters<IPrimitivePaneRenderer['draw']>[0];
 
@@ -81,7 +81,9 @@ class BandPrimitive implements ISeriesPrimitive<Time> {
     this.param = null;
   }
   setData(d: BandPoint[]) {
-    this.data = d;
+    // Time-sorted, one point per time (later wins, as for lines): drawing, bandAt and
+    // bandExtent all assume that order.
+    this.data = ascUnique(d);
     this.param?.requestUpdate();
   }
   points() {
@@ -368,6 +370,8 @@ export function MainChart({
   // Time under the crosshair, so the readout can be recomputed when data, live price,
   // horizon, range or the all-horizons setting change under a stationary pointer.
   const hoverT = useRef<number | null>(null);
+  // The past calls as drawn, with their provenance, for the readout's placeholder flag.
+  const pastRows = useRef<(HistoryRow & { ts: number })[]>([]);
   const readAt = (t: number): Readout | null => {
     const a = api.current;
     if (!a) return null;
@@ -382,7 +386,8 @@ export function MainChart({
     const band = kind === 'past' ? bandAt(a.pastBand.points(), t) : kind === 'forecast' ? bandAt(a.fwdBand.points(), t) : null;
     const m = markSrc.current;
     const fwdHorizon = kind === 'forecast' && m ? segmentHorizon(m.preds.map((p) => ({ horizon: p.horizon, time: forwardTime(p, m.anchorT) })), t) : null;
-    return { time: t, actual, call, band, kind, fwdHorizon };
+    const pastStub = kind === 'past' ? pastPlaceholderAt(pastRows.current, t) : false;
+    return { time: t, actual, call, band, kind, fwdHorizon, pastStub };
   };
   const refreshHover = () => {
     const cb = hoverRef.current;
@@ -423,6 +428,7 @@ export function MainChart({
     const anchorT = lastBar.current?.time ?? Math.floor(Date.now() / 1000);
     // Cutoff is "now" (or the last bar if later), so due calls still show while bars lag a poll.
     const hist = pastCalls(history ?? [], t0, Math.max(anchorT, Math.floor(Date.now() / 1000)));
+    pastRows.current = hist;
     a.past.setData(ascUnique(hist.map((r) => ({ time: r.ts as UTCTimestamp, value: r.pred_price }))));
     a.pastBand.setData(hist.map((r) => ({ time: r.ts, lo: r.band_lo, hi: r.band_hi })).sort((x, y) => x.time - y.time));
 
@@ -432,6 +438,7 @@ export function MainChart({
     a.fwdBand.setData(band);
     markSrc.current = { preds, anchorT, horizon };
     paintMarks();
+    applyLive(); // setData dropped the live tick drawn over the polled bars; restore it
     refreshHover();
     vp.sync(); // range shifts caused by new data are ours, not the user's
     const f = nextFit(fit.current, `${gen}|${horizon}|${range}|${allPaths}`, line.length > 0);
@@ -448,22 +455,31 @@ export function MainChart({
     if (fit.current.key != null && !fit.current.userAdjusted) applyFit();
   }, [roomy, gen]);
 
-  // Live ticks update the current 30m bar's close (or open a new bar).
-  useEffect(() => {
+  // Live ticks update the current 30m bar's close (or open a new bar). The latest tick is
+  // kept so a data rebuild (new bars, range or all-horizons change) can put it back on top
+  // of the polled bars instead of leaving the chart at a stale close until the next tick.
+  const liveRef = useRef<number | null>(livePrice);
+  liveRef.current = livePrice;
+  const applyLive = () => {
     const a = api.current;
     const lb = lastBar.current;
-    if (!a || livePrice == null || !lb) return;
+    const px = liveRef.current;
+    if (!a || px == null || !lb) return false;
     const nowS = Math.floor(Date.now() / 1000);
     const bucket = nowS - (nowS % STEP);
     const t = Math.max(bucket, lb.time);
     try {
-      a.actual.update({ time: t as UTCTimestamp, value: livePrice });
-      lastBar.current = { time: t, value: livePrice };
-      refreshHover();
-      vp.sync(); // a new live bar can shift the range; that's not the user
+      a.actual.update({ time: t as UTCTimestamp, value: px });
+      lastBar.current = { time: t, value: px };
+      return true;
     } catch {
-      /* out-of-order update; ignore */
+      return false; /* out-of-order update; ignore */
     }
+  };
+  useEffect(() => {
+    if (!applyLive()) return;
+    refreshHover();
+    vp.sync(); // a new live bar can shift the range; that's not the user
   }, [livePrice, gen]);
 
   return <div ref={el} className="w-full h-full" />;

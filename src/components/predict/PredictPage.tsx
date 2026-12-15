@@ -14,7 +14,7 @@ import { mockFallback, mockForced, mockGbmError, mockStub, mockXPaused } from '.
 import { usePredictData, type PredictData } from './usePredictData';
 import { useLivePrice, useNow, usePrefersReducedMotion, type LiveTick } from './useLivePrice';
 import { MainChart, TrackRecordChart } from './charts';
-import { bestHorizon, callLean, callSummary, CHART_HASH, CHART_RANGES, effectiveModelStatus, emptyTrackText, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, leanBar, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout } from './logic';
+import { bestHorizon, callLean, callSummary, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, leanBar, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout } from './logic';
 import { fmtAgo, fmtClock, fmtCountdown, fmtDay, fmtNum, fmtPct, fmtPriceRange, fmtRate, priceParts } from './format';
 import {
   HORIZONS,
@@ -134,7 +134,7 @@ function StatusBar({ d, tick, now, compact, sel, stub }: { d: PredictData; tick:
     };
   }, [navH, compact]);
   const price = tick.price ?? d.live?.price.last ?? null;
-  const hasChip = modelChip(effectiveModelStatus(d.live?.model_status, d.live?.predictions)) != null;
+  const hasChip = modelChip(effectiveModelStatus(d.live?.model_status, d.live?.predictions, d.live?.fallback_reason)) != null;
   const selBackup = backupTitleFor(sel, d.live);
   let badge: ReactNode;
   if (d.mode === 'sample') {
@@ -191,12 +191,12 @@ function StatusBar({ d, tick, now, compact, sel, stub }: { d: PredictData; tick:
 
 function ModelChip({ live }: { live: LiveSnapshot | null | undefined }) {
   // Reason/version: the snapshot's own, else the first backup call's.
-  const fb = live?.predictions.find((p) => isFallbackCall(p, live.model_status));
+  const fb = live?.predictions.find((p) => isFallbackCall(p, live));
   // Snapshot-level fallback: the snapshot's reason/version describe the backup. Row-level
   // fallback under a live snapshot: only the backup row's provenance does.
   const snapFb = live?.model_status === 'fallback';
   const c = modelChip(
-    effectiveModelStatus(live?.model_status, live?.predictions),
+    effectiveModelStatus(live?.model_status, live?.predictions, live?.fallback_reason),
     snapFb ? live?.fallback_reason ?? fb?.fallback_reason : fb?.fallback_reason,
     snapFb ? live?.model_version ?? fb?.model_version : fb?.model_version
   );
@@ -212,7 +212,7 @@ function ModelChip({ live }: { live: LiveSnapshot | null | undefined }) {
 
 /** Tooltip for a call served by the backup model, or null if the main model made it. */
 function backupTitleFor(p: Prediction | null | undefined, live: LiveSnapshot | null | undefined): string | null {
-  if (!p || live?.model_status === 'stub' || !isFallbackCall(p, live?.model_status)) return null;
+  if (!p || live?.model_status === 'stub' || !isFallbackCall(p, live)) return null;
   // The snapshot's reason/version describe the backup only when the snapshot itself fell back.
   const snapFb = live?.model_status === 'fallback';
   return modelChip('fallback', p.fallback_reason ?? (snapFb ? live?.fallback_reason : null), p.model_version ?? (snapFb ? live?.model_version : null))?.title ?? null;
@@ -281,7 +281,7 @@ function TickerTape({ items, reduced, now }: { items: FeedItem[]; reduced: boole
 // ── Price hero ────────────────────────────────────────────────────────────────
 function PriceHero({ d, tick, reduced, sample, now, heroRef }: { d: PredictData; tick: LiveTick; reduced: boolean; sample: boolean; now: number; heroRef?: Ref<HTMLElement> }) {
   const p1Row = d.live?.predictions.find((p) => p.horizon === '1h');
-  const stub = isPlaceholderCall(p1Row, d.live?.model_status);
+  const stub = isPlaceholderCall(p1Row, d.live);
   const price = tick.price ?? d.live?.price.last ?? null;
   const p1 = d.live?.predictions.find((p) => p.horizon === '1h') ?? null;
   const backup1 = backupTitleFor(p1, d.live);
@@ -564,29 +564,44 @@ function HorizonToggle({ value, onChange, id }: { value: Horizon; onChange: (h: 
 }
 
 /** Chart key. Each swatch is drawn the way its line is drawn on the chart. */
-function ChartLegend({ horizon, sel, stub, backup = null, backupOf, stubOf, className = '', hover = null }: { horizon: Horizon; sel: Prediction | undefined; stub: boolean; backup?: string | null; backupOf?: (h: Horizon) => boolean; stubOf?: (h: Horizon) => boolean; className?: string; hover?: Readout | null }) {
+function ChartLegend({ horizon, sel, stub, backup = null, backupOf, stubOf, drawn, className = '', hover = null, readout = false }: { horizon: Horizon; sel: Prediction | undefined; stub: boolean; backup?: string | null; backupOf?: (h: Horizon) => boolean; stubOf?: (h: Horizon) => boolean; drawn?: Horizon[]; className?: string; hover?: Readout | null; readout?: boolean }) {
+  // The forward path draws several calls; label it from all of them, not just the selected one.
+  const segs = (drawn ?? [horizon]).map((h) => ({ stub: stubOf ? stubOf(h) : stub, backup: backupOf ? backupOf(h) : !!backup }));
+  const suffix = forecastSuffix(segs);
+  const anyStubSeg = segs.some((g) => g.stub);
   return (
-    <div className={`flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px] text-muted ${className}`}>
-      <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-4 h-0.5 bg-ink" />Actual</span>
-      <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-4 h-2 bg-ink/[0.08] border-y border-dashed border-ink/30" />Past {horizon} calls</span>
-      <span className="inline-flex items-center gap-1.5">
-        <span aria-hidden className="relative w-5 h-2 bg-ink/15 border-y border-dashed border-ink/40">
-          <span className="absolute left-0 right-0 top-1/2 border-t-2 border-dotted border-ink" />
-        </span>
-        <span title={stub ? PLACEHOLDER_TITLE : backup ?? undefined}>Forecast{stub ? ' (placeholder)' : backup ? ' (backup model)' : ''}</span>
-      </span>
-      {hover ? (
-        <span className="ml-auto"><ReadoutLine r={hover} horizon={horizon} stub={stub} backupOf={backupOf} stubOf={stubOf} /></span>
-      ) : (
-        sel && (
-          <span className={`ml-auto tabular-nums ${stub ? 'text-muted' : 'text-ink'}`}>
-            {horizon} → <Px value={sel.pred_price} /> at {fmtClock(sel.target_time)}
+    <div className={`font-mono text-[11px] text-muted ${className}`}>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-4 h-0.5 bg-ink" />Actual</span>
+        <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-4 h-2 bg-ink/[0.08] border-y border-dashed border-ink/30" />Past {horizon} calls</span>
+        <span className="inline-flex items-center gap-1.5">
+          <span aria-hidden className="relative w-5 h-2 bg-ink/15 border-y border-dashed border-ink/40">
+            <span className="absolute left-0 right-0 top-1/2 border-t-2 border-dotted border-ink" />
           </span>
-        )
+          <span title={anyStubSeg ? PLACEHOLDER_TITLE : backup ?? undefined}>Forecast{suffix}</span>
+        </span>
+      </div>
+      {readout && (
+        // Fixed height (two lines on narrow screens, one on wide): the crosshair readout
+        // must never resize the legend, or the chart moves under the pointer.
+        <div className={`mt-1.5 ${READOUT_SLOT}`} aria-live="off">
+          {hover ? (
+            <ReadoutLine r={hover} horizon={horizon} stub={stub} backupOf={backupOf} stubOf={stubOf} />
+          ) : (
+            sel && (
+              <span className={`tabular-nums ${stub ? 'text-muted' : 'text-ink'}`}>
+                {horizon} → <Px value={sel.pred_price} /> at {fmtClock(sel.target_time)}
+              </span>
+            )
+          )}
+        </div>
       )}
     </div>
   );
 }
+
+/** Readout slot: a fixed box, so hovering never changes the layout around the chart. */
+const READOUT_SLOT = 'h-8 lg:h-4 leading-4 overflow-hidden';
 
 // ── Chart readout + full-screen chart ────────────────────────────────────────
 const fmtWhen = (t: number) =>
@@ -598,14 +613,17 @@ function ReadoutLine({ r, horizon, stub, backupOf, stubOf }: { r: Readout; horiz
   const seg = r.fwdHorizon ?? horizon;
   const fwdLabel = `Forecast${r.fwdHorizon ? ` → ${r.fwdHorizon}` : ''}`;
   const segStub = stubOf ? stubOf(seg) : stub;
-  const callLabel = r.kind === 'forecast' ? (segStub ? `${fwdLabel} (placeholder)` : backupOf?.(seg) ? `${fwdLabel} (backup)` : fwdLabel) : `${horizon} call`;
+  // Past calls carry their own history row's provenance (r.pastStub), not the live call's.
+  const callStub = r.kind === 'forecast' ? segStub : !!r.pastStub;
+  const callLabel = r.kind === 'forecast' ? (segStub ? `${fwdLabel} (placeholder)` : backupOf?.(seg) ? `${fwdLabel} (backup)` : fwdLabel) : `${horizon} call${callStub ? ' (placeholder)' : ''}`;
   return (
-    <span className="inline-flex flex-wrap items-baseline gap-x-3 gap-y-0.5 tabular-nums">
+    <span className="flex flex-wrap items-baseline gap-x-3 gap-y-0 leading-4 tabular-nums">
       <span className="text-ink">{fmtWhen(r.time)}</span>
-      <span>Actual <Px value={r.actual} className="text-ink" /></span>
+      {/* Over the forward path there is no actual price yet; skip the empty slot. */}
+      {(r.actual != null || r.kind !== 'forecast') && <span>Actual <Px value={r.actual} className="text-ink" /></span>}
       {r.call != null && (
         <span>
-          {callLabel} <Px value={r.call} className={(r.kind === 'forecast' ? segStub : stub) ? 'text-muted' : 'text-ink'} />
+          {callLabel} <Px value={r.call} className={callStub ? 'text-muted' : 'text-ink'} />
         </span>
       )}
       {r.band && <span>Band <span className="text-ink">{fmtPriceRange(r.band.lo, r.band.hi)}</span></span>}
@@ -666,9 +684,11 @@ function ChartOverlay({
   const closeBtn = useRef<HTMLButtonElement>(null);
   const sel = predictions.find((p) => p.horizon === horizon);
   const selBackup = backupTitleFor(sel, d.live);
-  // All horizons drawn: the legend flags backup if any drawn call came from it.
-  const anyBackup = predictions.map((p) => backupTitleFor(p, d.live)).find((t) => t != null) ?? null;
-  const stubOf = (h: Horizon) => isPlaceholderCall(predictions.find((p) => p.horizon === h), d.live?.model_status);
+  // The legend labels the forward path from every call it draws (all horizons, or up to
+  // the selected one); its backup tooltip is the first drawn backup call's.
+  const drawn = drawnHorizons(predictions, allPaths ? '24h' : horizon);
+  const drawnBackup = drawn.map((h) => backupTitleFor(predictions.find((p) => p.horizon === h), d.live)).find((t) => t != null) ?? null;
+  const stubOf = (h: Horizon) => isPlaceholderCall(predictions.find((p) => p.horizon === h), d.live);
   const backupOf = (h: Horizon) => !!backupTitleFor(predictions.find((p) => p.horizon === h), d.live);
 
   useEffect(() => {
@@ -759,7 +779,8 @@ function ChartOverlay({
             </button>
           </div>
         </div>
-        <div className="px-3 sm:px-4 py-1.5 min-h-[30px] border-b border-ink/10 font-mono text-[11px] text-muted flex items-center" aria-live="off">
+        <div className="px-3 sm:px-4 py-1.5 border-b border-ink/10 font-mono text-[11px] text-muted" aria-live="off">
+          <div className="h-12 min-[360px]:h-8 sm:h-4 leading-4 overflow-hidden">
           {hover ? (
             <ReadoutLine r={hover} horizon={horizon} stub={stub} backupOf={backupOf} stubOf={stubOf} />
           ) : (
@@ -774,6 +795,7 @@ function ChartOverlay({
               <span className="hidden sm:inline ml-3">· hover or drag for values · Esc closes</span>
             </span>
           )}
+          </div>
         </div>
         <div className="flex-1 min-h-0 p-1">
           {d.bars && d.bars.length ? (
@@ -792,7 +814,7 @@ function ChartOverlay({
             <div className="p-4"><Pending>{d.failed.bars ? 'Price bars unavailable' : 'Loading price bars'}</Pending></div>
           )}
         </div>
-        <ChartLegend horizon={horizon} sel={undefined} stub={allPaths ? stub || HORIZONS.some(stubOf) : stub} backup={allPaths ? anyBackup : selBackup} className="px-3 sm:px-4 py-2 border-t border-ink/10" />
+        <ChartLegend horizon={horizon} sel={undefined} stub={stub} backup={drawnBackup} backupOf={backupOf} stubOf={stubOf} drawn={drawn} className="px-3 sm:px-4 py-2 border-t border-ink/10" />
       </div>
     </div>,
     document.body
@@ -1150,11 +1172,14 @@ export default function PredictPage() {
   const sel = predictions.find((p) => p.horizon === horizon);
   // Placeholder provenance is per call: a stub snapshot, or rows the whole serve chain
   // failed for (is_stub / gbm_error). `stub` is the selected call's; `anyStub` any call's.
-  const stubOf = (p: Prediction | undefined) => isPlaceholderCall(p, d.live?.model_status);
+  const stubOf = (p: Prediction | undefined) => isPlaceholderCall(p, d.live);
   const stub = stubOf(sel) || (!sel && d.live?.model_status === 'stub');
   const stubCalls = predictions.filter((p) => stubOf(p));
   const anyStub = d.live?.model_status === 'stub' || stubCalls.length > 0;
   const allStub = d.live?.model_status === 'stub' || (predictions.length > 0 && stubCalls.length === predictions.length);
+  // The inline forward path draws every call up to the selected horizon.
+  const drawn = drawnHorizons(predictions, horizon);
+  const drawnBackup = drawn.map((h) => backupTitleFor(predictions.find((p) => p.horizon === h), d.live)).find((t) => t != null) ?? null;
   const accEmpty = testAccEmpty(d);
   const heroRef = useRef<HTMLElement>(null);
   const heroOut = useOutOfView(heroRef);
@@ -1286,7 +1311,7 @@ export default function PredictPage() {
                 }
               />
               <h2 id="pd-chart" className="sr-only">Actual price for the last 72 hours with the {horizon} prediction band and forward path</h2>
-              <ChartLegend horizon={horizon} sel={sel} stub={stub} backup={backupTitleFor(sel, d.live)} backupOf={(h) => !!backupTitleFor(predictions.find((p) => p.horizon === h), d.live)} stubOf={(h) => stubOf(predictions.find((p) => p.horizon === h))} hover={hover} className="px-4 pt-2.5 min-h-[24px]" />
+              <ChartLegend horizon={horizon} sel={sel} stub={stub} backup={drawnBackup} drawn={drawn} backupOf={(h) => !!backupTitleFor(predictions.find((p) => p.horizon === h), d.live)} stubOf={(h) => stubOf(predictions.find((p) => p.horizon === h))} hover={hover} readout className="px-4 pt-2.5" />
               <div className="h-[300px] sm:h-[380px] lg:h-[440px] p-1">
                 {d.bars && d.bars.length ? (
                   <MainChart bars={d.bars} history={d.history?.[horizon] ?? null} predictions={predictions} horizon={horizon} livePrice={tick.price} reducedMotion={reduced} onHover={setHover} />
