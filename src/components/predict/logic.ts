@@ -253,3 +253,45 @@ export function emptyTrackText(
   if (nextMs != null) return `No ${h} call scored yet · first scores in ${fmtCountdown(nextMs)}`;
   return `No ${h} calls logged yet`;
 }
+
+// ── Model status ─────────────────────────────────────────────────────────────
+export type ModelChipKind = 'stub' | 'none' | 'fallback' | 'unknown';
+
+/** "tinker_timeout" → "tinker timeout"; null for empty/missing reasons. */
+export function fallbackReasonText(reason: string | null | undefined): string | null {
+  const r = (reason ?? '').trim().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
+  return r ? r : null;
+}
+
+/** Status-bar chip for the model behind the current calls. `live` (the primary model)
+ *  and a missing status get no chip; anything unrecognised gets a neutral
+ *  "status unknown" chip rather than passing as the primary model. */
+export function modelChip(
+  status: string | null | undefined,
+  reason?: string | null,
+  version?: string | null
+): { kind: ModelChipKind; text: string; short: string; title: string } | null {
+  if (status == null || status === '' || status === 'live') return null;
+  if (status === 'stub') return { kind: 'stub', text: 'Model: placeholder', short: 'Placeholder', title: 'The prediction service is running a placeholder, not the trained model' };
+  if (status === 'none') return { kind: 'none', text: 'Model: no calls yet', short: 'No calls yet', title: 'No model has made a call yet' };
+  if (status === 'fallback') {
+    const why = fallbackReasonText(reason);
+    const title = [
+      `The main model was unavailable${why ? ` (${why})` : ''}, so a price-only backup model made these calls.`,
+      version ? `Model: ${version}` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    return { kind: 'fallback', text: 'Model: backup (price-only)', short: 'Backup model', title };
+  }
+  return { kind: 'unknown', text: 'Model: status unknown', short: 'Model: unknown', title: `The prediction service reported an unrecognised model status (${status})` };
+}
+
+/** Whether a call came from the price-only backup. A row's own provenance wins;
+ *  otherwise it inherits the snapshot-level status. */
+export function isFallbackCall(p: { model_status?: string | null; fallback_reason?: string | null } | null | undefined, liveStatus: string | null | undefined): boolean {
+  if (!p) return false;
+  if (p.model_status != null && p.model_status !== '') return p.model_status === 'fallback';
+  if (p.fallback_reason) return true;
+  return liveStatus === 'fallback';
+}

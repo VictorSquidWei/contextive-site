@@ -9,11 +9,11 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { mockForced, mockStub, mockXPaused } from './config';
+import { mockFallback, mockForced, mockStub, mockXPaused } from './config';
 import { usePredictData, type PredictData } from './usePredictData';
 import { useLivePrice, useNow, usePrefersReducedMotion, type LiveTick } from './useLivePrice';
 import { MainChart, TrackRecordChart } from './charts';
-import { bestHorizon, callLean, callSummary, emptyTrackText, leanBar, MIN_N_EFF, priceSourceLabel } from './logic';
+import { bestHorizon, callLean, callSummary, emptyTrackText, isFallbackCall, leanBar, modelChip, MIN_N_EFF, priceSourceLabel } from './logic';
 import { fmtAgo, fmtClock, fmtCountdown, fmtDay, fmtNum, fmtPct, fmtPriceRange, fmtRate, priceParts } from './format';
 import {
   HORIZONS,
@@ -21,6 +21,7 @@ import {
   type BacktestHorizon,
   type Horizon,
   type HistoryRow,
+  type LiveSnapshot,
   type NewsItem,
   type Post,
   type Prediction,
@@ -132,6 +133,7 @@ function StatusBar({ d, tick, now, compact, sel, stub }: { d: PredictData; tick:
     };
   }, [navH, compact]);
   const price = tick.price ?? d.live?.price.last ?? null;
+  const hasChip = modelChip(d.live?.model_status) != null;
   let badge: ReactNode;
   if (d.mode === 'sample') {
     badge = (
@@ -162,7 +164,8 @@ function StatusBar({ d, tick, now, compact, sel, stub }: { d: PredictData; tick:
       className={`sticky z-30 bg-paper/95 backdrop-blur-sm flex items-center gap-x-5 gap-y-2 px-3 sm:px-4 py-2 min-h-[41px] border-b border-ink/15 small-caps text-[9px] tracking-[0.2em] text-muted flex-nowrap overflow-hidden ${compact ? '' : 'sm:flex-wrap'}`}
     >
       <span className="font-bold text-ink text-[10px] shrink-0" role="status">{badge}</span>
-      <span className={`font-display font-bold text-[12px] tracking-[0.14em] text-ink normal-case shrink-0 ${compact ? 'hidden sm:inline' : ''}`}>PEPE / USDT</span>
+      {/* Phones: the page heading already names the pair; give the room to the price / model chip. */}
+      <span className={`font-display font-bold text-[12px] tracking-[0.14em] text-ink normal-case shrink-0 ${compact || hasChip ? 'hidden sm:inline' : ''}`}>PEPE / USDT</span>
       {compact && (
         <span className="flex items-baseline gap-3 normal-case tracking-normal font-mono text-[13px] text-ink shrink-0 pd-in" aria-hidden>
           <Px value={price} className="font-bold" />
@@ -175,7 +178,7 @@ function StatusBar({ d, tick, now, compact, sel, stub }: { d: PredictData; tick:
         </span>
       )}
       <span className={compact ? 'hidden lg:inline' : 'hidden sm:inline'}>{src}</span>
-      <span className={compact ? "hidden sm:inline" : ""}><ModelChip status={d.live?.model_status} /></span>
+      <span className={compact ? "hidden sm:inline" : ""}><ModelChip live={d.live} /></span>
       {d.liveUpdatedAt != null && <span className={`tabular-nums ${compact ? 'hidden xl:inline' : 'hidden sm:inline'}`}>Model {fmtAgo(new Date(d.liveUpdatedAt).toISOString(), now)}</span>}
       <span className="ml-auto tabular-nums hidden sm:inline">
         {new Date(now).toLocaleTimeString('en-US', { hour12: false, timeZoneName: 'short' })}
@@ -184,15 +187,33 @@ function StatusBar({ d, tick, now, compact, sel, stub }: { d: PredictData; tick:
   );
 }
 
-function ModelChip({ status }: { status: string | undefined }) {
-  if (status === 'stub')
-    return (
-      <span className="px-1.5 py-0.5 border border-dashed border-ink/60 text-ink" title="The prediction service is running a placeholder, not the trained model">
-        Model: placeholder
-      </span>
-    );
-  if (status === 'none') return <span className="px-1.5 py-0.5 border border-ink/30">Model: no calls yet</span>;
-  return null;
+function ModelChip({ live }: { live: LiveSnapshot | null | undefined }) {
+  // Reason/version: the snapshot's own, else the first backup call's.
+  const fb = live?.predictions.find((p) => isFallbackCall(p, live.model_status));
+  const c = modelChip(live?.model_status, live?.fallback_reason ?? fb?.fallback_reason, live?.model_version ?? fb?.model_version);
+  if (!c) return null;
+  const cls = c.kind === 'stub' ? 'border-dashed border-ink/60 text-ink' : c.kind === 'fallback' ? 'border-dotted border-ink/60 text-ink' : 'border-ink/30';
+  return (
+    <span className={`px-1.5 py-0.5 border whitespace-nowrap ${cls}`} title={c.title}>
+      <span className="sm:hidden">{c.short}</span>
+      <span className="hidden sm:inline">{c.text}</span>
+    </span>
+  );
+}
+
+/** Tooltip for a call served by the backup model, or null if the main model made it. */
+function backupTitleFor(p: Prediction | null | undefined, live: LiveSnapshot | null | undefined): string | null {
+  if (!p || live?.model_status === 'stub' || !isFallbackCall(p, live?.model_status)) return null;
+  return modelChip('fallback', p.fallback_reason ?? live?.fallback_reason, p.model_version ?? live?.model_version)?.title ?? null;
+}
+
+/** A call served by the price-only backup model (the main model failed for that slot). */
+function BackupTag({ title }: { title: string }) {
+  return (
+    <span className="small-caps text-[9px] tracking-[0.16em] px-1.5 py-0.5 border border-dotted border-ink/60 text-ink whitespace-nowrap" title={title}>
+      Backup
+    </span>
+  );
 }
 
 // ── Ticker tape ───────────────────────────────────────────────────────────────
@@ -251,6 +272,7 @@ function PriceHero({ d, tick, reduced, sample, now, heroRef }: { d: PredictData;
   const stub = d.live?.model_status === 'stub';
   const price = tick.price ?? d.live?.price.last ?? null;
   const p1 = d.live?.predictions.find((p) => p.horizon === '1h') ?? null;
+  const backup1 = backupTitleFor(p1, d.live);
   const gap = price != null && p1 ? p1.pred_price / price - 1 : null;
   const lastCall = useMemo(() => {
     const rows = (d.history?.['1h'] ?? []).filter((r) => r.actual_price != null);
@@ -278,7 +300,7 @@ function PriceHero({ d, tick, reduced, sample, now, heroRef }: { d: PredictData;
         <div className="p-4 sm:p-5 border-t sm:border-t-0 border-ink/10 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <span className={LABEL}>Model · next hour</span>
-            {stub && <StubTag />}
+            {stub ? <StubTag /> : backup1 && <BackupTag title={backup1} />}
           </div>
           <div className={`mt-2 font-mono font-bold text-[40px] sm:text-[48px] leading-none tracking-tight ${stub ? 'text-ink/50' : 'text-ink/80'}`}>
             <Px value={p1?.pred_price} />
@@ -413,9 +435,11 @@ interface HorizonProps {
   livePrice: number | null;
   stub: boolean;
   accEmpty: string;
+  /** Tooltip text when this call came from the backup model; null for the main model. */
+  backup: string | null;
 }
 
-function HorizonCard({ h, p, bt, best, now, selected, onSelect, livePrice, stub, accEmpty }: HorizonProps) {
+function HorizonCard({ h, p, bt, best, now, selected, onSelect, livePrice, stub, accEmpty, backup }: HorizonProps) {
   const vsNow = p && livePrice ? p.pred_price / livePrice - 1 : null;
   const left = p ? Date.parse(p.target_time) - now : NaN;
   return (
@@ -431,6 +455,8 @@ function HorizonCard({ h, p, bt, best, now, selected, onSelect, livePrice, stub,
         <span className="font-display font-bold text-[20px] leading-none text-ink">{h}</span>
         {stub ? (
           <StubTag />
+        ) : backup ? (
+          <BackupTag title={backup} />
         ) : (
           best && (
             <span className="small-caps text-[9px] tracking-[0.16em] px-1.5 py-0.5 bg-ink text-paper whitespace-nowrap" title="Most accurate on the held-out test">
@@ -467,7 +493,7 @@ function HorizonCard({ h, p, bt, best, now, selected, onSelect, livePrice, stub,
 }
 
 /** Phones: one tight row per horizon instead of five tall cards, so the chart is on screen sooner. */
-function HorizonRow({ h, p, best, now, selected, onSelect, livePrice, stub }: HorizonProps) {
+function HorizonRow({ h, p, best, now, selected, onSelect, livePrice, stub, backup }: HorizonProps) {
   const vsNow = p && livePrice ? p.pred_price / livePrice - 1 : null;
   const left = p ? Date.parse(p.target_time) - now : NaN;
   return (
@@ -487,7 +513,8 @@ function HorizonRow({ h, p, best, now, selected, onSelect, livePrice, stub }: Ho
         <span className="mt-1 flex items-center gap-2 font-mono text-[11px] text-muted">
           <Delta v={vsNow} plain={stub} />
           <LeanText pUp={p?.p_up} stub={stub} short className="truncate" />
-          {best && !stub && <span className="small-caps text-[9px] px-1 bg-ink text-paper">Best</span>}
+          {!stub && backup && <BackupTag title={backup} />}
+          {best && !stub && !backup && <span className="small-caps text-[9px] px-1 bg-ink text-paper">Best</span>}
         </span>
       </span>
       <span className="text-right font-mono tabular-nums">
@@ -873,7 +900,7 @@ function Accuracy({
 export default function PredictPage() {
   const { search } = useLocation();
   const forced = mockForced(search);
-  const d = usePredictData(forced, { xPaused: mockXPaused(search), stub: mockStub(search) });
+  const d = usePredictData(forced, { xPaused: mockXPaused(search), stub: mockStub(search), fallback: mockFallback(search) });
   const sample = d.mode === 'sample';
   const reduced = usePrefersReducedMotion();
   const now = useNow(1000);
@@ -953,6 +980,7 @@ export default function PredictPage() {
                   livePrice: price,
                   stub,
                   accEmpty,
+                  backup: backupTitleFor(predictions.find((p) => p.horizon === h), d.live),
                 });
                 return (
                   <>

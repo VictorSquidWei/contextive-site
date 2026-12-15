@@ -5,9 +5,19 @@ export type Horizon = '1h' | '3h' | '6h' | '12h' | '24h';
 export const HORIZONS: Horizon[] = ['1h', '3h', '6h', '12h', '24h'];
 export const HORIZON_HOURS: Record<Horizon, number> = { '1h': 1, '3h': 3, '6h': 6, '12h': 12, '24h': 24 };
 
-export type ModelStatus = 'stub' | 'live' | 'none';
+/** `fallback`: the LLM model failed for that slot and the price-only GBM served it.
+ *  Typed open-ended so a status the page doesn't know yet still parses (and degrades safely). */
+export type ModelStatus = 'stub' | 'live' | 'none' | 'fallback' | (string & {});
 
-export interface Prediction {
+/** Optional per-row model provenance, e.g. model_version "pepe-gbm-pa-20261215-ab12cd3",
+ *  fallback_reason "tinker_unavailable" | "tinker_timeout". */
+export interface ModelProvenance {
+  model_status?: ModelStatus;
+  model_version?: string | null;
+  fallback_reason?: string | null;
+}
+
+export interface Prediction extends ModelProvenance {
   horizon: Horizon;
   made_at: string;
   target_time: string;
@@ -33,6 +43,8 @@ export interface LiveSnapshot {
   price: { last: number | null; change_1h: number | null; change_24h: number | null };
   predictions: Prediction[];
   model_status?: ModelStatus;
+  model_version?: string | null;
+  fallback_reason?: string | null;
   sentiment: {
     /** -1..1, null when no tagged posts in the window */
     score: number | null;
@@ -49,7 +61,7 @@ export interface LiveSnapshot {
   feeds?: Record<string, FeedState>;
 }
 
-export interface HistoryRow {
+export interface HistoryRow extends ModelProvenance {
   made_at: string;
   target_time: string;
   base_price?: number | null;

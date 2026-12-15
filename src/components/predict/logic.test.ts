@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { acceptSeed, ascUnique, bestHorizon, buildForwardPath, callLean, callSummary, GESTURE_WINDOW_MS, initialFit, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, nextFit, emptyTrackText, nextResolutionIn, pastCalls, unscoredStatus, priceSourceLabel, rangeMoved, STEP } from './logic';
+import { acceptSeed, ascUnique, bestHorizon, buildForwardPath, callLean, callSummary, GESTURE_WINDOW_MS, initialFit, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, nextFit, emptyTrackText, fallbackReasonText, isFallbackCall, modelChip, nextResolutionIn, pastCalls, unscoredStatus, priceSourceLabel, rangeMoved, STEP } from './logic';
 import { fmtPrice, fmtPriceRange, priceParts } from './format';
 import { buildFixtures } from './fixtures';
 import type { BacktestHorizon, HistoryRow, Horizon, Prediction } from './types';
@@ -366,5 +366,47 @@ describe('unscoredStatus / emptyTrackText', () => {
   it('separates loading from failed history', () => {
     expect(emptyTrackText(null, now, '1h', false)).toBe('Loading history');
     expect(emptyTrackText(null, now, '1h', true)).toBe('History unavailable · retrying');
+  });
+});
+
+describe('modelChip (status label mapping)', () => {
+  it('shows no chip for the primary model or a missing status', () => {
+    expect(modelChip('live')).toBeNull();
+    expect(modelChip(undefined)).toBeNull();
+    expect(modelChip('')).toBeNull();
+  });
+  it('labels placeholder and empty states', () => {
+    expect(modelChip('stub')?.text).toBe('Model: placeholder');
+    expect(modelChip('none')?.text).toBe('Model: no calls yet');
+  });
+  it('labels fallback as the price-only backup with the reason in the title', () => {
+    const c = modelChip('fallback', 'tinker_timeout', 'pepe-gbm-pa-20261215-ab12cd3');
+    expect(c?.kind).toBe('fallback');
+    expect(c?.text).toBe('Model: backup (price-only)');
+    expect(c?.short).toBe('Backup model');
+    expect(c?.title).toContain('(tinker timeout)');
+    expect(c?.title).toContain('pepe-gbm-pa-20261215-ab12cd3');
+    expect(modelChip('fallback')?.title).not.toContain('()');
+  });
+  it('degrades unknown statuses to a neutral chip, never the primary model', () => {
+    const c = modelChip('shadow');
+    expect(c?.kind).toBe('unknown');
+    expect(c?.text).toBe('Model: status unknown');
+  });
+  it('formats reasons', () => {
+    expect(fallbackReasonText('tinker_unavailable')).toBe('tinker unavailable');
+    expect(fallbackReasonText('  ')).toBeNull();
+    expect(fallbackReasonText(null)).toBeNull();
+  });
+});
+
+describe('isFallbackCall', () => {
+  it('prefers the row status, then its reason, then the snapshot status', () => {
+    expect(isFallbackCall({ model_status: 'live' }, 'fallback')).toBe(false);
+    expect(isFallbackCall({ model_status: 'fallback' }, 'live')).toBe(true);
+    expect(isFallbackCall({ fallback_reason: 'tinker_timeout' }, 'live')).toBe(true);
+    expect(isFallbackCall({}, 'fallback')).toBe(true);
+    expect(isFallbackCall({}, 'live')).toBe(false);
+    expect(isFallbackCall(undefined, 'fallback')).toBe(false);
   });
 });

@@ -51,9 +51,12 @@ export interface Fixtures {
   backtest: Backtest;
 }
 
-export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stub?: boolean } = {}): Fixtures {
+export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stub?: boolean; fallback?: boolean } = {}): Fixtures {
   // opts.stub previews the placeholder-model state: every call 50/50 at the last close.
   const stub = !!opts.stub;
+  // opts.fallback previews the backup-model state: real-looking calls from the price-only GBM.
+  const fb = !stub && !!opts.fallback;
+  const FB = fb ? { model_status: 'fallback', model_version: 'pepe-gbm-pa-20261215-ab12cd3', fallback_reason: 'tinker_timeout' } : {};
   const r = rng(20260101);
   const nowS = Math.floor(nowMs / 1000);
   const lastT = nowS - (nowS % STEP);
@@ -102,6 +105,7 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stu
       base_price: lastClosed,
       model: 'sample',
       kind: 'closed',
+      ...FB,
     };
   });
 
@@ -145,7 +149,8 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stu
     symbol: 'PEPEUSDT',
     price: { last, change_1h: last / p1hAgo - 1, change_24h: last / p24hAgo - 1 },
     predictions,
-    model_status: stub ? 'stub' : undefined,
+    model_status: stub ? 'stub' : fb ? 'fallback' : undefined,
+    ...(fb ? { model_version: FB.model_version, fallback_reason: FB.fallback_reason } : {}),
     x_feed: opts.xPaused ? 'paused, X credit exhausted' : null,
     sentiment: {
       score: 0.21,

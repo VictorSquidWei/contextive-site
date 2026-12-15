@@ -109,10 +109,11 @@ function usePoll(enabled: boolean, ms: number, run: (signal: AbortSignal) => Pro
   }, [enabled, ms]);
 }
 
-export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean; stub?: boolean } = {}): PredictData {
+export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean; stub?: boolean; fallback?: boolean } = {}): PredictData {
   const xPaused = !!opts.xPaused;
   const stub = !!opts.stub;
-  const fixtures = useMemo(() => (forcedSample ? buildFixtures(Date.now(), { xPaused, stub }) : null), [forcedSample, xPaused, stub]);
+  const fallback = !!opts.fallback;
+  const fixtures = useMemo(() => (forcedSample ? buildFixtures(Date.now(), { xPaused, stub, fallback }) : null), [forcedSample, xPaused, stub, fallback]);
   const [mode, setMode] = useState<DataMode>(forcedSample ? 'sample' : 'connecting');
   const [sampleReason, setSampleReason] = useState<SampleReason>(forcedSample ? 'forced' : null);
   const [sample, setSample] = useState(fixtures);
@@ -146,7 +147,7 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean;
       if (signal.aborted) return;
       if (everLive.current) setLiveStale(true);
       else {
-        setSample((s) => s ?? buildFixtures(Date.now(), { xPaused, stub }));
+        setSample((s) => s ?? buildFixtures(Date.now(), { xPaused, stub, fallback }));
         setMode('sample');
         setSampleReason('api-unavailable');
       }
