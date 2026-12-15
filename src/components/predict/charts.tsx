@@ -23,7 +23,7 @@ import {
 } from 'lightweight-charts';
 import { fmtPrice, toSec } from './format';
 import { type Bar, type Horizon, type HistoryRow, type Prediction } from './types';
-import { ascUnique, bandAt, buildForwardPath, forwardTime, initialFit, interpAt, pastCalls, isUserRangeChange, nextFit, rangeFrom, STEP, type ChartRange, type FitState, type LogicalRange, type Readout } from './logic';
+import { ascUnique, bandAt, bandExtent, buildForwardPath, forwardTime, initialFit, interpAt, pastCalls, isUserRangeChange, nextFit, rangeFrom, STEP, type ChartRange, type FitState, type LogicalRange, type Readout } from './logic';
 
 type CanvasRenderingTarget2D = Parameters<IPrimitivePaneRenderer['draw']>[0];
 
@@ -88,20 +88,15 @@ class BandPrimitive implements ISeriesPrimitive<Time> {
     return this.data;
   }
   // Keep the band on screen: the price scale autoscales to include it.
-  // Only the visible part counts, so zooming to 12h or 24h rescales to what is on screen.
+  // Only the visible part counts (interpolated at the edges, see bandExtent), so zooming
+  // to 12h or 24h rescales to what is on screen.
   autoscaleInfo() {
     if (!this.data.length) return null;
     const vr = this.param?.chart.timeScale().getVisibleRange();
     const from = vr ? (vr.from as number) : -Infinity;
     const to = vr ? (vr.to as number) : Infinity;
-    let minValue = Infinity;
-    let maxValue = -Infinity;
-    for (const d of this.data) {
-      if (d.time < from - STEP || d.time > to + STEP) continue;
-      if (d.lo < minValue) minValue = d.lo;
-      if (d.hi > maxValue) maxValue = d.hi;
-    }
-    return Number.isFinite(minValue) ? { priceRange: { minValue, maxValue } } : null;
+    const r = bandExtent(this.data, from, to);
+    return r ? { priceRange: r } : null;
   }
   paneViews(): IPrimitivePaneView[] {
     const self = this;

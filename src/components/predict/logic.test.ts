@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { acceptSeed, ascUnique, bandAt, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus } from './logic';
+import { acceptSeed, ascUnique, bandAt, bandExtent, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus } from './logic';
 import { fmtPrice, fmtPriceRange, priceParts } from './format';
 import { buildFixtures } from './fixtures';
 import type { BacktestHorizon, HistoryRow, Horizon, Prediction } from './types';
@@ -470,5 +470,21 @@ describe('effectiveModelStatus', () => {
     expect(effectiveModelStatus('stub', [{ model_status: 'fallback' }])).toBe('stub');
     expect(effectiveModelStatus('none', [])).toBe('none');
     expect(effectiveModelStatus('shadow', [{ model_status: 'fallback' }])).toBe('shadow');
+  });
+});
+
+describe('bandExtent (band autoscale over the visible range)', () => {
+  const band = [{ time: 0, lo: 10, hi: 20 }, { time: 10_000, lo: 30, hi: 60 }];
+  it('counts a sparse band where it crosses the view, with no point inside', () => {
+    expect(bandExtent(band, 4_000, 6_000)).toEqual({ minValue: 18, maxValue: 44 });
+  });
+  it('includes points inside the view plus the interpolated edges', () => {
+    const b3 = [...band, { time: 20_000, lo: 5, hi: 25 }];
+    expect(bandExtent(b3, 5_000, 15_000)).toEqual({ minValue: 17.5, maxValue: 60 });
+  });
+  it('covers everything for an unbounded range, nothing outside the band', () => {
+    expect(bandExtent(band, -Infinity, Infinity)).toEqual({ minValue: 10, maxValue: 60 });
+    expect(bandExtent(band, 20_000, 30_000)).toBeNull();
+    expect(bandExtent([], 0, 1)).toBeNull();
   });
 });

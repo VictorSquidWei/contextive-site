@@ -373,3 +373,22 @@ export interface Readout {
  *  and browser back closes it). */
 export const CHART_HASH = '#chart';
 export const isChartHash = (hash: string | null | undefined) => (hash ?? '').toLowerCase() === CHART_HASH;
+
+/** Price extent of a band over the visible time range [from, to]: the points inside it plus
+ *  the band interpolated at both edges, so sparse bands (forward points hours apart) still
+ *  count where they cross the view's edges, exactly as the renderer draws them. */
+export function bandExtent(band: { time: number; lo: number; hi: number }[], from: number, to: number): { minValue: number; maxValue: number } | null {
+  let minValue = Infinity;
+  let maxValue = -Infinity;
+  const take = (lo: number, hi: number) => {
+    if (lo < minValue) minValue = lo;
+    if (hi > maxValue) maxValue = hi;
+  };
+  for (const d of band) if (d.time >= from && d.time <= to) take(d.lo, d.hi);
+  for (const t of [from, to]) {
+    if (!Number.isFinite(t)) continue;
+    const e = bandAt(band, t);
+    if (e) take(e.lo, e.hi);
+  }
+  return Number.isFinite(minValue) ? { minValue, maxValue } : null;
+}
