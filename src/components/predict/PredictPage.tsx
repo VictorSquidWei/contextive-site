@@ -14,7 +14,7 @@ import { mockFallback, mockForced, mockGbmError, mockStub, mockXPaused } from '.
 import { usePredictData, type PredictData } from './usePredictData';
 import { useLivePrice, useNow, usePrefersReducedMotion, type LiveTick } from './useLivePrice';
 import { MainChart, TrackRecordChart } from './charts';
-import { bestHorizon, callLean, callSummary, CHART_HASH, CHART_RANGES, effectiveModelStatus, emptyTrackText, isChartHash, isFallbackCall, isPlaceholderCall, leanBar, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout } from './logic';
+import { bestHorizon, callLean, callSummary, CHART_HASH, CHART_RANGES, effectiveModelStatus, emptyTrackText, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, leanBar, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout } from './logic';
 import { fmtAgo, fmtClock, fmtCountdown, fmtDay, fmtNum, fmtPct, fmtPriceRange, fmtRate, priceParts } from './format';
 import {
   HORIZONS,
@@ -420,7 +420,7 @@ function LeanBar({ pUp, stub }: { pUp: number | null | undefined; stub: boolean 
 
 function StubTag() {
   return (
-    <span className="small-caps text-[9px] tracking-[0.16em] px-1.5 py-0.5 border border-dashed border-ink/60 text-ink whitespace-nowrap" title="Placeholder model: not the trained model's call">
+    <span className="small-caps text-[9px] tracking-[0.16em] px-1.5 py-0.5 border border-dashed border-ink/60 text-ink whitespace-nowrap" title={PLACEHOLDER_TITLE}>
       Placeholder
     </span>
   );
@@ -573,7 +573,7 @@ function ChartLegend({ horizon, sel, stub, backup = null, backupOf, stubOf, clas
         <span aria-hidden className="relative w-5 h-2 bg-ink/15 border-y border-dashed border-ink/40">
           <span className="absolute left-0 right-0 top-1/2 border-t-2 border-dotted border-ink" />
         </span>
-        <span title={backup ?? undefined}>Forecast{stub ? ' (placeholder)' : backup ? ' (backup model)' : ''}</span>
+        <span title={stub ? PLACEHOLDER_TITLE : backup ?? undefined}>Forecast{stub ? ' (placeholder)' : backup ? ' (backup model)' : ''}</span>
       </span>
       {hover ? (
         <span className="ml-auto"><ReadoutLine r={hover} horizon={horizon} stub={stub} backupOf={backupOf} stubOf={stubOf} /></span>
@@ -605,7 +605,7 @@ function ReadoutLine({ r, horizon, stub, backupOf, stubOf }: { r: Readout; horiz
       <span>Actual <Px value={r.actual} className="text-ink" /></span>
       {r.call != null && (
         <span>
-          {callLabel} <Px value={r.call} className={stub ? 'text-muted' : 'text-ink'} />
+          {callLabel} <Px value={r.call} className={(r.kind === 'forecast' ? segStub : stub) ? 'text-muted' : 'text-ink'} />
         </span>
       )}
       {r.band && <span>Band <span className="text-ink">{fmtPriceRange(r.band.lo, r.band.hi)}</span></span>}
@@ -922,6 +922,8 @@ function TrackRecord({ rows, horizon, setHorizon, sample, failed, now }: { rows:
   const hits = resolved.filter((r) => r.hit).length;
   const inBand = resolved.filter((r) => (r.in_band ?? (r.actual_price != null && r.actual_price >= r.band_lo && r.actual_price <= r.band_hi))).length;
   const stub = (rows ?? []).some((r) => isPlaceholderCall(r, null));
+  // The chart still draws every scored call, placeholders included (they are flagged above).
+  const scored = (rows ?? []).filter((r) => r.hit != null).length;
   return (
     <section className={`${PANEL} lg:col-span-7 min-w-0`} aria-labelledby="pd-track">
       <PanelHead title={`Forward test · ${horizon} · last 7 days`} sample={sample} right={<HorizonToggle value={horizon} onChange={setHorizon} id="pd-track-toggle" />} />
@@ -950,7 +952,7 @@ function TrackRecord({ rows, horizon, setHorizon, sample, failed, now }: { rows:
           </div>
         ))}
       </dl>
-      {rows && resolved.length ? (
+      {rows && scored ? (
         <div className="h-[240px] sm:h-[280px] p-1">
           <TrackRecordChart rows={rows} resetKey={horizon} />
         </div>
