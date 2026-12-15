@@ -1,0 +1,444 @@
+// lightweight-charts (TradingView, Apache-2.0) wrappers for /predict.
+// Monochrome on the dark terminal tokens; bands are drawn by a small series primitive.
+
+import { useEffect, useRef, useState, type MutableRefObject, type RefObject } from 'react';
+import {
+  createChart,
+  createSeriesMarkers,
+  LineSeries,
+  LineStyle,
+  CrosshairMode,
+  type IChartApi,
+  type ISeriesApi,
+  type ISeriesPrimitive,
+  type IPrimitivePaneView,
+  type IPrimitivePaneRenderer,
+  type SeriesAttachedParameter,
+  type Time,
+  type UTCTimestamp,
+  type LineData,
+  type WhitespaceData,
+  type ISeriesMarkersPluginApi,
+  type SeriesMarker,
+} from 'lightweight-charts';
+import { fmtPrice, toSec } from './format';
+import { type Bar, type Horizon, type HistoryRow, type Prediction } from './types';
+import { ascUnique, buildForwardPath, forwardTime, initialFit, isUserRangeChange, nextFit, STEP, type FitState, type LogicalRange } from './logic';
+
+type CanvasRenderingTarget2D = Parameters<IPrimitivePaneRenderer['draw']>[0];
+
+const C = {
+  ink: '#F5F5F3',
+  muted: 'rgb(160,160,155)',
+  faint: 'rgba(245,245,243,0.45)',
+  grid: 'rgba(245,245,243,0.06)',
+  band: 'rgba(245,245,243,0.10)',
+  bandPast: 'rgba(245,245,243,0.06)',
+  bandEdge: 'rgba(245,245,243,0.28)',
+};
+const FONT = '"JetBrains Mono", ui-monospace, monospace';
+
+export interface BandPoint {
+  time: number;
+  lo: number;
+  hi: number;
+}
+
+// ── Band fill primitive ───────────────────────────────────────────────────────
+class BandRenderer implements IPrimitivePaneRenderer {
+  constructor(private pts: { x: number; lo: number; hi: number }[], private fill: string, private edge: string) {}
+  draw(target: CanvasRenderingTarget2D) {
+    if (this.pts.length < 2) return;
+    target.useMediaCoordinateSpace(({ context: ctx }) => {
+      ctx.beginPath();
+      this.pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.hi) : ctx.moveTo(p.x, p.hi)));
+      for (let i = this.pts.length - 1; i >= 0; i--) ctx.lineTo(this.pts[i].x, this.pts[i].lo);
+      ctx.closePath();
+      ctx.fillStyle = this.fill;
+      ctx.fill();
+      ctx.strokeStyle = this.edge;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      this.pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.hi) : ctx.moveTo(p.x, p.hi)));
+      ctx.stroke();
+      ctx.beginPath();
+      this.pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.lo) : ctx.moveTo(p.x, p.lo)));
+      ctx.stroke();
+      ctx.setLineDash([]);
+    });
+  }
+}
+
+class BandPrimitive implements ISeriesPrimitive<Time> {
+  private param: SeriesAttachedParameter<Time> | null = null;
+  private data: BandPoint[] = [];
+  constructor(private fill: string, private edge: string) {}
+  attached(p: SeriesAttachedParameter<Time>) {
+    this.param = p;
+  }
+  detached() {
+    this.param = null;
+  }
+  setData(d: BandPoint[]) {
+    this.data = d;
+    this.param?.requestUpdate();
+  }
+  // Keep the whole band on screen: the price scale autoscales to include it.
+  autoscaleInfo() {
+    if (!this.data.length) return null;
+    let minValue = Infinity;
+    let maxValue = -Infinity;
+    for (const d of this.data) {
+      if (d.lo < minValue) minValue = d.lo;
+      if (d.hi > maxValue) maxValue = d.hi;
+    }
+    return Number.isFinite(minValue) ? { priceRange: { minValue, maxValue } } : null;
+  }
+  paneViews(): IPrimitivePaneView[] {
+    const self = this;
+    return [
+      {
+        zOrder: () => 'bottom' as const,
+        renderer() {
+          const p = self.param;
+          if (!p) return null;
+          const ts = p.chart.timeScale();
+          const pts: { x: number; lo: number; hi: number }[] = [];
+          for (const d of self.data) {
+            const x = ts.timeToCoordinate(d.time as UTCTimestamp);
+            const lo = p.series.priceToCoordinate(d.lo);
+            const hi = p.series.priceToCoordinate(d.hi);
+            if (x == null || lo == null || hi == null) continue;
+            pts.push({ x, lo, hi });
+          }
+          return new BandRenderer(pts, self.fill, self.edge);
+        },
+      },
+    ];
+  }
+}
+
+function baseChart(el: HTMLElement): IChartApi {
+  return createChart(el, {
+    autoSize: true,
+    layout: {
+      background: { color: 'transparent' },
+      textColor: C.muted,
+      fontFamily: FONT,
+      fontSize: 10,
+      attributionLogo: true,
+    },
+    grid: { vertLines: { color: C.grid }, horzLines: { color: C.grid } },
+    rightPriceScale: { borderColor: C.grid, scaleMargins: { top: 0.12, bottom: 0.08 } },
+    timeScale: { borderColor: C.grid, timeVisible: true, secondsVisible: false, rightOffset: 2 },
+    crosshair: {
+      mode: CrosshairMode.Normal,
+      vertLine: { color: C.faint, labelBackgroundColor: '#2A2A28' },
+      horzLine: { color: C.faint, labelBackgroundColor: '#2A2A28' },
+    },
+    localization: { priceFormatter: (p: number) => fmtPrice(p, 4) },
+    handleScroll: { vertTouchDrag: false },
+  });
+}
+
+const PRICE_FORMAT = { type: 'custom' as const, formatter: (p: number) => fmtPrice(p, 4), minMove: 1e-12 };
+
+/** Viewport tracking. The chart counts as user-adjusted only when its visible logical range
+ *  really changes after a direct gesture, never because of our own fit/setVisibleRange calls
+ *  (see isUserRangeChange). Returns `programmatic(fn)` for our own range changes and `sync()`
+ *  to call after data updates. */
+function useViewport(
+  el: RefObject<HTMLDivElement>,
+  api: MutableRefObject<{ chart: IChartApi } | null>,
+  fit: MutableRefObject<FitState>,
+  gen: number
+) {
+  const st = useRef<{ programmatic: number; expected: LogicalRange | null; gestureAt: number | null }>({
+    programmatic: 0,
+    expected: null,
+    gestureAt: null,
+  });
+
+  useEffect(() => {
+    const node = el.current;
+    const chart = api.current?.chart;
+    if (!node || !chart) return;
+    const ts = chart.timeScale();
+    const gesture = () => (st.current.gestureAt = Date.now());
+    const drag = (e: Event) => (e as PointerEvent).buttons && gesture();
+    // Capture phase: the chart library stops propagation of some pointer/mouse events.
+    const evs: [string, EventListener][] = [
+      ['wheel', gesture],
+      ['pointerdown', gesture],
+      ['mousedown', gesture],
+      ['touchstart', gesture],
+      ['pointermove', drag],
+      ['mousemove', drag],
+      ['touchmove', gesture],
+      ['keydown', gesture],
+    ];
+    const opts = { capture: true, passive: true };
+    evs.forEach(([e, f]) => node.addEventListener(e, f, opts));
+    const onRange = (r: LogicalRange | null) => {
+      const s = st.current;
+      if (
+        fit.current.key != null &&
+        isUserRangeChange({ programmatic: s.programmatic > 0, expected: s.expected, next: r, gestureAt: s.gestureAt, now: Date.now() })
+      ) {
+        fit.current = { ...fit.current, userAdjusted: true };
+      }
+      s.expected = r; // follow the latest range (ours, a resize, a live bar, or the user's)
+    };
+    ts.subscribeVisibleLogicalRangeChange(onRange);
+    return () => {
+      ts.unsubscribeVisibleLogicalRangeChange(onRange);
+      evs.forEach(([e, f]) => node.removeEventListener(e, f, opts));
+    };
+  }, [el, api, fit, gen]);
+
+  /** Re-read the visible range right after our own changes (new data or a fit), so a later
+   *  range notification for that change compares equal and never counts as the user's. No
+   *  time-based suppression: a real zoom or pan landing next to a data update still counts. */
+  const sync = () => {
+    const r = api.current?.chart.timeScale().getVisibleLogicalRange();
+    st.current.expected = r ? { from: r.from, to: r.to } : null;
+  };
+  /** Run one of our own range changes; notifications fired during it are ignored. */
+  const programmatic = (fn: () => void) => {
+    const s = st.current;
+    s.programmatic += 1;
+    try {
+      fn();
+    } finally {
+      s.programmatic -= 1;
+      sync();
+    }
+  };
+  return { programmatic, sync };
+}
+
+// ── Main chart: actual price + selected-horizon bands + forward path ──────────
+export function MainChart({
+  bars,
+  history,
+  predictions,
+  horizon,
+  livePrice,
+  reducedMotion,
+}: {
+  bars: Bar[];
+  history: HistoryRow[] | null;
+  predictions: Prediction[];
+  horizon: Horizon;
+  livePrice: number | null;
+  reducedMotion: boolean;
+}) {
+  const el = useRef<HTMLDivElement>(null);
+  const api = useRef<{
+    chart: IChartApi;
+    actual: ISeriesApi<'Line'>;
+    past: ISeriesApi<'Line'>;
+    fwd: ISeriesApi<'Line'>;
+    pastBand: BandPrimitive;
+    fwdBand: BandPrimitive;
+    marks: ISeriesMarkersPluginApi<Time>;
+  } | null>(null);
+  const lastBar = useRef<{ time: number; value: number } | null>(null);
+  // Bumped whenever a chart instance is (re)created, so the data effects re-run against
+  // the new instance (StrictMode remounts, reduced-motion toggles).
+  const [gen, setGen] = useState(0);
+  // Visible range: set on a new instance or horizon, follow new data until the user
+  // zooms or pans, then keep their range (see nextFit).
+  const fit = useRef<FitState>(initialFit);
+  const vp = useViewport(el, api, fit, gen);
+
+  useEffect(() => {
+    if (!el.current) return;
+    const chart = baseChart(el.current);
+    const past = chart.addSeries(LineSeries, {
+      color: C.faint,
+      lineWidth: 1,
+      lineStyle: LineStyle.Dashed,
+      priceFormat: PRICE_FORMAT,
+      lastValueVisible: false,
+      priceLineVisible: false,
+      crosshairMarkerVisible: false,
+      title: '',
+    });
+    const fwd = chart.addSeries(LineSeries, {
+      color: C.ink,
+      lineWidth: 2,
+      lineStyle: LineStyle.Dotted,
+      priceFormat: PRICE_FORMAT,
+      lastValueVisible: false,
+      priceLineVisible: false,
+      pointMarkersVisible: true,
+      pointMarkersRadius: 3,
+    });
+    const actual = chart.addSeries(LineSeries, {
+      color: C.ink,
+      lineWidth: 2,
+      priceFormat: PRICE_FORMAT,
+      lastValueVisible: true,
+      priceLineVisible: true,
+      priceLineColor: C.faint,
+      priceLineStyle: LineStyle.SparseDotted,
+      lastPriceAnimation: reducedMotion ? 0 : 1,
+    });
+    const pastBand = new BandPrimitive(C.bandPast, 'rgba(245,245,243,0.14)');
+    const fwdBand = new BandPrimitive(C.band, C.bandEdge);
+    past.attachPrimitive(pastBand);
+    fwd.attachPrimitive(fwdBand);
+    const marks = createSeriesMarkers(fwd, []);
+    api.current = { chart, actual, past, fwd, pastBand, fwdBand, marks };
+    setGen((g) => g + 1);
+    return () => {
+      chart.remove();
+      api.current = null;
+    };
+  }, [reducedMotion]);
+
+  // Data (bars, history, forward path) — rebuilt when inputs or the horizon change.
+  useEffect(() => {
+    const a = api.current;
+    if (!a) return;
+    const line: LineData<Time>[] = ascUnique(
+      bars.map((b) => ({ time: toSec(b.t) as UTCTimestamp, value: b.c })).filter((d) => Number.isFinite(d.value))
+    );
+    a.actual.setData(line);
+    lastBar.current = line.length ? { time: line[line.length - 1].time as number, value: line[line.length - 1].value } : null;
+    const t0 = line.length ? (line[0].time as number) : 0;
+
+    const hist = (history ?? [])
+      .map((r) => ({ ...r, ts: toSec(r.target_time) }))
+      .filter((r) => r.ts >= t0 && Number.isFinite(r.pred_price));
+    a.past.setData(ascUnique(hist.map((r) => ({ time: r.ts as UTCTimestamp, value: r.pred_price }))));
+    a.pastBand.setData(hist.map((r) => ({ time: r.ts, lo: r.band_lo, hi: r.band_hi })).sort((x, y) => x.time - y.time));
+
+    // Forward path: from the last bar through each horizon up to the selected one.
+    const anchorT = lastBar.current?.time ?? Math.floor(Date.now() / 1000);
+    const { points, band, preds } = buildForwardPath(predictions, horizon, anchorT, lastBar.current?.value);
+    a.fwd.setData(points.map((p) => (p.value == null ? { time: p.time as UTCTimestamp } : { time: p.time as UTCTimestamp, value: p.value })) as (LineData<Time> | WhitespaceData<Time>)[]);
+    a.fwdBand.setData(band);
+    a.marks.setMarkers(
+      preds.map(
+        (p): SeriesMarker<Time> => ({
+          time: forwardTime(p, anchorT) as UTCTimestamp,
+          position: 'aboveBar',
+          shape: 'circle',
+          color: p.horizon === horizon ? C.ink : C.faint,
+          text: p.horizon,
+          size: p.horizon === horizon ? 1 : 0.5,
+        })
+      )
+    );
+    // Phones get the last 24h plus the forward path; wider screens the full 72h.
+    vp.sync(); // range shifts caused by new data are ours, not the user's
+    const f = nextFit(fit.current, `${gen}|${horizon}`, line.length > 0);
+    fit.current = f.state;
+    if (!f.fit) return;
+    const wide = (el.current?.clientWidth ?? 0) >= 640;
+    const endT = band.length ? band[band.length - 1].time + STEP * 2 : anchorT + STEP * 2;
+    const fromT = wide ? t0 : Math.max(t0, anchorT - 24 * 3600);
+    vp.programmatic(() => a.chart.timeScale().setVisibleRange({ from: fromT as UTCTimestamp, to: endT as UTCTimestamp }));
+  }, [bars, history, predictions, horizon, gen]);
+
+  // Live ticks update the current 30m bar's close (or open a new bar).
+  useEffect(() => {
+    const a = api.current;
+    const lb = lastBar.current;
+    if (!a || livePrice == null || !lb) return;
+    const nowS = Math.floor(Date.now() / 1000);
+    const bucket = nowS - (nowS % STEP);
+    const t = Math.max(bucket, lb.time);
+    try {
+      a.actual.update({ time: t as UTCTimestamp, value: livePrice });
+      lastBar.current = { time: t, value: livePrice };
+      vp.sync(); // a new live bar can shift the range; that's not the user
+    } catch {
+      /* out-of-order update; ignore */
+    }
+  }, [livePrice, gen]);
+
+  return <div ref={el} className="w-full h-full" />;
+}
+
+// ── Track record: predicted vs realized at each target time ──────────────────
+export function TrackRecordChart({ rows, resetKey }: { rows: HistoryRow[]; resetKey?: string }) {
+  const el = useRef<HTMLDivElement>(null);
+  const api = useRef<{
+    chart: IChartApi;
+    actual: ISeriesApi<'Line'>;
+    pred: ISeriesApi<'Line'>;
+    band: BandPrimitive;
+    marks: ISeriesMarkersPluginApi<Time>;
+  } | null>(null);
+  const [gen, setGen] = useState(0);
+  const fit = useRef<FitState>(initialFit);
+  const vp = useViewport(el, api, fit, gen);
+
+  useEffect(() => {
+    if (!el.current) return;
+    const chart = baseChart(el.current);
+    const pred = chart.addSeries(LineSeries, {
+      color: C.faint,
+      lineWidth: 1,
+      lineStyle: LineStyle.Dashed,
+      priceFormat: PRICE_FORMAT,
+      lastValueVisible: false,
+      priceLineVisible: false,
+    });
+    const actual = chart.addSeries(LineSeries, {
+      color: C.ink,
+      lineWidth: 2,
+      priceFormat: PRICE_FORMAT,
+      lastValueVisible: false,
+      priceLineVisible: false,
+    });
+    const band = new BandPrimitive(C.bandPast, 'rgba(245,245,243,0.16)');
+    pred.attachPrimitive(band);
+    const marks = createSeriesMarkers(actual, []);
+    api.current = { chart, actual, pred, band, marks };
+    setGen((g) => g + 1);
+    return () => {
+      chart.remove();
+      api.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const a = api.current;
+    if (!a) return;
+    const done = rows
+      .filter((r) => r.actual_price != null)
+      .map((r) => ({ ...r, ts: toSec(r.target_time) }))
+      .sort((x, y) => x.ts - y.ts);
+    a.actual.setData(ascUnique(done.map((r) => ({ time: r.ts as UTCTimestamp, value: r.actual_price as number }))));
+    a.pred.setData(ascUnique(done.map((r) => ({ time: r.ts as UTCTimestamp, value: r.pred_price }))));
+    a.band.setData(done.map((r) => ({ time: r.ts, lo: r.band_lo, hi: r.band_hi })));
+    // Thin the markers on long series so the line stays readable.
+    const every = Math.max(1, Math.ceil(done.length / 40));
+    a.marks.setMarkers(
+      done
+        .filter((r, i) => r.hit != null && i % every === 0)
+        .map(
+          (r): SeriesMarker<Time> => ({
+            time: r.ts as UTCTimestamp,
+            position: r.hit ? 'aboveBar' : 'belowBar',
+            shape: r.hit ? 'circle' : 'square',
+            color: r.hit ? C.ink : 'rgba(245,245,243,0.4)',
+            size: 0.4,
+          })
+        )
+    );
+    // Refit after each update (so newer results stay in view) unless the user has
+    // zoomed or panned since the last instance/horizon change.
+    const f = nextFit(fit.current, `${gen}|${resetKey ?? ''}`, done.length > 0);
+    fit.current = f.state;
+    vp.sync(); // range shifts caused by new data are ours, not the user's
+    if (f.fit) vp.programmatic(() => a.chart.timeScale().fitContent());
+  }, [rows, gen, resetKey]);
+
+  return <div ref={el} className="w-full h-full" />;
+}

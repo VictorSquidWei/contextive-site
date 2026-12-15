@@ -1,0 +1,35 @@
+// Endpoints and polling cadence for /predict. Override the API base with
+// VITE_PREDICT_API_URL (falls back to VITE_CONTEXTIVE_API_URL, then production).
+
+const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
+
+export const PREDICT_API_BASE = (
+  env.VITE_PREDICT_API_URL || env.VITE_CONTEXTIVE_API_URL || 'https://api.contextive.info'
+).replace(/\/$/, '');
+
+/** Optional public key; sent only if set (the predict routes may be keyless). */
+export const PREDICT_API_KEY = env.VITE_CONTEXTIVE_API_KEY;
+
+export const PREDICT_PATH = '/v1/predict/pepe';
+
+export const POLL_MS = {
+  live: 15_000,
+  feed: 60_000,
+  slow: 5 * 60_000,
+  restPrice: 5_000,
+} as const;
+
+// Binance public market-data hosts (no key; read-only). Both are in vercel.json connect-src.
+export const BINANCE_WS = 'wss://data-stream.binance.vision/ws/pepeusdt@trade';
+export const BINANCE_REST = 'https://data-api.binance.vision/api/v3/ticker/price?symbol=PEPEUSDT';
+
+/** ?mock=1 forces sample data (fixtures) even if the API is up. */
+export function mockForced(search: string): boolean {
+  const v = new URLSearchParams(search).get('mock');
+  return v === '1' || v === 'true' || v === 'paused';
+}
+
+/** ?mock=paused previews the X feed's credit-exhausted pause state with sample data. */
+export function mockXPaused(search: string): boolean {
+  return new URLSearchParams(search).get('mock') === 'paused';
+}

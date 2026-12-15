@@ -18,6 +18,8 @@ import { Analytics } from '@vercel/analytics/react';
 
 // The Monitor dashboard (map + panels) ships as its own chunk, loaded on first visit.
 const MonitorPage = lazy(() => import('./components/monitor/MonitorPage'));
+// /predict (live PEPE predictions + lightweight-charts) is its own chunk too.
+const PredictPage = lazy(() => import('./components/predict/PredictPage'));
 
 function HomePage() {
   const { hash } = useLocation();
@@ -66,6 +68,14 @@ function App() {
           element={
             <Suspense fallback={<main className="min-h-[70svh]" aria-busy="true" />}>
               <MonitorPage />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/predict"
+          element={
+            <Suspense fallback={<main className="min-h-[70svh]" aria-busy="true" />}>
+              <PredictPage />
             </Suspense>
           }
         />

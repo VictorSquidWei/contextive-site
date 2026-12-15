@@ -1,0 +1,144 @@
+// Pure helpers for /predict, kept free of React and the chart library so they can be
+// unit-tested (see logic.test.ts).
+
+import { HORIZON_HOURS, type BacktestHorizon, type HistoryRow, type Horizon, type Prediction } from './types';
+import { toSec } from './format';
+
+export const STEP = 1800; // 30m grid, seconds
+
+/** Minimum non-overlapping test windows (n_eff) before a horizon may be called "most accurate". */
+export const MIN_N_EFF = 100;
+
+type Timed = { time: unknown; value?: number };
+const hasValue = (r: Timed) => typeof r.value === 'number' && Number.isFinite(r.value);
+
+/** Sort by time and keep one row per timestamp. A row with a value always wins over
+ *  whitespace (a row without a value); between two valued rows the later one wins. */
+export function ascUnique<T extends Timed>(rows: T[]): T[] {
+  const out: T[] = [];
+  const sorted = [...rows].sort((a, b) => (a.time as number) - (b.time as number));
+  for (const r of sorted) {
+    const last = out[out.length - 1];
+    if (last && last.time === r.time) {
+      if (hasValue(r) || !hasValue(last)) out[out.length - 1] = r;
+    } else out.push(r);
+  }
+  return out;
+}
+
+export interface ForwardPoint {
+  time: number;
+  value?: number;
+}
+export interface ForwardBand {
+  time: number;
+  lo: number;
+  hi: number;
+}
+
+/** Forward path for the main chart: the anchor (last bar), each prediction up to the
+ *  selected horizon, then whitespace on the 30m grid so the future axis stays linear. */
+export function buildForwardPath(
+  predictions: Prediction[],
+  horizon: Horizon,
+  anchorT: number,
+  anchorP: number | null | undefined
+): { points: ForwardPoint[]; band: ForwardBand[]; preds: Prediction[] } {
+  const maxH = HORIZON_HOURS[horizon];
+  const preds = predictions
+    .filter((p) => HORIZON_HOURS[p.horizon] <= maxH)
+    .sort((x, y) => HORIZON_HOURS[x.horizon] - HORIZON_HOURS[y.horizon]);
+  const points: ForwardPoint[] = [];
+  const band: ForwardBand[] = [];
+  const p0 = anchorP ?? preds[0]?.pred_price;
+  if (p0 == null || !preds.length) return { points, band, preds };
+  points.push({ time: anchorT, value: p0 });
+  band.push({ time: anchorT, lo: p0, hi: p0 });
+  for (const p of preds) {
+    const t = forwardTime(p, anchorT);
+    points.push({ time: t, value: p.pred_price });
+    band.push({ time: t, lo: p.band_lo, hi: p.band_hi });
+  }
+  const end = band[band.length - 1].time + STEP * 2;
+  for (let t = anchorT - (anchorT % STEP) + STEP; t <= end; t += STEP) points.push({ time: t });
+  return { points: ascUnique(points), band, preds };
+}
+
+export const forwardTime = (p: Prediction, anchorT: number) => Math.max(toSec(p.target_time), anchorT + 60);
+
+/** Merge a history refresh into the last good state. Horizons that failed this round
+ *  keep their previous rows; horizons that answered are replaced. */
+export function mergeHistory(
+  prev: Record<string, HistoryRow[]> | null,
+  fresh: Partial<Record<string, HistoryRow[]>>
+): Record<string, HistoryRow[]> | null {
+  const keys = Object.keys(fresh).filter((k) => Array.isArray(fresh[k]));
+  if (!keys.length) return prev;
+  const out: Record<string, HistoryRow[]> = { ...(prev ?? {}) };
+  for (const k of keys) out[k] = fresh[k] as HistoryRow[];
+  return out;
+}
+
+/** "Most accurate" only where the model beats BOTH baselines (price-only and naive) on
+ *  AUC with at least MIN_N_EFF non-overlapping test windows (n_eff); among those, the highest
+ *  model AUC. A missing or null n_eff never qualifies. Otherwise null. */
+export function bestHorizon(rows: BacktestHorizon[] | undefined): Horizon | null {
+  const beats = (rows ?? []).filter(
+    (r) =>
+      r.model_auc != null &&
+      r.price_only_auc != null &&
+      r.naive_auc != null &&
+      typeof r.n_eff === 'number' &&
+      Number.isFinite(r.n_eff) &&
+      r.n_eff >= MIN_N_EFF &&
+      r.model_auc > r.price_only_auc &&
+      r.model_auc > r.naive_auc
+  );
+  if (!beats.length) return null;
+  return [...beats].sort((a, b) => (b.model_auc ?? 0) - (a.model_auc ?? 0))[0].horizon;
+}
+
+/** Viewport policy for the charts: fit on a new chart instance or horizon, keep
+ *  following new data while the user hasn't zoomed or panned, and leave their range
+ *  alone once they have (until the horizon or instance changes). */
+export interface FitState {
+  key: string | null;
+  userAdjusted: boolean;
+}
+export const initialFit: FitState = { key: null, userAdjusted: false };
+
+export function nextFit(s: FitState, key: string, hasData: boolean): { fit: boolean; state: FitState } {
+  if (!hasData) return { fit: false, state: s };
+  if (key !== s.key) return { fit: true, state: { key, userAdjusted: false } };
+  return { fit: !s.userAdjusted, state: s };
+}
+
+export interface LogicalRange {
+  from: number;
+  to: number;
+}
+
+/** True when the visible range differs from the expected one by more than `eps` bars. */
+export function rangeMoved(expected: LogicalRange | null, next: LogicalRange | null, eps = 0.25): boolean {
+  if (!expected || !next) return false;
+  return Math.abs(next.from - expected.from) > eps || Math.abs(next.to - expected.to) > eps;
+}
+
+/** How long after a direct gesture (wheel, drag, pinch, key) a range change counts as the user's. */
+export const GESTURE_WINDOW_MS = 1500;
+
+/** A visible-range change marks the chart as user-adjusted only if (1) it isn't one of our own
+ *  fit/setVisibleRange calls, (2) the range actually moved from the last range we set or
+ *  accepted, and (3) it follows a direct gesture. A tap or a page scroll (no range change) never
+ *  counts; neither does a resize or a new live bar shifting the range (no gesture). */
+export function isUserRangeChange(a: {
+  programmatic: boolean;
+  expected: LogicalRange | null;
+  next: LogicalRange | null;
+  gestureAt: number | null;
+  now: number;
+}): boolean {
+  if (a.programmatic) return false;
+  if (a.gestureAt == null || a.now - a.gestureAt > GESTURE_WINDOW_MS) return false;
+  return rangeMoved(a.expected, a.next);
+}
