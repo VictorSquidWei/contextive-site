@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ascUnique, bestHorizon, buildForwardPath, GESTURE_WINDOW_MS, initialFit, isUserRangeChange, mergeHistory, MIN_N_EFF, nextFit, rangeMoved, STEP } from './logic';
+import { acceptSeed, ascUnique, bestHorizon, buildForwardPath, GESTURE_WINDOW_MS, initialFit, isUserRangeChange, mergeHistory, MIN_N_EFF, nextFit, priceSourceLabel, rangeMoved, STEP } from './logic';
 import { fmtPrice, priceParts } from './format';
 import { buildFixtures } from './fixtures';
 import type { BacktestHorizon, HistoryRow, Horizon, Prediction } from './types';
@@ -233,5 +233,38 @@ describe('isUserRangeChange (what counts as the user zooming or panning)', () =>
     expect(rangeMoved(set, { from: 101, to: 160 })).toBe(true);
     expect(rangeMoved(null, set)).toBe(false);
     expect(rangeMoved(set, null)).toBe(false);
+  });
+});
+
+describe('priceSourceLabel', () => {
+  it('labels each source so REST and stream prices are never confused', () => {
+    expect(priceSourceLabel('websocket', 'live')).toBe('Binance · stream');
+    expect(priceSourceLabel('rest-seed', 'live')).toBe('Binance · REST · stream connecting…');
+    expect(priceSourceLabel('rest', 'live')).toBe('Binance · 5s poll');
+    expect(priceSourceLabel('sample', 'sample')).toBe('Simulated ticks');
+  });
+
+  it('says connecting (never "pending") before the first price', () => {
+    for (const m of ['live', 'connecting'] as const) {
+      expect(priceSourceLabel('none', m)).toBe('Binance · connecting…');
+      expect(priceSourceLabel('none', m)).not.toMatch(/pending/i);
+    }
+    expect(priceSourceLabel('none', 'sample')).toBe('Simulated ticks');
+  });
+});
+
+describe('acceptSeed (late REST seed never overwrites a newer price)', () => {
+  const base = { cancelled: false, pricedAlready: false, fallbackStarted: false };
+  it('accepts the seed when it is the first price', () => {
+    expect(acceptSeed(base)).toBe(true);
+  });
+  it('drops it once any price has landed (stream or fallback poll)', () => {
+    expect(acceptSeed({ ...base, pricedAlready: true })).toBe(false);
+  });
+  it('drops it once fallback polling has started, even before its first answer', () => {
+    expect(acceptSeed({ ...base, fallbackStarted: true })).toBe(false);
+  });
+  it('drops it after cleanup or abort', () => {
+    expect(acceptSeed({ ...base, cancelled: true })).toBe(false);
   });
 });

@@ -142,3 +142,26 @@ export function isUserRangeChange(a: {
   if (a.gestureAt == null || a.now - a.gestureAt > GESTURE_WINDOW_MS) return false;
   return rangeMoved(a.expected, a.next);
 }
+
+/** Status-bar label for where the displayed price comes from. */
+export function priceSourceLabel(source: 'websocket' | 'rest-seed' | 'rest' | 'sample' | 'none', mode: 'live' | 'sample' | 'connecting'): string {
+  switch (source) {
+    case 'websocket':
+      return 'Binance · stream';
+    case 'rest-seed':
+      return 'Binance · REST · stream connecting…';
+    case 'rest':
+      return 'Binance · 5s poll';
+    case 'sample':
+      return 'Simulated ticks';
+    default:
+      return mode === 'sample' ? 'Simulated ticks' : 'Binance · connecting…';
+  }
+}
+
+/** The one-off REST seed is shown only if nothing newer exists: no price has landed yet
+ *  (stream, fallback poll or anything else), the fallback poll hasn't started, and the
+ *  effect is still running. */
+export function acceptSeed(s: { cancelled: boolean; pricedAlready: boolean; fallbackStarted: boolean }): boolean {
+  return !s.cancelled && !s.pricedAlready && !s.fallbackStarted;
+}

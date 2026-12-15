@@ -13,7 +13,7 @@ import { mockForced, mockXPaused } from './config';
 import { usePredictData, type PredictData } from './usePredictData';
 import { useLivePrice, useNow, usePrefersReducedMotion, type LiveTick } from './useLivePrice';
 import { MainChart, TrackRecordChart } from './charts';
-import { bestHorizon, MIN_N_EFF } from './logic';
+import { bestHorizon, MIN_N_EFF, priceSourceLabel } from './logic';
 import { fmtAgo, fmtClock, fmtCountdown, fmtDay, fmtNum, fmtPct, fmtPrice, fmtRate, priceParts } from './format';
 import {
   HORIZONS,
@@ -108,14 +108,7 @@ function StatusBar({ d, tick, now }: { d: PredictData; tick: LiveTick; now: numb
       </span>
     );
   }
-  const src =
-    tick.source === 'websocket'
-      ? 'Binance · stream'
-      : tick.source === 'rest'
-        ? 'Binance · 5s poll'
-        : tick.source === 'sample'
-          ? 'Simulated ticks'
-          : 'Price feed pending';
+  const src = priceSourceLabel(tick.source, d.mode);
   return (
     <div className="flex items-center gap-x-5 gap-y-2 flex-wrap px-3 sm:px-4 py-2 border-b border-ink/15 small-caps text-[9px] tracking-[0.2em] text-muted">
       <span className="font-bold text-ink text-[10px]" role="status">{badge}</span>
