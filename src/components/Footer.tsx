@@ -112,6 +112,7 @@ export function Footer() {
           <div className="flex gap-6">
             <Link to="/" className="py-3 -my-3 hover:text-paper dark:hover:text-ink transition-colors">HOME</Link>
             <Link to="/#campaigns" className="py-3 -my-3 hover:text-paper dark:hover:text-ink transition-colors">CAMPAIGNS</Link>
+            <Link to="/predict" className="py-3 -my-3 hover:text-paper dark:hover:text-ink transition-colors">PREDICT</Link>
             <Link to="/privacy" className="py-3 -my-3 hover:text-paper dark:hover:text-ink transition-colors">PRIVACY</Link>
           </div>
         </div>

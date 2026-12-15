@@ -1,0 +1,191 @@
+// Polls the contextive-api predict routes. Falls back to labeled sample fixtures when
+// the API is unavailable (never mixes sample rows into a live view: once the API has
+// answered, a failed poll keeps the last real reading and marks it stale).
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { POLL_MS, PREDICT_API_BASE, PREDICT_API_KEY, PREDICT_PATH } from './config';
+import { buildFixtures } from './fixtures';
+import {
+  HORIZONS,
+  type Backtest,
+  type Bar,
+  type HistoryRow,
+  type LiveSnapshot,
+  type NewsItem,
+  type Post,
+} from './types';
+
+export type DataMode = 'connecting' | 'live' | 'sample';
+export type SampleReason = 'forced' | 'api-unavailable' | null;
+
+async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 8000);
+  signal?.addEventListener('abort', () => ctl.abort());
+  try {
+    const res = await fetch(`${PREDICT_API_BASE}${PREDICT_PATH}${path}`, {
+      headers: PREDICT_API_KEY ? { 'X-API-Key': PREDICT_API_KEY } : undefined,
+      signal: ctl.signal,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.json()) as T;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Some APIs wrap lists as {items: [...]} or {data: [...]}; accept both shapes. */
+function asList<T>(x: unknown): T[] {
+  if (Array.isArray(x)) return x as T[];
+  if (x && typeof x === 'object') {
+    const o = x as Record<string, unknown>;
+    for (const k of ['items', 'data', 'rows', 'results', 'bars', 'posts', 'news', 'history']) {
+      if (Array.isArray(o[k])) return o[k] as T[];
+    }
+  }
+  return [];
+}
+
+export interface PredictData {
+  mode: DataMode;
+  sampleReason: SampleReason;
+  live: LiveSnapshot | null;
+  liveStale: boolean;
+  liveUpdatedAt: number | null;
+  bars: Bar[] | null;
+  history: Record<string, HistoryRow[]> | null;
+  posts: Post[] | null;
+  news: NewsItem[] | null;
+  backtest: Backtest | null;
+  failed: { bars: boolean; history: boolean; posts: boolean; news: boolean; backtest: boolean };
+}
+
+function usePoll(enabled: boolean, ms: number, run: (signal: AbortSignal) => Promise<void>) {
+  const ref = useRef(run);
+  ref.current = run;
+  useEffect(() => {
+    if (!enabled) return;
+    const ctl = new AbortController();
+    let t: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      // Skip work while the tab is hidden; catch up on return.
+      if (document.visibilityState !== 'hidden') await ref.current(ctl.signal).catch(() => {});
+      if (!ctl.signal.aborted) t = setTimeout(tick, ms);
+    };
+    tick();
+    const onVis = () => {
+      if (document.visibilityState === 'visible') {
+        clearTimeout(t);
+        tick();
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      ctl.abort();
+      clearTimeout(t);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [enabled, ms]);
+}
+
+export function usePredictData(forcedSample: boolean): PredictData {
+  const fixtures = useMemo(() => (forcedSample ? buildFixtures() : null), [forcedSample]);
+  const [mode, setMode] = useState<DataMode>(forcedSample ? 'sample' : 'connecting');
+  const [sampleReason, setSampleReason] = useState<SampleReason>(forcedSample ? 'forced' : null);
+  const [sample, setSample] = useState(fixtures);
+  const [live, setLive] = useState<LiveSnapshot | null>(null);
+  const [liveStale, setLiveStale] = useState(false);
+  const [liveUpdatedAt, setLiveUpdatedAt] = useState<number | null>(null);
+  const [bars, setBars] = useState<Bar[] | null>(null);
+  const [history, setHistory] = useState<Record<string, HistoryRow[]> | null>(null);
+  const [posts, setPosts] = useState<Post[] | null>(null);
+  const [news, setNews] = useState<NewsItem[] | null>(null);
+  const [backtest, setBacktest] = useState<Backtest | null>(null);
+  const [failed, setFailed] = useState({ bars: false, history: false, posts: false, news: false, backtest: false });
+  const everLive = useRef(false);
+  const fail = (k: keyof typeof failed, v: boolean) => setFailed((f) => (f[k] === v ? f : { ...f, [k]: v }));
+
+  // /live drives the mode. Keep trying even in fallback so the page goes live on its own.
+  usePoll(!forcedSample, POLL_MS.live, async (signal) => {
+    try {
+      const snap = await getJson<LiveSnapshot>('/live', signal);
+      if (!snap || !snap.price || !Array.isArray(snap.predictions)) throw new Error('bad shape');
+      everLive.current = true;
+      setLive(snap);
+      setLiveStale(false);
+      setLiveUpdatedAt(Date.now());
+      setMode('live');
+      setSampleReason(null);
+    } catch {
+      if (signal.aborted) return;
+      if (everLive.current) setLiveStale(true);
+      else {
+        setSample((s) => s ?? buildFixtures());
+        setMode('sample');
+        setSampleReason('api-unavailable');
+      }
+    }
+  });
+
+  const isLive = mode === 'live';
+  usePoll(isLive, POLL_MS.feed, async (signal) => {
+    try {
+      setPosts(asList<Post>(await getJson('/posts?limit=20', signal)));
+      fail('posts', false);
+    } catch {
+      if (!signal.aborted) fail('posts', true);
+    }
+  });
+  usePoll(isLive, POLL_MS.feed, async (signal) => {
+    try {
+      setNews(asList<NewsItem>(await getJson('/news?limit=20', signal)));
+      fail('news', false);
+    } catch {
+      if (!signal.aborted) fail('news', true);
+    }
+  });
+  usePoll(isLive, POLL_MS.slow, async (signal) => {
+    try {
+      setBars(asList<Bar>(await getJson('/bars?interval=30m&hours=72', signal)));
+      fail('bars', false);
+    } catch {
+      if (!signal.aborted) fail('bars', true);
+    }
+  });
+  usePoll(isLive, POLL_MS.slow, async (signal) => {
+    const out: Record<string, HistoryRow[]> = {};
+    const res = await Promise.allSettled(
+      HORIZONS.map((h) => getJson(`/history?horizon=${h}&days=7`, signal).then((x) => (out[h] = asList<HistoryRow>(x))))
+    );
+    if (signal.aborted) return;
+    if (res.some((r) => r.status === 'fulfilled')) setHistory(out);
+    fail('history', res.every((r) => r.status === 'rejected'));
+  });
+  usePoll(isLive, POLL_MS.slow, async (signal) => {
+    try {
+      const bt = await getJson<Backtest>('/backtest', signal);
+      if (!bt || !Array.isArray(bt.horizons)) throw new Error('bad shape');
+      setBacktest(bt);
+      fail('backtest', false);
+    } catch {
+      if (!signal.aborted) fail('backtest', true);
+    }
+  });
+
+  if (mode === 'sample' && sample) {
+    return {
+      mode,
+      sampleReason,
+      live: sample.live,
+      liveStale: false,
+      liveUpdatedAt: Date.parse(sample.live.as_of),
+      bars: sample.bars,
+      history: sample.history,
+      posts: sample.posts,
+      news: sample.news,
+      backtest: sample.backtest,
+      failed: { bars: false, history: false, posts: false, news: false, backtest: false },
+    };
+  }
+  return { mode, sampleReason, live, liveStale, liveUpdatedAt, bars, history, posts, news, backtest, failed };
+}

@@ -1,0 +1,377 @@
+// lightweight-charts (TradingView, Apache-2.0) wrappers for /predict.
+// Monochrome on the dark terminal tokens; bands are drawn by a small series primitive.
+
+import { useEffect, useRef } from 'react';
+import {
+  createChart,
+  createSeriesMarkers,
+  LineSeries,
+  LineStyle,
+  CrosshairMode,
+  type IChartApi,
+  type ISeriesApi,
+  type ISeriesPrimitive,
+  type IPrimitivePaneView,
+  type IPrimitivePaneRenderer,
+  type SeriesAttachedParameter,
+  type Time,
+  type UTCTimestamp,
+  type LineData,
+  type WhitespaceData,
+  type ISeriesMarkersPluginApi,
+  type SeriesMarker,
+} from 'lightweight-charts';
+import { fmtPrice, toSec } from './format';
+import { HORIZON_HOURS, type Bar, type Horizon, type HistoryRow, type Prediction } from './types';
+
+type CanvasRenderingTarget2D = Parameters<IPrimitivePaneRenderer['draw']>[0];
+
+const C = {
+  ink: '#F5F5F3',
+  muted: 'rgb(160,160,155)',
+  faint: 'rgba(245,245,243,0.45)',
+  grid: 'rgba(245,245,243,0.06)',
+  band: 'rgba(245,245,243,0.10)',
+  bandPast: 'rgba(245,245,243,0.06)',
+  bandEdge: 'rgba(245,245,243,0.28)',
+};
+const FONT = '"JetBrains Mono", ui-monospace, monospace';
+const STEP = 1800;
+
+export interface BandPoint {
+  time: number;
+  lo: number;
+  hi: number;
+}
+
+// ── Band fill primitive ───────────────────────────────────────────────────────
+class BandRenderer implements IPrimitivePaneRenderer {
+  constructor(private pts: { x: number; lo: number; hi: number }[], private fill: string, private edge: string) {}
+  draw(target: CanvasRenderingTarget2D) {
+    if (this.pts.length < 2) return;
+    target.useMediaCoordinateSpace(({ context: ctx }) => {
+      ctx.beginPath();
+      this.pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.hi) : ctx.moveTo(p.x, p.hi)));
+      for (let i = this.pts.length - 1; i >= 0; i--) ctx.lineTo(this.pts[i].x, this.pts[i].lo);
+      ctx.closePath();
+      ctx.fillStyle = this.fill;
+      ctx.fill();
+      ctx.strokeStyle = this.edge;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      this.pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.hi) : ctx.moveTo(p.x, p.hi)));
+      ctx.stroke();
+      ctx.beginPath();
+      this.pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.lo) : ctx.moveTo(p.x, p.lo)));
+      ctx.stroke();
+      ctx.setLineDash([]);
+    });
+  }
+}
+
+class BandPrimitive implements ISeriesPrimitive<Time> {
+  private param: SeriesAttachedParameter<Time> | null = null;
+  private data: BandPoint[] = [];
+  constructor(private fill: string, private edge: string) {}
+  attached(p: SeriesAttachedParameter<Time>) {
+    this.param = p;
+  }
+  detached() {
+    this.param = null;
+  }
+  setData(d: BandPoint[]) {
+    this.data = d;
+    this.param?.requestUpdate();
+  }
+  // Keep the whole band on screen: the price scale autoscales to include it.
+  autoscaleInfo() {
+    if (!this.data.length) return null;
+    let minValue = Infinity;
+    let maxValue = -Infinity;
+    for (const d of this.data) {
+      if (d.lo < minValue) minValue = d.lo;
+      if (d.hi > maxValue) maxValue = d.hi;
+    }
+    return Number.isFinite(minValue) ? { priceRange: { minValue, maxValue } } : null;
+  }
+  paneViews(): IPrimitivePaneView[] {
+    const self = this;
+    return [
+      {
+        zOrder: () => 'bottom' as const,
+        renderer() {
+          const p = self.param;
+          if (!p) return null;
+          const ts = p.chart.timeScale();
+          const pts: { x: number; lo: number; hi: number }[] = [];
+          for (const d of self.data) {
+            const x = ts.timeToCoordinate(d.time as UTCTimestamp);
+            const lo = p.series.priceToCoordinate(d.lo);
+            const hi = p.series.priceToCoordinate(d.hi);
+            if (x == null || lo == null || hi == null) continue;
+            pts.push({ x, lo, hi });
+          }
+          return new BandRenderer(pts, self.fill, self.edge);
+        },
+      },
+    ];
+  }
+}
+
+function baseChart(el: HTMLElement): IChartApi {
+  return createChart(el, {
+    autoSize: true,
+    layout: {
+      background: { color: 'transparent' },
+      textColor: C.muted,
+      fontFamily: FONT,
+      fontSize: 10,
+      attributionLogo: true,
+    },
+    grid: { vertLines: { color: C.grid }, horzLines: { color: C.grid } },
+    rightPriceScale: { borderColor: C.grid, scaleMargins: { top: 0.12, bottom: 0.08 } },
+    timeScale: { borderColor: C.grid, timeVisible: true, secondsVisible: false, rightOffset: 2 },
+    crosshair: {
+      mode: CrosshairMode.Normal,
+      vertLine: { color: C.faint, labelBackgroundColor: '#2A2A28' },
+      horzLine: { color: C.faint, labelBackgroundColor: '#2A2A28' },
+    },
+    localization: { priceFormatter: (p: number) => fmtPrice(p, 4) },
+    handleScroll: { vertTouchDrag: false },
+  });
+}
+
+const PRICE_FORMAT = { type: 'custom' as const, formatter: (p: number) => fmtPrice(p, 4), minMove: 1e-12 };
+
+const ascUnique = <T extends { time: Time }>(rows: T[]): T[] => {
+  const out: T[] = [];
+  const sorted = [...rows].sort((a, b) => (a.time as number) - (b.time as number));
+  for (const r of sorted) {
+    if (out.length && out[out.length - 1].time === r.time) out[out.length - 1] = r;
+    else out.push(r);
+  }
+  return out;
+};
+
+// ── Main chart: actual price + selected-horizon bands + forward path ──────────
+export function MainChart({
+  bars,
+  history,
+  predictions,
+  horizon,
+  livePrice,
+  reducedMotion,
+}: {
+  bars: Bar[];
+  history: HistoryRow[] | null;
+  predictions: Prediction[];
+  horizon: Horizon;
+  livePrice: number | null;
+  reducedMotion: boolean;
+}) {
+  const el = useRef<HTMLDivElement>(null);
+  const api = useRef<{
+    chart: IChartApi;
+    actual: ISeriesApi<'Line'>;
+    past: ISeriesApi<'Line'>;
+    fwd: ISeriesApi<'Line'>;
+    pastBand: BandPrimitive;
+    fwdBand: BandPrimitive;
+    marks: ISeriesMarkersPluginApi<Time>;
+  } | null>(null);
+  const lastBar = useRef<{ time: number; value: number } | null>(null);
+
+  useEffect(() => {
+    if (!el.current) return;
+    const chart = baseChart(el.current);
+    const past = chart.addSeries(LineSeries, {
+      color: C.faint,
+      lineWidth: 1,
+      lineStyle: LineStyle.Dashed,
+      priceFormat: PRICE_FORMAT,
+      lastValueVisible: false,
+      priceLineVisible: false,
+      crosshairMarkerVisible: false,
+      title: '',
+    });
+    const fwd = chart.addSeries(LineSeries, {
+      color: C.ink,
+      lineWidth: 2,
+      lineStyle: LineStyle.Dotted,
+      priceFormat: PRICE_FORMAT,
+      lastValueVisible: false,
+      priceLineVisible: false,
+      pointMarkersVisible: true,
+      pointMarkersRadius: 3,
+    });
+    const actual = chart.addSeries(LineSeries, {
+      color: C.ink,
+      lineWidth: 2,
+      priceFormat: PRICE_FORMAT,
+      lastValueVisible: true,
+      priceLineVisible: true,
+      priceLineColor: C.faint,
+      priceLineStyle: LineStyle.SparseDotted,
+      lastPriceAnimation: reducedMotion ? 0 : 1,
+    });
+    const pastBand = new BandPrimitive(C.bandPast, 'rgba(245,245,243,0.14)');
+    const fwdBand = new BandPrimitive(C.band, C.bandEdge);
+    past.attachPrimitive(pastBand);
+    fwd.attachPrimitive(fwdBand);
+    const marks = createSeriesMarkers(fwd, []);
+    api.current = { chart, actual, past, fwd, pastBand, fwdBand, marks };
+    return () => {
+      chart.remove();
+      api.current = null;
+    };
+  }, [reducedMotion]);
+
+  // Data (bars, history, forward path) — rebuilt when inputs or the horizon change.
+  useEffect(() => {
+    const a = api.current;
+    if (!a) return;
+    const line: LineData<Time>[] = ascUnique(
+      bars.map((b) => ({ time: toSec(b.t) as UTCTimestamp, value: b.c })).filter((d) => Number.isFinite(d.value))
+    );
+    a.actual.setData(line);
+    lastBar.current = line.length ? { time: line[line.length - 1].time as number, value: line[line.length - 1].value } : null;
+    const t0 = line.length ? (line[0].time as number) : 0;
+
+    const hist = (history ?? [])
+      .map((r) => ({ ...r, ts: toSec(r.target_time) }))
+      .filter((r) => r.ts >= t0 && Number.isFinite(r.pred_price));
+    a.past.setData(ascUnique(hist.map((r) => ({ time: r.ts as UTCTimestamp, value: r.pred_price }))));
+    a.pastBand.setData(hist.map((r) => ({ time: r.ts, lo: r.band_lo, hi: r.band_hi })).sort((x, y) => x.time - y.time));
+
+    // Forward path: from the prediction time through each horizon up to the selected one.
+    const maxH = HORIZON_HOURS[horizon];
+    const preds = predictions
+      .filter((p) => HORIZON_HOURS[p.horizon] <= maxH)
+      .sort((x, y) => HORIZON_HOURS[x.horizon] - HORIZON_HOURS[y.horizon]);
+    const anchorT = lastBar.current?.time ?? Math.floor(Date.now() / 1000);
+    const anchorP = lastBar.current?.value ?? preds[0]?.pred_price;
+    const fwdPts: (LineData<Time> | WhitespaceData<Time>)[] = [];
+    const band: BandPoint[] = [];
+    if (anchorP != null && preds.length) {
+      fwdPts.push({ time: anchorT as UTCTimestamp, value: anchorP });
+      band.push({ time: anchorT, lo: anchorP, hi: anchorP });
+      for (const p of preds) {
+        const t = Math.max(toSec(p.target_time), anchorT + 60);
+        fwdPts.push({ time: t as UTCTimestamp, value: p.pred_price });
+        band.push({ time: t, lo: p.band_lo, hi: p.band_hi });
+      }
+      // Whitespace on the 30m grid keeps the future axis linear in time.
+      const end = (band[band.length - 1].time as number) + STEP * 2;
+      for (let t = anchorT - (anchorT % STEP) + STEP; t <= end; t += STEP) fwdPts.push({ time: t as UTCTimestamp });
+    }
+    a.fwd.setData(ascUnique(fwdPts as LineData<Time>[]));
+    a.fwdBand.setData(band);
+    a.marks.setMarkers(
+      preds.map(
+        (p): SeriesMarker<Time> => ({
+          time: Math.max(toSec(p.target_time), anchorT + 60) as UTCTimestamp,
+          position: 'aboveBar',
+          shape: 'circle',
+          color: p.horizon === horizon ? C.ink : C.faint,
+          text: p.horizon,
+          size: p.horizon === horizon ? 1 : 0.5,
+        })
+      )
+    );
+    // Phones get the last 24h plus the forward path; wider screens the full 72h.
+    const wide = (el.current?.clientWidth ?? 0) >= 640;
+    const endT = band.length ? band[band.length - 1].time + STEP * 2 : anchorT + STEP * 2;
+    const fromT = wide ? t0 : Math.max(t0, anchorT - 24 * 3600);
+    if (line.length) a.chart.timeScale().setVisibleRange({ from: fromT as UTCTimestamp, to: endT as UTCTimestamp });
+    else a.chart.timeScale().fitContent();
+  }, [bars, history, predictions, horizon]);
+
+  // Live ticks update the current 30m bar's close (or open a new bar).
+  useEffect(() => {
+    const a = api.current;
+    const lb = lastBar.current;
+    if (!a || livePrice == null || !lb) return;
+    const nowS = Math.floor(Date.now() / 1000);
+    const bucket = nowS - (nowS % STEP);
+    const t = Math.max(bucket, lb.time);
+    try {
+      a.actual.update({ time: t as UTCTimestamp, value: livePrice });
+      lastBar.current = { time: t, value: livePrice };
+    } catch {
+      /* out-of-order update; ignore */
+    }
+  }, [livePrice]);
+
+  return <div ref={el} className="w-full h-full" />;
+}
+
+// ── Track record: predicted vs realized at each target time ──────────────────
+export function TrackRecordChart({ rows }: { rows: HistoryRow[] }) {
+  const el = useRef<HTMLDivElement>(null);
+  const api = useRef<{
+    chart: IChartApi;
+    actual: ISeriesApi<'Line'>;
+    pred: ISeriesApi<'Line'>;
+    band: BandPrimitive;
+    marks: ISeriesMarkersPluginApi<Time>;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!el.current) return;
+    const chart = baseChart(el.current);
+    const pred = chart.addSeries(LineSeries, {
+      color: C.faint,
+      lineWidth: 1,
+      lineStyle: LineStyle.Dashed,
+      priceFormat: PRICE_FORMAT,
+      lastValueVisible: false,
+      priceLineVisible: false,
+    });
+    const actual = chart.addSeries(LineSeries, {
+      color: C.ink,
+      lineWidth: 2,
+      priceFormat: PRICE_FORMAT,
+      lastValueVisible: false,
+      priceLineVisible: false,
+    });
+    const band = new BandPrimitive(C.bandPast, 'rgba(245,245,243,0.16)');
+    pred.attachPrimitive(band);
+    const marks = createSeriesMarkers(actual, []);
+    api.current = { chart, actual, pred, band, marks };
+    return () => {
+      chart.remove();
+      api.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const a = api.current;
+    if (!a) return;
+    const done = rows
+      .filter((r) => r.actual_price != null)
+      .map((r) => ({ ...r, ts: toSec(r.target_time) }))
+      .sort((x, y) => x.ts - y.ts);
+    a.actual.setData(ascUnique(done.map((r) => ({ time: r.ts as UTCTimestamp, value: r.actual_price as number }))));
+    a.pred.setData(ascUnique(done.map((r) => ({ time: r.ts as UTCTimestamp, value: r.pred_price }))));
+    a.band.setData(done.map((r) => ({ time: r.ts, lo: r.band_lo, hi: r.band_hi })));
+    // Thin the markers on long series so the line stays readable.
+    const every = Math.max(1, Math.ceil(done.length / 40));
+    a.marks.setMarkers(
+      done
+        .filter((r, i) => r.hit != null && i % every === 0)
+        .map(
+          (r): SeriesMarker<Time> => ({
+            time: r.ts as UTCTimestamp,
+            position: r.hit ? 'aboveBar' : 'belowBar',
+            shape: r.hit ? 'circle' : 'square',
+            color: r.hit ? C.ink : 'rgba(245,245,243,0.4)',
+            size: 0.4,
+          })
+        )
+    );
+    a.chart.timeScale().fitContent();
+  }, [rows]);
+
+  return <div ref={el} className="w-full h-full" />;
+}
