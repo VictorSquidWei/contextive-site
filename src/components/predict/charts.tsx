@@ -120,7 +120,7 @@ class BandPrimitive implements ISeriesPrimitive<Time> {
 }
 
 function baseChart(el: HTMLElement): IChartApi {
-  return createChart(el, {
+  const chart = createChart(el, {
     autoSize: true,
     layout: {
       background: { color: 'transparent' },
@@ -140,6 +140,9 @@ function baseChart(el: HTMLElement): IChartApi {
     localization: { priceFormatter: (p: number) => fmtPrice(p, 4) },
     handleScroll: { vertTouchDrag: false },
   });
+  // The library's attribution link has no text; give it an accessible name.
+  el.querySelector('a[href*="tradingview"]')?.setAttribute('aria-label', 'TradingView (chart library)');
+  return chart;
 }
 
 const PRICE_FORMAT = { type: 'custom' as const, formatter: (p: number) => fmtPrice(p, 4), minMove: 1e-12 };
@@ -322,6 +325,8 @@ export function MainChart({
     const { points, band, preds } = buildForwardPath(predictions, horizon, anchorT, lastBar.current?.value);
     a.fwd.setData(points.map((p) => (p.value == null ? { time: p.time as UTCTimestamp } : { time: p.time as UTCTimestamp, value: p.value })) as (LineData<Time> | WhitespaceData<Time>)[]);
     a.fwdBand.setData(band);
+    // On narrow charts the horizon labels crowd into each other; label only the selected one.
+    const roomy = (el.current?.clientWidth ?? 0) >= 640;
     a.marks.setMarkers(
       preds.map(
         (p): SeriesMarker<Time> => ({
@@ -329,7 +334,7 @@ export function MainChart({
           position: 'aboveBar',
           shape: 'circle',
           color: p.horizon === horizon ? C.ink : C.faint,
-          text: p.horizon,
+          text: roomy || p.horizon === horizon ? p.horizon : '',
           size: p.horizon === horizon ? 1 : 0.5,
         })
       )
