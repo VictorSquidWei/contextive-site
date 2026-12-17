@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { topBaseline, beatsText, calFromScorecard, scorecardRow, trackStats, wilson, alwaysUpRate, calibrationBins, calibrationVerdict, inBandOf, rollingHitRate, scoredCalls, trackSummary, chanceOf, forecastHeadline, pickMarkLabels, stripScale, stripY, drawnHorizons, forecastSuffix, pastPlaceholderAt, isPlaceholderCall, PLACEHOLDER_TITLE, acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, segmentHorizon, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus } from './logic';
+import { rollingScale, topBaseline, beatsText, calFromScorecard, scorecardRow, trackStats, wilson, alwaysUpRate, calibrationBins, calibrationVerdict, inBandOf, rollingHitRate, scoredCalls, trackSummary, chanceOf, forecastHeadline, pickMarkLabels, stripScale, stripY, drawnHorizons, forecastSuffix, pastPlaceholderAt, isPlaceholderCall, PLACEHOLDER_TITLE, acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, segmentHorizon, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus } from './logic';
 import { fmtPrice, fmtPriceRange, priceParts } from './format';
 import { buildFixtures } from './fixtures';
 import type { BacktestHorizon, HistoryRow, Horizon, Prediction, Scorecard, ScorecardHorizon } from './types';
@@ -837,6 +837,21 @@ describe('scorecard adapter', () => {
   it('trackStats falls back to history calibration when the scorecard has none', () => {
     const sc: Scorecard = { status: 'ok', horizons: [hz('1h', { calibration: [] })] };
     expect(trackStats(sc, '1h', []).binsSource).toBe('history');
+  });
+  it('scoredCalls leaves out 50/50 calls', () => {
+    const row = (p_up: number) => ({ made_at: iso(0), target_time: iso(3600), pred_price: 1, band_lo: 0.9, band_hi: 1.1, p_up, hit: true }) as HistoryRow;
+    expect(scoredCalls([row(0.502), row(0.6)]).map((r) => r.p_up)).toEqual([0.6]);
+  });
+  it('trackStats falls back to history when every scorecard bin is unusable', () => {
+    const sc: Scorecard = { status: 'ok', horizons: [hz('1h', { calibration: [{ n: 0, mean_p: 0.55, frac_up: 0 }] })] };
+    expect(trackStats(sc, '1h', []).binsSource).toBe('history');
+  });
+  it('rollingScale widens past 20–80% only when needed', () => {
+    expect(rollingScale([0.4, 0.6])).toEqual([0.2, 0.8]);
+    expect(rollingScale([0.4, 0.85])).toEqual([0.2, 0.9]);
+    expect(rollingScale([0.12, 0.6])).toEqual([0.1, 0.8]);
+    expect(rollingScale([0.03])).toEqual([0, 0.8]);
+    expect(rollingScale([0.99])).toEqual([0.2, 1]);
   });
   it('wilson brackets the rate', () => {
     const [lo, hi] = wilson(56, 100)!;

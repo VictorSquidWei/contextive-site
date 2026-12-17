@@ -569,9 +569,11 @@ export function inBandOf(r: Pick<Scorable, 'in_band' | 'actual_price' | 'band_lo
 
 /** Calls that count toward accuracy: scored (hit known) and made by a model, not a
  *  placeholder. Oldest first. */
+/** Scored, directional model calls: placeholders and 50/50 calls (within FLAT_EPS) have no
+ *  direction to be right or wrong about, so they never count toward a hit rate. */
 export function scoredCalls<T extends Scorable>(rows: T[] | null | undefined): T[] {
   return (rows ?? [])
-    .filter((r) => r.hit != null && !isPlaceholderCall(r, null))
+    .filter((r) => r.hit != null && !isPlaceholderCall(r, null) && callLean(r.p_up).dir !== 0)
     .sort((a, b) => Date.parse(a.target_time) - Date.parse(b.target_time));
 }
 
@@ -759,7 +761,8 @@ export function trackStats(sc: Scorecard | null | undefined, h: Horizon, rows: H
         .filter((p) => p && p.hit_rate != null && Number.isFinite(p.hit_rate))
         .map((p) => ({ t: toSec(p.t), rate: p.hit_rate as number, n: p.n }))
         .sort((a, b) => a.t - b.t),
-      ...(r.calibration && r.calibration.length
+      // An absent, empty or all-unusable calibration falls back to the /history bins.
+      ...(calFromScorecard(r.calibration).length
         ? { bins: calFromScorecard(r.calibration), binsSource: 'scorecard' as const }
         : { bins: calibrationBins(rows ?? []), binsSource: 'history' as const }),
     };
@@ -802,4 +805,15 @@ export function wilson(k: number, n: number, z = 1.96): [number, number] | null 
   const c = (p + (z * z) / (2 * n)) / d;
   const h = (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / d;
   return [Math.max(0, c - h), Math.min(1, c + h)];
+}
+
+/** Y range for the rolling hit-rate chart: 20–80% unless the data or a reference line goes
+ *  past it, then widened in 10-point steps (within 0–100%) so nothing is clamped. */
+export function rollingScale(rates: number[], refs: (number | null | undefined)[] = []): [number, number] {
+  const v = [...rates, ...refs].filter((x): x is number => x != null && Number.isFinite(x));
+  const mn = Math.min(...v, 1);
+  const mx = Math.max(...v, 0);
+  const lo = mn < 0.22 ? Math.max(0, Math.floor((mn - 0.02) * 10 + 1e-9) / 10) : 0.2;
+  const hi = mx > 0.78 ? Math.min(1, Math.ceil((mx + 0.02) * 10 - 1e-9) / 10) : 0.8;
+  return [lo, hi];
 }
