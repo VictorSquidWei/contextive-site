@@ -941,11 +941,11 @@ export function qualityVerdict(r: BacktestHorizon | null | undefined, ex?: Backt
   const tail = ' Direction accuracy below can rank them differently.';
   if (h.beatsNaive && h.beatsSecond) {
     if (h.clear === false)
-      return { kind: 'noise', short: 'Within noise', text: `${po}Its skill score (AUC) is ahead of ${bars} on paper, but the 95% interval on its edge includes zero, so it could be luck.${tail}` };
+      return { kind: 'noise', short: 'Within noise', text: `${po}Its skill score (AUC) is ahead of ${bars} on paper, but the 95% interval on its log-loss edge includes zero, so it could be luck.${tail}` };
     return {
       kind: 'beats',
       short: 'Beats both',
-      text: `${po}Its skill score (AUC) beats ${bars} on the held-out test${h.clear ? ', outside the margin of error,' : ''} by a small margin.${tail}`,
+      text: `${po}Its skill score (AUC) beats ${bars} on the held-out test by a small margin${h.clear ? ', and its log-loss edge is above zero even at the low end of its 95% interval' : ''}.${tail}`,
     };
   }
   if (h.beatsNaive || h.beatsSecond) {

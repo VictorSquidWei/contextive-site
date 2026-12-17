@@ -1743,8 +1743,8 @@ function ModelQuality({
               ? `${fmtNum(bt.variants_tried)} model variants were tried before this one was picked, and the best of many tries tends to look better on paper than it does live. The live track record above is the fairer check. `
               : 'The live track record above is the fairer check. '}
             {best
-              ? `"Most accurate" marks the highest skill score among horizons that beat both baselines, outside the margin of error where one is published, with at least ${fmtNum(MIN_N_EFF)} independent test windows.`
-              : `No horizon beats both baselines outside the margin of error with at least ${fmtNum(MIN_N_EFF)} independent test windows in this window, so none is marked most accurate.`}
+              ? `"Most accurate" marks the highest skill score among horizons that beat both baselines on that score, with a log-loss edge whose 95% interval clears zero where one is published, and at least ${fmtNum(MIN_N_EFF)} independent test windows.`
+              : `No horizon beats both baselines with a log-loss edge clear of zero and at least ${fmtNum(MIN_N_EFF)} independent test windows in this window, so none is marked most accurate.`}
           </p>
         </>
       )}
