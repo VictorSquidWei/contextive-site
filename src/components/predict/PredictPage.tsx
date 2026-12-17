@@ -1187,7 +1187,7 @@ function CallLog({ rows, horizon, now }: { rows: HistoryRow[]; horizon: Horizon;
                         {move != null && <Delta v={move} />}
                       </span>
                     ) : (
-                      <span className="text-muted">{due > 0 ? `scores in ${fmtCountdown(due)}` : 'waiting to be scored'}</span>
+                      <span className="text-muted">{stub ? (due > 0 ? `outcome in ${fmtCountdown(due)}` : 'waiting for the price') : due > 0 ? `scores in ${fmtCountdown(due)}` : 'waiting to be scored'}</span>
                     )}
                   </td>
                   <td className="px-3 sm:px-4 py-2">{stub ? <span className="text-muted">not scored</span> : calledDir(r) === 0 ? <span className="text-muted">no direction</span> : r.outcome === 'flat' ? <span className="text-muted" title="The price didn't move, so there was no direction to be right about">flat · not scored</span> : r.hit == null ? <span className="text-muted">—</span> : <HitMark hit={r.hit} />}</td>
