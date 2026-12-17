@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { chanceOf, forecastHeadline, pickMarkLabels, stripScale, stripY, drawnHorizons, forecastSuffix, pastPlaceholderAt, isPlaceholderCall, PLACEHOLDER_TITLE, acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, segmentHorizon, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus } from './logic';
+import { beatsText, calFromScorecard, scorecardRow, trackStats, wilson, alwaysUpRate, calibrationBins, calibrationVerdict, inBandOf, rollingHitRate, scoredCalls, trackSummary, chanceOf, forecastHeadline, pickMarkLabels, stripScale, stripY, drawnHorizons, forecastSuffix, pastPlaceholderAt, isPlaceholderCall, PLACEHOLDER_TITLE, acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, segmentHorizon, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus } from './logic';
 import { fmtPrice, fmtPriceRange, priceParts } from './format';
 import { buildFixtures } from './fixtures';
-import type { BacktestHorizon, HistoryRow, Horizon, Prediction } from './types';
+import type { BacktestHorizon, HistoryRow, Horizon, Prediction, Scorecard, ScorecardHorizon } from './types';
 
 const iso = (s: number) => new Date(s * 1000).toISOString();
 
@@ -699,5 +699,121 @@ describe('stripScale / stripY', () => {
     expect(stripY(0, 0.01)).toBe(50);
     expect(stripY(0.01, 0.01)).toBe(0);
     expect(stripY(-0.02, 0.01)).toBe(100);
+  });
+});
+
+describe('track record helpers', () => {
+  const t0 = 1_800_000_000;
+  const row = (i: number, p_up: number, hit: boolean | null, extra: Partial<HistoryRow> = {}): HistoryRow => ({
+    made_at: iso(t0 + i * 3600 - 3600),
+    target_time: iso(t0 + i * 3600),
+    base_price: 1,
+    pred_price: 1,
+    band_lo: 0.98,
+    band_hi: 1.02,
+    p_up,
+    actual_price: hit == null ? null : 1.01,
+    hit,
+    ...extra,
+  });
+
+  it('scoredCalls drops unscored and placeholder rows and sorts oldest first', () => {
+    const s = scoredCalls([row(3, 0.6, true), row(1, 0.6, false), row(2, 0.6, null), row(4, 0.5, true, { is_stub: true }), row(5, 0.5, true, { fallback_reason: 'gbm_error' })]);
+    expect(s.map((r) => r.target_time)).toEqual([iso(t0 + 3600), iso(t0 + 3 * 3600)]);
+  });
+
+  it('inBandOf prefers the API flag, else checks the band either way round', () => {
+    expect(inBandOf({ in_band: false, actual_price: 1, band_lo: 0.9, band_hi: 1.1 })).toBe(false);
+    expect(inBandOf({ actual_price: 1, band_lo: 1.1, band_hi: 0.9 })).toBe(true);
+    expect(inBandOf({ actual_price: null, band_lo: 0.9, band_hi: 1.1 })).toBeNull();
+  });
+
+  it('rollingHitRate waits for minN and uses a trailing window', () => {
+    const rows = Array.from({ length: 6 }, (_, i) => row(i, 0.6, i % 2 === 0));
+    const r = rollingHitRate(rows, 4, 3);
+    expect(r.map((x) => x.n)).toEqual([3, 4, 4, 4]);
+    expect(r[0].rate).toBeCloseTo(2 / 3);
+    expect(r[1].rate).toBe(0.5);
+  });
+
+  it('alwaysUpRate counts rises from the base price', () => {
+    expect(alwaysUpRate([row(1, 0.6, true, { actual_price: 1.1 }), row(2, 0.6, true, { actual_price: 0.9 }), row(3, 0.6, true, { base_price: null })])).toEqual({ rate: 0.5, n: 2 });
+    expect(alwaysUpRate([row(1, 0.6, null)])).toBeNull();
+  });
+
+  it('calibrationBins buckets by the chance of the called direction', () => {
+    const bins = calibrationBins([row(1, 0.62, true), row(2, 0.38, false), row(3, 0.52, true), row(4, 0.9, true)]);
+    expect(bins.map((b) => [b.lo, b.n])).toEqual([[0.5, 1], [0.6, 2], [0.7, 1]]);
+    expect(bins[1].said).toBeCloseTo(0.62);
+    expect(bins[1].happened).toBe(0.5);
+  });
+
+  it('calibrationVerdict needs enough calls and reads the signed gap', () => {
+    expect(calibrationVerdict([{ lo: 0.6, hi: 0.65, n: 10, said: 0.6, happened: 0.6 }]).kind).toBe('few');
+    expect(calibrationVerdict([{ lo: 0.6, hi: 0.65, n: 40, said: 0.62, happened: 0.6 }]).kind).toBe('ok');
+    expect(calibrationVerdict([{ lo: 0.6, hi: 0.65, n: 40, said: 0.62, happened: 0.5 }]).kind).toBe('over');
+    expect(calibrationVerdict([{ lo: 0.6, hi: 0.65, n: 40, said: 0.55, happened: 0.7 }]).kind).toBe('under');
+  });
+
+  it('trackSummary combines hit rate, band and the always-up baseline', () => {
+    const s = trackSummary([row(1, 0.6, true, { actual_price: 1.01 }), row(2, 0.6, false, { actual_price: 1.05 }), row(3, 0.6, null)]);
+    expect(s).toEqual({ n: 2, hitRate: 0.5, inBand: 0.5, alwaysUp: 1 });
+    expect(trackSummary(null)).toEqual({ n: 0, hitRate: null, inBand: null, alwaysUp: null });
+  });
+});
+
+describe('scorecard adapter', () => {
+  const hz = (h: Horizon, extra: Partial<ScorecardHorizon> = {}): ScorecardHorizon => ({ horizon: h, n: 120, hit_rate: 0.56, ...extra });
+  it('scorecardRow reads arrays and horizon-keyed objects', () => {
+    expect(scorecardRow({ status: 'ok', horizons: [hz('1h'), hz('6h', { n: 7 })] }, '6h')?.n).toBe(7);
+    expect(scorecardRow({ status: 'ok', horizons: { '3h': { n: 3, hit_rate: 0.5 } as ScorecardHorizon } }, '3h')).toMatchObject({ horizon: '3h', n: 3 });
+    expect(scorecardRow(null, '1h')).toBeNull();
+  });
+  it('calFromScorecard folds P(up) bins into called-direction bins', () => {
+    const bins = calFromScorecard([
+      { n: 10, mean_p: 0.3, frac_up: 0.3, ci: [0.1, 0.6] },
+      { n: 0, mean_p: 0.55, frac_up: 0 },
+      { n: 20, mean_p: 0.62, frac_up: 0.6 },
+    ]);
+    expect(bins.map((b) => [b.n, +b.said.toFixed(2), +b.happened.toFixed(2)])).toEqual([[20, 0.62, 0.6], [10, 0.7, 0.7]]);
+    expect(bins[1].ci?.map((v) => +v.toFixed(2))).toEqual([0.4, 0.9]);
+  });
+  it('calFromScorecard merges mirrored bins into one confidence level', () => {
+    const bins = calFromScorecard([
+      { n: 30, mean_p: 0.43, frac_up: 0.4 },
+      { n: 10, mean_p: 0.57, frac_up: 0.7 },
+    ]);
+    expect(bins).toHaveLength(1);
+    expect(bins[0].n).toBe(40);
+    expect(+bins[0].said.toFixed(3)).toBe(0.57);
+    expect(+bins[0].happened.toFixed(3)).toBe(0.625);
+    expect(bins[0].ci).not.toBeNull();
+  });
+  it('trackStats prefers the scorecard, else computes from history', () => {
+    const sc: Scorecard = { status: 'ok', horizons: [hz('1h', { hit_rate_ci: [0.5, 0.62], baselines: { naive: { hit_rate: 0.51 }, momentum: { hit_rate: 0.49 } }, rolling: [{ t: 20, n: 48, hit_rate: 0.5 }, { t: 10, n: 48, hit_rate: 0.6 }] })] };
+    const t = trackStats(sc, '1h', []);
+    expect(t.source).toBe('scorecard');
+    expect(t.baselines.map((b) => b.key)).toEqual(['naive', 'momentum']);
+    expect(t.rolling.map((p) => p.t)).toEqual([10, 20]);
+    expect(trackStats(sc, '3h', []).source).toBe('history');
+    expect(trackStats({ ...sc, status: 'pending' }, '1h', []).source).toBe('history');
+  });
+  it('beatsText respects the margin of error', () => {
+    expect(beatsText({ hitRate: 0.48, hitCi: null, baselines: [] })).toMatch(/does not beat a coin flip/);
+    expect(beatsText({ hitRate: 0.56, hitCi: [0.49, 0.62], baselines: [{ key: 'naive', label: 'naive', rate: 0.51 }] })).toMatch(/within the margin of error/);
+    expect(beatsText({ hitRate: 0.6, hitCi: [0.55, 0.65], baselines: [{ key: 'naive', label: 'naive', rate: 0.51 }] })).toMatch(/beyond the margin of error/);
+    expect(beatsText({ hitRate: 0.55, hitCi: null, baselines: [{ key: 'always_up', label: 'always up', rate: 0.58 }] })).toMatch(/does not beat the always up baseline \(58%\)/);
+  });
+  it('calibrationVerdict treats a gap inside every margin of error as about right', () => {
+    const bins = [{ lo: 0.5, hi: 0.6, n: 60, said: 0.56, happened: 0.64, ci: [0.5, 0.75] as [number, number] }];
+    expect(calibrationVerdict(bins).kind).toBe('ok');
+    expect(calibrationVerdict([{ ...bins[0], ci: [0.6, 0.7] }]).kind).toBe('under');
+    expect(calibrationVerdict([{ ...bins[0], ci: null }]).kind).toBe('under');
+  });
+  it('wilson brackets the rate', () => {
+    const [lo, hi] = wilson(56, 100)!;
+    expect(lo).toBeGreaterThan(0.45);
+    expect(hi).toBeLessThan(0.66);
+    expect(wilson(0, 0)).toBeNull();
   });
 });

@@ -156,3 +156,69 @@ export interface Bar {
   n?: number;
   closed?: boolean;
 }
+
+// ── Live scorecard (GET /scorecard?days=30&window=48) ───────────────────────
+// The live forward-test track record, scored server-side. backtest.json stays the source
+// for held-out numbers. Fields beyond the core few are optional so an older or partial
+// payload still renders (the page falls back to computing from /history).
+
+export interface ScorecardBaseline {
+  hit_rate?: number | null;
+  brier?: number | null;
+  log_loss?: number | null;
+}
+
+export interface ScorecardRollingPoint {
+  /** ISO time or unix seconds */
+  t: string | number;
+  n: number;
+  hit_rate: number | null;
+  n_independent?: number | null;
+}
+
+export interface ScorecardCalBin {
+  n: number;
+  /** mean stated P(up) in the bin */
+  mean_p: number;
+  /** share of those calls where the price went up */
+  frac_up: number;
+  /** [lo, hi] interval on frac_up */
+  ci?: [number, number] | null;
+  n_independent?: number | null;
+}
+
+export interface ScorecardHorizon {
+  horizon: Horizon;
+  n: number;
+  n_flat?: number | null;
+  n_primary?: number | null;
+  n_fallback?: number | null;
+  n_independent?: number | null;
+  hit_rate: number | null;
+  /** Wilson interval on hit_rate */
+  hit_rate_ci?: [number, number] | null;
+  band_coverage?: number | null;
+  /** the band's nominal coverage (0.8) */
+  band_nominal?: number | null;
+  brier?: number | null;
+  log_loss?: number | null;
+  baselines?: { naive?: ScorecardBaseline | null; momentum?: ScorecardBaseline | null } | null;
+  /** skill vs each baseline (e.g. Brier skill), >0 = better than the baseline */
+  skill?: { naive?: number | null; momentum?: number | null } | null;
+  rolling?: ScorecardRollingPoint[] | null;
+  calibration?: ScorecardCalBin[] | null;
+}
+
+export type ScorecardStatus = 'pending' | 'warming_up' | 'ok' | (string & {});
+
+export interface Scorecard {
+  status: ScorecardStatus;
+  generated_at?: string | null;
+  days?: number | null;
+  window?: number | null;
+  model_version?: string | null;
+  versions?: unknown;
+  definitions?: Record<string, string> | null;
+  /** array, or keyed by horizon */
+  horizons: ScorecardHorizon[] | Partial<Record<Horizon, ScorecardHorizon>>;
+}

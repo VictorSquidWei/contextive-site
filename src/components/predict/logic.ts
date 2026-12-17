@@ -1,7 +1,7 @@
 // Pure helpers for /predict, kept free of React and the chart library so they can be
 // unit-tested (see logic.test.ts).
 
-import { HORIZON_HOURS, type BacktestHorizon, type HistoryRow, type Horizon, type Prediction } from './types';
+import { HORIZON_HOURS, type BacktestHorizon, type HistoryRow, type Horizon, type Prediction, type Scorecard, type ScorecardCalBin, type ScorecardHorizon, type ScorecardStatus } from './types';
 import { fmtCountdown, toSec } from './format';
 
 export const STEP = 1800; // 30m grid, seconds
@@ -545,3 +545,234 @@ export function stripScale(calls: { lo: number | null; hi: number | null; mid: n
 
 /** Position on a symmetric scale [-max, +max] as a percent from the top (0 = +max). */
 export const stripY = (v: number, max: number) => Math.max(0, Math.min(100, 50 - (v / max) * 50));
+
+// ── Track record ─────────────────────────────────────────────────────────────
+type Scorable = Provenance & {
+  target_time: string;
+  p_up: number;
+  hit: boolean | null;
+  actual_price: number | null;
+  base_price?: number | null;
+  band_lo: number;
+  band_hi: number;
+  in_band?: boolean | null;
+};
+
+/** Whether the outcome landed inside the call's band (the API's flag, else computed). */
+export function inBandOf(r: Pick<Scorable, 'in_band' | 'actual_price' | 'band_lo' | 'band_hi'>): boolean | null {
+  if (r.in_band != null) return r.in_band;
+  if (r.actual_price == null || !Number.isFinite(r.actual_price)) return null;
+  const lo = Math.min(r.band_lo, r.band_hi);
+  const hi = Math.max(r.band_lo, r.band_hi);
+  return r.actual_price >= lo && r.actual_price <= hi;
+}
+
+/** Calls that count toward accuracy: scored (hit known) and made by a model, not a
+ *  placeholder. Oldest first. */
+export function scoredCalls<T extends Scorable>(rows: T[] | null | undefined): T[] {
+  return (rows ?? [])
+    .filter((r) => r.hit != null && !isPlaceholderCall(r, null))
+    .sort((a, b) => Date.parse(a.target_time) - Date.parse(b.target_time));
+}
+
+/** Hit rate over the last `window` scored calls at each call, once at least `minN` exist. */
+export function rollingHitRate(rows: Scorable[], window = 20, minN = 10): { t: number; rate: number; n: number }[] {
+  const s = scoredCalls(rows);
+  const out: { t: number; rate: number; n: number }[] = [];
+  for (let i = 0; i < s.length; i++) {
+    const from = Math.max(0, i - window + 1);
+    const n = i - from + 1;
+    if (n < minN) continue;
+    let hits = 0;
+    for (let j = from; j <= i; j++) if (s[j].hit) hits++;
+    out.push({ t: toSec(s[i].target_time), rate: hits / n, n });
+  }
+  return out;
+}
+
+/** "Always up" baseline: the share of scored calls whose price rose from the call's base
+ *  price. Null when no row carries both prices. */
+export function alwaysUpRate(rows: Scorable[]): { rate: number; n: number } | null {
+  const s = scoredCalls(rows).filter((r) => r.base_price != null && r.actual_price != null && Number.isFinite(r.base_price) && Number.isFinite(r.actual_price));
+  if (!s.length) return null;
+  return { rate: s.filter((r) => (r.actual_price as number) > (r.base_price as number)).length / s.length, n: s.length };
+}
+
+export interface CalBin {
+  lo: number;
+  hi: number;
+  n: number;
+  /** mean stated chance of the called direction */
+  said: number;
+  /** share that hit */
+  happened: number;
+  /** interval on `happened`, when the server supplies one */
+  ci?: [number, number] | null;
+}
+
+/** Calibration buckets by the chance the model gave its called direction (max(p, 1−p)):
+ *  "of the calls it gave ~60%, how many hit?". Empty buckets are dropped. */
+export function calibrationBins(rows: Scorable[], edges = [0.5, 0.55, 0.6, 0.65, 0.7]): CalBin[] {
+  const s = scoredCalls(rows).filter((r) => Number.isFinite(r.p_up));
+  const bins = edges.map((lo, i) => ({ lo, hi: edges[i + 1] ?? 1, n: 0, saidSum: 0, hits: 0 }));
+  for (const r of s) {
+    const c = Math.max(r.p_up, 1 - r.p_up);
+    let k = bins.length - 1;
+    while (k > 0 && c < bins[k].lo) k--;
+    const b = bins[k];
+    b.n++;
+    b.saidSum += c;
+    if (r.hit) b.hits++;
+  }
+  return bins.filter((b) => b.n).map((b) => ({ lo: b.lo, hi: b.hi, n: b.n, said: b.saidSum / b.n, happened: b.hits / b.n }));
+}
+
+/** Fewest scored calls before calibration gets a verdict. */
+export const MIN_CAL_N = 30;
+
+/** Plain reading of calibration: how far, on average, "happened" sits from "said". */
+export function calibrationVerdict(bins: CalBin[], tol = 0.03): { kind: 'few' | 'ok' | 'over' | 'under'; text: string; gap: number | null } {
+  const n = bins.reduce((a, b) => a + b.n, 0);
+  if (n < MIN_CAL_N) return { kind: 'few', text: `Too few scored calls to judge yet (${n} of ${MIN_CAL_N})`, gap: null };
+  const gap = bins.reduce((a, b) => a + (b.happened - b.said) * b.n, 0) / n;
+  if (Math.abs(gap) <= tol) return { kind: 'ok', text: 'Its chances have been about right', gap };
+  // With a margin of error on every group, a gap that every interval still covers isn't a finding.
+  if (bins.every((b) => b.ci) && bins.every((b) => b.ci![0] <= b.said && b.said <= b.ci![1]))
+    return { kind: 'ok', text: 'About right, within the margin of error so far', gap };
+  return gap < 0
+    ? { kind: 'over', text: 'Overconfident: its calls hit less often than it said', gap }
+    : { kind: 'under', text: 'Underconfident: its calls hit more often than it said', gap };
+}
+
+/** One horizon's forward-test summary: hit rate, inside-band rate and the live baselines. */
+export function trackSummary(rows: Scorable[] | null | undefined): { n: number; hitRate: number | null; inBand: number | null; alwaysUp: number | null } {
+  const s = scoredCalls(rows ?? []);
+  const band = s.map(inBandOf).filter((v): v is boolean => v != null);
+  return {
+    n: s.length,
+    hitRate: s.length ? s.filter((r) => r.hit).length / s.length : null,
+    inBand: band.length ? band.filter(Boolean).length / band.length : null,
+    alwaysUp: alwaysUpRate(rows ?? [])?.rate ?? null,
+  };
+}
+
+// ── Live scorecard adapter ───────────────────────────────────────────────────
+/** One horizon's scorecard row, whether the payload lists horizons or keys them. */
+export function scorecardRow(sc: Scorecard | null | undefined, h: Horizon): ScorecardHorizon | null {
+  if (!sc || !sc.horizons) return null;
+  const hs = sc.horizons;
+  if (Array.isArray(hs)) return hs.find((r) => r && r.horizon === h) ?? null;
+  const r = (hs as Partial<Record<Horizon, ScorecardHorizon>>)[h];
+  return r ? { ...r, horizon: h } : null;
+}
+
+/** Scorecard calibration bins (P(up) space) folded into "chance of the called direction"
+ *  space, so they read like the client-side bins: a bin of 40% P(up) calls is a bin of 60%
+ *  "down" calls, and its hit rate is the share that did not go up. */
+export function calFromScorecard(bins: ScorecardCalBin[] | null | undefined): CalBin[] {
+  // Fold each P(up) bin into the called direction (P(up) 0.4 is a 60% "down" call), then
+  // merge the mirrored pair (0.4–0.5 with 0.5–0.6, …) so each confidence level shows once.
+  const groups = new Map<number, CalBin[]>();
+  for (const b of bins ?? []) {
+    if (!b || !(b.n > 0) || !Number.isFinite(b.mean_p) || !Number.isFinite(b.frac_up)) continue;
+    const up = b.mean_p >= 0.5;
+    const said = up ? b.mean_p : 1 - b.mean_p;
+    const ci = b.ci && b.ci.length === 2 ? ((up ? [b.ci[0], b.ci[1]] : [1 - b.ci[1], 1 - b.ci[0]]) as [number, number]) : null;
+    const k = Math.min(4, Math.max(0, Math.floor((said - 0.5) * 10 + 1e-9)));
+    const g = groups.get(k) ?? [];
+    g.push({ lo: 0.5 + k / 10, hi: 0.6 + k / 10, n: b.n, said, happened: up ? b.frac_up : 1 - b.frac_up, ci });
+    groups.set(k, g);
+  }
+  return [...groups.values()]
+    .map((g): CalBin => {
+      if (g.length === 1) return g[0];
+      const n = g.reduce((a, x) => a + x.n, 0);
+      const said = g.reduce((a, x) => a + x.said * x.n, 0) / n;
+      const happened = g.reduce((a, x) => a + x.happened * x.n, 0) / n;
+      return { lo: g[0].lo, hi: g[0].hi, n, said, happened, ci: wilson(Math.round(happened * n), n) };
+    })
+    .sort((a, b) => a.said - b.said);
+}
+
+export interface TrackStats {
+  source: 'scorecard' | 'history';
+  status: ScorecardStatus | null;
+  n: number;
+  nIndependent: number | null;
+  nFallback: number | null;
+  hitRate: number | null;
+  hitCi: [number, number] | null;
+  inBand: number | null;
+  bandNominal: number | null;
+  /** live baselines to beat, as hit rates */
+  baselines: { key: string; label: string; rate: number }[];
+  rolling: { t: number; rate: number; n: number }[];
+  bins: CalBin[];
+}
+
+/** The live track record for one horizon: the server scorecard when it has this horizon,
+ *  otherwise computed in the browser from the /history rows (placeholders excluded). */
+export function trackStats(sc: Scorecard | null | undefined, h: Horizon, rows: HistoryRow[] | null | undefined): TrackStats {
+  const r = sc && sc.status !== 'pending' ? scorecardRow(sc, h) : null;
+  if (r) {
+    const baselines: TrackStats['baselines'] = [];
+    const nv = r.baselines?.naive?.hit_rate;
+    const mo = r.baselines?.momentum?.hit_rate;
+    if (nv != null && Number.isFinite(nv)) baselines.push({ key: 'naive', label: 'naive', rate: nv });
+    if (mo != null && Number.isFinite(mo)) baselines.push({ key: 'momentum', label: 'momentum', rate: mo });
+    return {
+      source: 'scorecard',
+      status: sc?.status ?? null,
+      n: r.n ?? 0,
+      nIndependent: r.n_independent ?? null,
+      nFallback: r.n_fallback ?? null,
+      hitRate: r.hit_rate ?? null,
+      hitCi: r.hit_rate_ci && r.hit_rate_ci.length === 2 ? r.hit_rate_ci : null,
+      inBand: r.band_coverage ?? null,
+      bandNominal: r.band_nominal ?? null,
+      baselines,
+      rolling: (r.rolling ?? [])
+        .filter((p) => p && p.hit_rate != null && Number.isFinite(p.hit_rate))
+        .map((p) => ({ t: toSec(p.t), rate: p.hit_rate as number, n: p.n }))
+        .sort((a, b) => a.t - b.t),
+      bins: calFromScorecard(r.calibration),
+    };
+  }
+  const s = trackSummary(rows);
+  return {
+    source: 'history',
+    status: null,
+    n: s.n,
+    nIndependent: null,
+    nFallback: null,
+    hitRate: s.hitRate,
+    hitCi: null,
+    inBand: s.inBand,
+    bandNominal: null,
+    baselines: s.alwaysUp != null ? [{ key: 'always_up', label: 'always up', rate: s.alwaysUp }] : [],
+    rolling: rollingHitRate(rows ?? []),
+    bins: calibrationBins(rows ?? []),
+  };
+}
+
+/** Plain reading of a hit rate against a coin flip and every live baseline. */
+export function beatsText(t: Pick<TrackStats, 'hitRate' | 'hitCi' | 'baselines'>): string | null {
+  if (t.hitRate == null) return null;
+  const bars = [{ label: 'a coin flip', rate: 0.5 }, ...t.baselines.map((b) => ({ label: `the ${b.label} baseline`, rate: b.rate }))];
+  const top = bars.reduce((a, b) => (b.rate > a.rate ? b : a));
+  const pct = (v: number) => `${Math.round(v * 100)}%`;
+  if (t.hitRate <= top.rate) return `That does not beat ${top.label} (${pct(top.rate)}) so far.`;
+  // With an interval: only "clearly" ahead when the whole interval clears the bar.
+  if (t.hitCi && t.hitCi[0] <= top.rate) return `Ahead of ${top.label} (${pct(top.rate)}), but within the margin of error so far.`;
+  return `That beats ${bars.length > 1 ? 'a coin flip and every live baseline' : 'a coin flip'} so far${t.hitCi ? ', beyond the margin of error' : ''}.`;
+}
+
+/** Wilson score interval for k hits in n (95% by default). */
+export function wilson(k: number, n: number, z = 1.96): [number, number] | null {
+  if (!(n > 0)) return null;
+  const p = k / n;
+  const d = 1 + (z * z) / n;
+  const c = (p + (z * z) / (2 * n)) / d;
+  const h = (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / d;
+  return [Math.max(0, c - h), Math.min(1, c + h)];
+}
