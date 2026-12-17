@@ -17,7 +17,10 @@ import {
   type Post,
   type PostsResponse,
   type Prediction,
+  type Scorecard,
+  type ScorecardHorizon,
 } from './types';
+import { inBandOf, rollingHitRate, scoredCalls, wilson } from './logic';
 
 const BASE_PRICE = 0.0000035;
 const STEP = 1800; // 30m in seconds
@@ -49,6 +52,7 @@ export interface Fixtures {
   posts: PostsResponse;
   news: NewsItem[];
   backtest: Backtest;
+  scorecard: Scorecard;
 }
 
 export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stub?: boolean; fallback?: boolean; gbmError?: boolean } = {}): Fixtures {
@@ -145,6 +149,8 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stu
         model: 'sample',
         is_stub: stub,
         hit: actual == null ? null : callUp === actual > p0,
+        // backup preview: the last 12h of calls came from the price-only backup model
+        ...(fb && !gbm && m > lastT - 12 * 3600 ? { model_status: 'fallback', model_version: FB.model_version, fallback_reason: FB.fallback_reason } : {}),
       });
     }
     history[h] = rows;
@@ -274,6 +280,54 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stu
     horizons: [...rowsFor('gbm_2026', '2026-01-01', GBM), ...rowsFor('llm_post_release', '2026-11-06', LLM)],
   };
 
+  // Live scorecard in the API's shape, scored from the sample history above. The naive and
+  // momentum baselines are drawn near 50%: sample values, not measurements.
+  const scorecard: Scorecard = {
+    status: stub || gbm ? 'warming_up' : 'ok',
+    generated_at: iso(nowS - 300),
+    days: 7,
+    window: 48,
+    model_version: stub ? 'stub' : fb && !gbm ? 'sample-gbm' : 'sample',
+    definitions: {
+      hit_rate: 'Share of scored calls whose direction matched the move from the base price.',
+      naive: 'Always calls the direction of the long-run drift.',
+      momentum: 'Calls the direction of the last completed move.',
+    },
+    horizons: HORIZONS.map((h): ScorecardHorizon => {
+      const rows = scoredCalls(history[h]);
+      const step = HORIZON_HOURS[h] <= 1 ? 2 : HORIZON_HOURS[h];
+      const k = rows.filter((x) => x.hit).length;
+      // Overlapping calls aren't independent: one per horizon length, and the margin of
+      // error is computed on that count, not on every hourly call.
+      const nInd = Math.floor(rows.length / step);
+      const nFb = rows.filter((x) => x.model_status === 'fallback').length;
+      const band = rows.map(inBandOf).filter((v): v is boolean => v != null);
+      const cal = Array.from({ length: 10 }, (_, i) => {
+        const inBin = rows.filter((x) => Math.min(9, Math.floor(x.p_up * 10)) === i);
+        const up = inBin.filter((x) => (x.actual_price ?? 0) > (x.base_price ?? Infinity)).length;
+        return { n: inBin.length, mean_p: inBin.length ? inBin.reduce((a, x) => a + x.p_up, 0) / inBin.length : (i + 0.5) / 10, frac_up: inBin.length ? up / inBin.length : 0, ci: wilson(Math.round((up / Math.max(1, inBin.length)) * Math.floor(inBin.length / step)), Math.floor(inBin.length / step)), n_independent: Math.floor(inBin.length / step) };
+      });
+      return {
+        horizon: h,
+        n: rows.length,
+        n_flat: 0,
+        n_primary: rows.length - nFb,
+        n_fallback: nFb,
+        n_independent: nInd,
+        hit_rate: rows.length ? k / rows.length : null,
+        hit_rate_ci: rows.length ? wilson(Math.round((k / rows.length) * nInd), nInd) : null,
+        band_coverage: band.length ? band.filter(Boolean).length / band.length : null,
+        band_nominal: 0.8,
+        brier: rows.length ? 0.25 - 0.01 * r() : null,
+        log_loss: rows.length ? 0.693 - 0.02 * r() : null,
+        baselines: { naive: { hit_rate: 0.49 + 0.03 * r(), brier: 0.25 }, momentum: { hit_rate: 0.48 + 0.04 * r(), brier: 0.251 } },
+        skill: { naive: 0.01 * r(), momentum: 0.01 * r() },
+        rolling: rollingHitRate(rows, 48, 12).map((x) => ({ t: iso(x.t), n: x.n, hit_rate: x.rate, n_independent: Math.floor(x.n / step) })),
+        calibration: cal,
+      };
+    }),
+  };
+
   // The bars endpoint serves 72h; the extra days only feed the sample history.
   return {
     live,
@@ -282,5 +336,6 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stu
     posts: { feed_status: opts.xPaused ? 'paused, X credit exhausted' : 'ok', items: opts.xPaused ? posts.slice(4) : posts },
     news,
     backtest,
+    scorecard,
   };
 }
