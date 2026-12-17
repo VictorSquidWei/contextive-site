@@ -14,7 +14,7 @@ import { mockFallback, mockForced, mockGbmError, mockStub, mockXPaused } from '.
 import { usePredictData, type PredictData } from './usePredictData';
 import { useLivePrice, useNow, usePrefersReducedMotion, type LiveTick } from './useLivePrice';
 import { MainChart, TrackRecordChart } from './charts';
-import { calledDir, rollingScale, type TrackStats, topBaseline, beatsText, calibrationVerdict, inBandOf, MIN_CAL_N, trackStats, type CalBin, bestHorizon, callLean, callSummary, chanceOf, forecastHeadline, stripScale, stripY, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout } from './logic';
+import { calledDir, rollingScale, type TrackStats, topBaseline, beatsText, calibrationVerdict, inBandOf, MIN_CAL_N, trackStats, type CalBin, bestHorizon, callLean, callSummary, chanceOf, forecastHeadline, stripScale, stripY, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout, qualityVerdict, typicalMissText, brierText, type QualityKind } from './logic';
 import { fmtAgo, fmtClock, fmtCountdown, fmtDay, fmtNum, fmtPct, fmtPriceRange, fmtRate, priceParts } from './format';
 import {
   HORIZONS,
@@ -1485,13 +1485,30 @@ function WindowToggle({ windows, value, onChange }: { windows: Backtest['windows
 
 const fmtAuc = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? '—' : v.toFixed(3));
 
-function Accuracy({
+const VERDICT_TONE: Record<QualityKind, string> = {
+  beats: 'bg-ink text-paper',
+  mixed: 'border border-ink/50 text-ink',
+  none: 'border border-ink/25 text-muted',
+  few: 'border border-dashed border-ink/40 text-muted',
+  unknown: 'border border-dashed border-ink/25 text-muted',
+};
+
+function VerdictChip({ kind, children }: { kind: QualityKind; children: ReactNode }) {
+  return <span className={`small-caps text-[9px] tracking-[0.12em] px-1.5 py-0.5 whitespace-nowrap ${VERDICT_TONE[kind]}`}>{children}</span>;
+}
+
+/** "How good is this": the held-out backtest (backtest.json) in plain words. The live
+ *  track record is the section above; this is the larger, untouched test set. */
+function ModelQuality({
   d,
   rows,
   best,
   win,
   setWin,
   sample,
+  horizon,
+  setHorizon,
+  callNote,
 }: {
   d: PredictData;
   rows: BacktestHorizon[];
@@ -1499,113 +1516,209 @@ function Accuracy({
   win: string | null;
   setWin: (id: string) => void;
   sample: boolean;
+  horizon: Horizon;
+  setHorizon: (h: Horizon) => void;
+  /** set when the calls showing now are placeholder or backup, not the tested model */
+  callNote: string | null;
 }) {
   const bt = d.backtest;
   const windows = bt?.windows ?? [];
   const w = windows.find((x) => x.id === win) ?? null;
-  const aucs = rows.flatMap((r) => [r.model_auc, r.price_only_auc, r.naive_auc]).filter((v): v is number => v != null);
-  const lo = Math.min(0.48, ...aucs.map((v) => v - 0.01));
-  const hi = Math.max(0.58, ...aucs.map((v) => v + 0.01));
-  const width = (v: number | null) => (v == null ? '0%' : `${Math.max(0, Math.min(1, (v - lo) / (hi - lo))) * 100}%`);
+  const r = rows.find((x) => x.horizon === horizon) ?? null;
+  const v = qualityVerdict(r);
+  const aucs = rows.flatMap((x) => [x.model_auc, x.price_only_auc, x.naive_auc]).filter((x): x is number => x != null && Number.isFinite(x));
+  const lo = Math.min(0.48, ...aucs.map((x) => x - 0.01));
+  const hi = Math.max(0.58, ...aucs.map((x) => x + 0.01));
+  const X = (x: number) => `${Math.max(0, Math.min(1, (x - lo) / (hi - lo))) * 100}%`;
   const start = w?.start ?? rows[0]?.test_start;
   const end = w?.end ?? rows[0]?.test_end;
-  const BARS: [string, (r: BacktestHorizon) => number | null, string][] = [
-    ['Model', (r) => r.model_auc, 'bg-ink'],
-    ['Price only', (r) => r.price_only_auc, 'bg-ink/45'],
-    ['Naive', (r) => r.naive_auc, 'border border-ink/60'],
-  ];
+  const beatsCount = rows.filter((x) => qualityVerdict(x).kind === 'beats').length;
+  const lead = !rows.length
+    ? null
+    : beatsCount === 0
+      ? 'On the held-out test, no horizon clearly beats the simple baselines yet.'
+      : `On the held-out test, the model beats both simple baselines at ${beatsCount} of ${rows.length} horizons, by small margins.`;
+  const miss = typicalMissText(r?.mae_pct, r?.naive_mae_pct);
+  const brier = brierText(r?.brier_skill);
 
   return (
     <section className={`${PANEL} lg:col-span-12 min-w-0`} aria-labelledby="pd-acc">
-      <PanelHead title="Accuracy by horizon · held-out test" sample={sample} right={<WindowToggle windows={windows} value={win} onChange={setWin} />} />
-      <h2 id="pd-acc" className="sr-only">Backtest by horizon: model versus price-only and naive baselines</h2>
+      <PanelHead title="How good is this · held-out test" sample={sample} right={<WindowToggle windows={windows} value={win} onChange={setWin} />} />
       {!rows.length ? (
         <div className="p-4">
+          <h2 id="pd-acc" className="sr-only">How good is this model</h2>
           <Pending>{d.backtestPending ? 'Backtest not published yet' : d.failed.backtest ? 'Backtest unavailable · retrying' : d.backtest ? 'No results for this test window' : 'Loading backtest'}</Pending>
         </div>
       ) : (
         <>
-          <div className="px-4 pt-3 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[10px] text-muted">
-            {BARS.map(([k, , cls]) => (
-              <span key={k} className="inline-flex items-center gap-1.5"><span aria-hidden className={`w-3 h-2 ${cls}`} />{k}</span>
-            ))}
-            <span className="ml-auto">AUC · 0.5 = coin flip</span>
+          <div className="px-3 sm:px-4 pt-4 pb-3">
+            <h2 id="pd-acc" className="font-display font-bold text-[20px] sm:text-[24px] leading-tight text-ink text-balance max-w-[48ch]">{lead}</h2>
+            <p className="mt-1 text-[13px] text-muted max-w-[72ch]">
+              Calls it never saw while it was built{start && end ? `, ${fmtDay(start)} – ${fmtDay(end)}` : ''}{w ? ` (${w.label})` : ''}. A small edge is normal for short-term price moves and does not mean it will make money.
+            </p>
+            {callNote && (
+              <p role="note" className="mt-2 text-[12px] text-ink border-l-2 border-ink/40 pl-2 max-w-[72ch]">{callNote}</p>
+            )}
           </div>
-          <ul className="px-4 py-3 space-y-3">
-            {rows.map((r) => (
-              <li key={r.horizon} className="grid grid-cols-[36px_1fr_auto] items-center gap-3">
-                <span className="font-display font-bold text-[14px] text-ink">{r.horizon}</span>
-                <div className="space-y-[3px]" aria-hidden>
-                  {BARS.map(([k, get, cls]) => (
-                    <div key={k} className="h-2 bg-ink/[0.06] relative">
-                      <div className={`absolute inset-y-0 left-0 ${cls}`} style={{ width: width(get(r)) }} />
-                    </div>
-                  ))}
-                </div>
-                <div className="font-mono text-[10px] tabular-nums text-right leading-[1.25] w-[84px]">
-                  <div className="text-ink">
-                    {best === r.horizon && <span className="small-caps text-[8px] tracking-[0.14em] px-1 mr-1 bg-ink text-paper align-middle">Best</span>}
-                    {fmtAuc(r.model_auc)}
+          <div className="grid lg:grid-cols-12 border-t border-ink/10">
+            {/* Every horizon at a glance: model vs the two baselines on one scale. */}
+            <div className="lg:col-span-7 min-w-0 lg:border-r border-ink/10">
+              <div className="px-3 sm:px-4 pt-3 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[10px] text-muted">
+                <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-2.5 h-2.5 rounded-full bg-ink" />Model</span>
+                <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-2.5 h-2.5 rounded-full border border-ink/70" />Price only</span>
+                <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-0.5 h-3 bg-ink/50" />Naive</span>
+                <span className="sm:ml-auto">Skill score (AUC) · 0.50 = coin flip</span>
+              </div>
+              <ul className="py-2">
+                {rows.map((x) => {
+                  const xv = qualityVerdict(x);
+                  const on = x.horizon === horizon;
+                  return (
+                    <li key={x.horizon}>
+                      <button
+                        type="button"
+                        onClick={() => setHorizon(x.horizon)}
+                        aria-pressed={on}
+                        aria-label={`${x.horizon}: ${xv.short}. Model AUC ${fmtAuc(x.model_auc)}, price-only ${fmtAuc(x.price_only_auc)}, naive ${fmtAuc(x.naive_auc)}`}
+                        className={`w-full grid grid-cols-[40px_minmax(0,1fr)] sm:grid-cols-[44px_minmax(0,1fr)_172px] xl:grid-cols-[44px_minmax(0,1fr)_200px] items-center gap-3 px-3 sm:px-4 py-2 text-left transition-colors duration-200 ${on ? 'bg-ink/[0.07]' : 'hover:bg-ink/[0.035]'}`}
+                      >
+                        <span className={`font-display font-bold text-[14px] ${on ? 'text-ink underline underline-offset-4' : 'text-ink'}`}>{x.horizon}</span>
+                        <span className="relative h-5 block" aria-hidden>
+                          <span className="absolute inset-x-0 top-1/2 border-t border-ink/15" />
+                          <span className="absolute top-0 bottom-0 border-l border-dashed border-ink/30" style={{ left: X(0.5) }} />
+                          {x.naive_auc != null && <span className="absolute top-1 bottom-1 w-0.5 -ml-px bg-ink/50" style={{ left: X(x.naive_auc) }} />}
+                          {x.price_only_auc != null && <span className="absolute top-1/2 w-2.5 h-2.5 -ml-[5px] -mt-[5px] rounded-full border border-ink/70 bg-canvas" style={{ left: X(x.price_only_auc) }} />}
+                          {x.model_auc != null && <span className="absolute top-1/2 w-3 h-3 -ml-1.5 -mt-1.5 rounded-full bg-ink" style={{ left: X(x.model_auc) }} />}
+                        </span>
+                        <span className="col-start-2 sm:col-start-auto flex items-center justify-start sm:justify-end gap-1.5 -mt-1 sm:mt-0">
+                          {best === x.horizon && <BestTag />}
+                          <VerdictChip kind={xv.kind}>{xv.short}</VerdictChip>
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+              <div className="grid grid-cols-[40px_minmax(0,1fr)] sm:grid-cols-[44px_minmax(0,1fr)_172px] xl:grid-cols-[44px_minmax(0,1fr)_200px] gap-3 px-3 sm:px-4 pb-3 font-mono text-[9px] text-muted tabular-nums" aria-hidden>
+                <span />
+                <span className="relative h-3 block">
+                  {/* lo sits just left of the coin-flip line, so only 0.50 and the top are labelled */}
+                  <span className="absolute -translate-x-1/2 whitespace-nowrap" style={{ left: X(0.5) }}>0.50</span>
+                  <span className="absolute right-0">{hi.toFixed(2)}</span>
+                </span>
+                <span className="hidden sm:block" />
+              </div>
+            </div>
+            {/* The selected horizon in plain words. */}
+            <div className="lg:col-span-5 min-w-0 px-3 sm:px-4 py-3 border-t lg:border-t-0 border-ink/10" aria-live="polite">
+              <div className="flex items-center gap-2">
+                <h3 className="font-display font-bold text-[16px] text-ink">{horizon} calls</h3>
+                <VerdictChip kind={v.kind}>{v.short}</VerdictChip>
+              </div>
+              <p className="mt-1.5 text-[13px] text-ink leading-snug">{v.text}</p>
+              {r && (
+                <dl className="mt-3 divide-y divide-ink/10 text-[13px] leading-snug">
+                  <div className="py-2">
+                    <dt className="small-caps text-[9px] tracking-[0.16em] text-muted">Direction</dt>
+                    <dd className="mt-0.5 text-ink">
+                      Right {fmtRate(r.model_acc, 1)} of the time
+                      <span className="text-muted">{r.price_only_acc != null ? `, price-only ${fmtRate(r.price_only_acc, 1)}` : ''}{r.naive_acc != null ? `, naive ${fmtRate(r.naive_acc, 1)}` : ''}.</span>
+                    </dd>
                   </div>
-                  <div className="text-muted">{fmtAuc(r.price_only_auc)}</div>
-                  <div className="text-muted">{fmtAuc(r.naive_auc)}</div>
-                  <span className="sr-only">
-                    {r.horizon}: model AUC {fmtAuc(r.model_auc)}, price-only {fmtAuc(r.price_only_auc)}, naive {fmtAuc(r.naive_auc)}
-                  </span>
-                </div>
-              </li>
-            ))}
-          </ul>
-          <div className="sm:hidden px-4 pt-2 border-t border-ink/10 small-caps text-[9px] tracking-[0.18em] text-muted" aria-hidden>
-            Swipe for more columns →
+                  {r.band_coverage != null && (
+                    <div className="py-2">
+                      <dt className="small-caps text-[9px] tracking-[0.16em] text-muted">Likely range</dt>
+                      <dd className="mt-0.5 text-ink">
+                        Held the outcome {fmtRate(r.band_coverage, 0)} of the time <span className="text-muted">(it aims for about 80%).</span>
+                      </dd>
+                    </div>
+                  )}
+                  {miss && (
+                    <div className="py-2">
+                      <dt className="small-caps text-[9px] tracking-[0.16em] text-muted">Typical miss</dt>
+                      <dd className="mt-0.5 text-ink">{miss}</dd>
+                    </div>
+                  )}
+                  {brier && (
+                    <div className="py-2">
+                      <dt className="small-caps text-[9px] tracking-[0.16em] text-muted">Its chances</dt>
+                      <dd className="mt-0.5 text-ink">{brier}</dd>
+                    </div>
+                  )}
+                  <div className="py-2">
+                    <dt className="small-caps text-[9px] tracking-[0.16em] text-muted">Sample</dt>
+                    <dd className="mt-0.5 text-ink">
+                      {fmtNum(r.test_n)} test calls, {r.n_eff != null ? `${fmtNum(r.n_eff)} independent` : 'independent count unknown'}
+                      <span className="text-muted"> (needs {fmtNum(MIN_N_EFF)} for any claim).</span>
+                    </dd>
+                  </div>
+                </dl>
+              )}
+            </div>
           </div>
-          <div className="overflow-x-auto overscroll-x-contain sm:border-t border-ink/10">
-            <table className="w-full font-mono text-[11px] tabular-nums">
-              <caption className="sr-only">Backtest metrics by horizon for the selected test window</caption>
-              <thead>
-                <tr className="text-muted">
-                  {[
-                    ['H', 'Horizon'],
-                    ['Acc', 'Model direction accuracy'],
-                    ['Price', 'Price-only direction accuracy'],
-                    ['Naive', 'Naive direction accuracy'],
-                    ['Band', 'Share of outcomes inside the band'],
-                    ['After fees', 'Strategy return after fees'],
-                    ['Hold', 'Buy-and-hold return'],
-                    ['n', 'Test calls'],
-                    ['Indep.', 'Independent windows: non-overlapping test windows'],
-                  ].map(([h, t]) => (
-                    <th key={h} scope="col" title={t} aria-label={h === 'Indep.' ? 'Independent windows' : undefined} className="small-caps text-[9px] tracking-[0.1em] font-medium text-right first:text-left first:sticky first:left-0 first:bg-canvas px-2 sm:px-2.5 lg:px-1.5 py-2 whitespace-nowrap">
-                      {h}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-ink/10">
-                {rows.map((r) => (
-                  <tr key={r.horizon} className={best === r.horizon ? 'bg-ink/[0.05]' : ''}>
-                    <th scope="row" className={`text-left px-2 sm:px-2.5 lg:px-1.5 py-1.5 text-ink font-medium sticky left-0 ${best === r.horizon ? 'bg-[rgb(30,30,29)]' : 'bg-canvas'}`}>{r.horizon}</th>
-                    <td className="text-right px-2 sm:px-2.5 lg:px-1.5 py-1.5 text-ink">{fmtRate(r.model_acc)}</td>
-                    <td className="text-right px-2 sm:px-2.5 lg:px-1.5 py-1.5 text-muted">{fmtRate(r.price_only_acc)}</td>
-                    <td className="text-right px-2 sm:px-2.5 lg:px-1.5 py-1.5 text-muted">{fmtRate(r.naive_acc)}</td>
-                    <td className="text-right px-2 sm:px-2.5 lg:px-1.5 py-1.5 text-ink">{fmtRate(r.band_coverage, 0)}</td>
-                    <td className="text-right px-2 sm:px-2.5 lg:px-1.5 py-1.5 text-ink">{fmtPct(r.ret_after_fees, 1)}</td>
-                    <td className="text-right px-2 sm:px-2.5 lg:px-1.5 py-1.5 text-muted">{fmtPct(r.ret_buy_hold, 1)}</td>
-                    <td className="text-right px-2 sm:px-2.5 lg:px-1.5 py-1.5 text-muted">{fmtNum(r.test_n)}</td>
-                    <td className="text-right px-2 sm:px-2.5 lg:px-1.5 py-1.5 text-muted">{fmtNum(r.n_eff)}</td>
+          <details className="group border-t border-ink/10">
+            <summary className="px-3 sm:px-4 py-2.5 cursor-pointer list-none flex items-center gap-2 small-caps text-[10px] tracking-[0.18em] text-ink hover:bg-ink/[0.035]">
+              <span aria-hidden className="inline-block transition-transform duration-200 motion-reduce:transition-none group-open:rotate-90">›</span>
+              All numbers
+            </summary>
+            <div className="overflow-x-auto overscroll-x-contain border-t border-ink/10">
+              <table className="w-full font-mono text-[11px] tabular-nums">
+                <caption className="sr-only">Backtest metrics by horizon for the selected test window</caption>
+                <thead>
+                  <tr className="text-muted">
+                    {[
+                      ['Horizon', 'Horizon'],
+                      ['AUC', 'Model skill score; 0.5 = coin flip'],
+                      ['Price AUC', 'Price-only baseline skill score'],
+                      ['Naive AUC', 'Naive baseline skill score'],
+                      ['Acc', 'Model direction accuracy'],
+                      ['Price', 'Price-only direction accuracy'],
+                      ['Naive', 'Naive direction accuracy'],
+                      ['Range', 'Share of outcomes inside the likely range'],
+                      ['Brier skill', 'Brier skill vs baseline; 0 = no better'],
+                      ['Test strategy*', 'Simulated strategy return after fees in the test period; not a promise'],
+                      ['Hold*', 'Buy-and-hold return in the test period'],
+                      ['n', 'Test calls'],
+                      ['Indep.', 'Independent (non-overlapping) test windows'],
+                    ].map(([h, t]) => (
+                      <th key={h} scope="col" title={t} className="small-caps text-[9px] tracking-[0.1em] font-medium text-right first:text-left first:sticky first:left-0 first:bg-canvas px-2 sm:px-2.5 py-2 whitespace-nowrap">
+                        {h}
+                      </th>
+                    ))}
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p className="px-4 py-2.5 border-t border-ink/10 text-[11px] text-muted leading-relaxed">
-            {w ? `${w.label}. ` : ''}
-            {start && end ? `Test ${fmtDay(start)} – ${fmtDay(end)}. ` : ''}
-            {bt?.variants_tried != null ? `${fmtNum(bt.variants_tried)} variants tried. ` : ''}
-            {bt?.fee_bps != null ? `Returns after ${bt.fee_bps} bps fees per trade. ` : ''}
+                </thead>
+                <tbody className="divide-y divide-ink/10">
+                  {rows.map((x) => (
+                    <tr key={x.horizon} className={best === x.horizon ? 'bg-ink/[0.05]' : ''}>
+                      <th scope="row" className={`text-left px-2 sm:px-2.5 py-1.5 text-ink font-medium sticky left-0 ${best === x.horizon ? 'bg-[rgb(30,30,29)]' : 'bg-canvas'}`}>{x.horizon}</th>
+                      <td className="text-right px-2 sm:px-2.5 py-1.5 text-ink">{fmtAuc(x.model_auc)}</td>
+                      <td className="text-right px-2 sm:px-2.5 py-1.5 text-muted">{fmtAuc(x.price_only_auc)}</td>
+                      <td className="text-right px-2 sm:px-2.5 py-1.5 text-muted">{fmtAuc(x.naive_auc)}</td>
+                      <td className="text-right px-2 sm:px-2.5 py-1.5 text-ink">{fmtRate(x.model_acc)}</td>
+                      <td className="text-right px-2 sm:px-2.5 py-1.5 text-muted">{fmtRate(x.price_only_acc)}</td>
+                      <td className="text-right px-2 sm:px-2.5 py-1.5 text-muted">{fmtRate(x.naive_acc)}</td>
+                      <td className="text-right px-2 sm:px-2.5 py-1.5 text-ink">{fmtRate(x.band_coverage, 0)}</td>
+                      <td className="text-right px-2 sm:px-2.5 py-1.5 text-muted">{x.brier_skill == null ? '—' : x.brier_skill.toFixed(3).replace('-', '−')}</td>
+                      <td className="text-right px-2 sm:px-2.5 py-1.5 text-muted">{fmtPct(x.ret_after_fees, 1)}</td>
+                      <td className="text-right px-2 sm:px-2.5 py-1.5 text-muted">{fmtPct(x.ret_buy_hold, 1)}</td>
+                      <td className="text-right px-2 sm:px-2.5 py-1.5 text-muted">{fmtNum(x.test_n)}</td>
+                      <td className="text-right px-2 sm:px-2.5 py-1.5 text-muted">{fmtNum(x.n_eff)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="px-3 sm:px-4 py-2.5 border-t border-ink/10 text-[11px] text-muted leading-relaxed">
+              *Simulated on past data{bt?.fee_bps != null ? ` after ${bt.fee_bps} bps fees per trade` : ''}. Not a promise of returns and not advice.
+            </p>
+          </details>
+          <p className="px-3 sm:px-4 py-2.5 border-t border-ink/10 text-[11px] text-muted leading-relaxed">
+            {bt?.variants_tried != null
+              ? `${fmtNum(bt.variants_tried)} model variants were tried before this one was picked, and the best of many tries tends to look better on paper than it does live. The live track record above is the fairer check. `
+              : 'The live track record above is the fairer check. '}
             {best
-              ? `"Best" marks the highest model AUC among horizons where it beats both price-only and naive, with at least ${fmtNum(MIN_N_EFF)} non-overlapping test windows.`
-              : `No horizon beats both baselines on AUC with at least ${fmtNum(MIN_N_EFF)} non-overlapping test windows in this window, so none is marked best.`}
+              ? `"Most accurate" marks the highest skill score among horizons that beat both baselines with at least ${fmtNum(MIN_N_EFF)} independent test windows.`
+              : `No horizon beats both baselines with at least ${fmtNum(MIN_N_EFF)} independent test windows in this window, so none is marked most accurate.`}
           </p>
         </>
       )}
@@ -1757,7 +1870,25 @@ export default function PredictPage() {
             <Broadcast items={feed} reduced={reduced} sample={sample} now={now} xPause={xPause} postsFailed={d.failed.posts} newsFailed={d.failed.news} />
 
             <TrackRecord rows={d.history?.[horizon] ?? null} history={d.history} scorecard={d.scorecard} horizon={horizon} setHorizon={setHorizon} sample={sample} failed={!!d.historyFailed[horizon]} now={now} bt={btRows} />
-            <Accuracy d={d} rows={btRows} best={best} win={win} setWin={setWin} sample={sample} />
+            <ModelQuality
+              d={d}
+              rows={btRows}
+              best={best}
+              win={win}
+              setWin={setWin}
+              sample={sample}
+              horizon={horizon}
+              setHorizon={setHorizon}
+              callNote={
+                allStub
+                  ? 'The calls showing now are placeholder values, not this model. These results are for the model, not the placeholder.'
+                  : stub
+                    ? `The ${horizon} call showing now is a placeholder value, not this model.`
+                    : backupTitleFor(sel, d.live)
+                      ? `The ${horizon} call showing now comes from the backup (price-only) model, not the model tested here.`
+                      : null
+              }
+            />
           </div>
 
           {full && (
