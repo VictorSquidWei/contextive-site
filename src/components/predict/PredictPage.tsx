@@ -288,7 +288,8 @@ function PriceHero({ d, tick, reduced, sample, now, heroRef }: { d: PredictData;
   const backup1 = backupTitleFor(p1, d.live);
   const gap = price != null && p1 ? p1.pred_price / price - 1 : null;
   const lastCall = useMemo(() => {
-    const rows = (d.history?.['1h'] ?? []).filter((r) => r.actual_price != null);
+    // Placeholder rows aren't model calls, so they never stand in as the last resolved call.
+    const rows = (d.history?.['1h'] ?? []).filter((r) => r.actual_price != null && !isPlaceholderCall(r, null));
     return rows.sort((a, b) => Date.parse(b.target_time) - Date.parse(a.target_time))[0] ?? null;
   }, [d.history]);
   const flash = reduced || tick.seq === 0 ? '' : tick.dir > 0 ? 'pd-flash-up' : tick.dir < 0 ? 'pd-flash-down' : '';
