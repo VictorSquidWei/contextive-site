@@ -608,6 +608,8 @@ export interface CalBin {
   happened: number;
   /** interval on `happened`, when the server supplies one */
   ci?: [number, number] | null;
+  /** independent (non-overlapping) calls in the group, when known */
+  nInd?: number | null;
 }
 
 /** Calibration buckets by the chance the model gave its called direction (max(p, 1−p)):
@@ -631,17 +633,26 @@ export function calibrationBins(rows: Scorable[], edges = [0.5, 0.55, 0.6, 0.65,
 export const MIN_CAL_N = 30;
 
 /** Plain reading of calibration: how far, on average, "happened" sits from "said". */
-export function calibrationVerdict(bins: CalBin[], tol = 0.03): { kind: 'few' | 'ok' | 'over' | 'under'; text: string; gap: number | null } {
+export function calibrationVerdict(bins: CalBin[], tol = 0.03): { kind: 'few' | 'ok' | 'over' | 'under' | 'mixed'; text: string; gap: number | null } {
   const n = bins.reduce((a, b) => a + b.n, 0);
   if (n < MIN_CAL_N) return { kind: 'few', text: `Too few scored calls to judge yet (${n} of ${MIN_CAL_N})`, gap: null };
   const gap = bins.reduce((a, b) => a + (b.happened - b.said) * b.n, 0) / n;
-  if (Math.abs(gap) <= tol) return { kind: 'ok', text: 'Its chances have been about right', gap };
-  // With a margin of error on every group, a gap that every interval still covers isn't a finding.
-  if (bins.every((b) => b.ci) && bins.every((b) => b.ci![0] <= b.said && b.said <= b.ci![1]))
-    return { kind: 'ok', text: 'About right, within the margin of error so far', gap };
-  return gap < 0
-    ? { kind: 'over', text: 'Overconfident: its calls hit less often than it said', gap }
-    : { kind: 'under', text: 'Underconfident: its calls hit more often than it said', gap };
+  // Absolute gap too, so groups that are off in opposite directions can't cancel out.
+  const absGap = bins.reduce((a, b) => a + Math.abs(b.happened - b.said) * b.n, 0) / n;
+  const MIXED = { kind: 'mixed' as const, text: 'Mixed: too sure on some calls and not sure enough on others', gap };
+  const OVER = { kind: 'over' as const, text: 'Overconfident: its calls hit less often than it said', gap };
+  const UNDER = { kind: 'under' as const, text: 'Underconfident: its calls hit more often than it said', gap };
+  if (absGap <= tol) return { kind: 'ok', text: 'Its chances have been about right', gap };
+  if (bins.every((b) => b.ci)) {
+    // A margin of error on every group: only groups whose interval misses the stated chance count.
+    const off = bins.filter((b) => b.said < b.ci![0] || b.said > b.ci![1]);
+    if (!off.length) return { kind: 'ok', text: 'About right, within the margin of error so far', gap };
+    const under = off.some((b) => b.happened > b.said);
+    const over = off.some((b) => b.happened < b.said);
+    return under && over ? MIXED : under ? UNDER : OVER;
+  }
+  if (Math.abs(gap) <= tol) return MIXED;
+  return gap < 0 ? OVER : UNDER;
 }
 
 /** One horizon's forward-test summary: hit rate, inside-band rate and the live baselines. */
@@ -680,7 +691,8 @@ export function calFromScorecard(bins: ScorecardCalBin[] | null | undefined): Ca
     const ci = b.ci && b.ci.length === 2 ? ((up ? [b.ci[0], b.ci[1]] : [1 - b.ci[1], 1 - b.ci[0]]) as [number, number]) : null;
     const k = Math.min(4, Math.max(0, Math.floor((said - 0.5) * 10 + 1e-9)));
     const g = groups.get(k) ?? [];
-    g.push({ lo: 0.5 + k / 10, hi: 0.6 + k / 10, n: b.n, said, happened: up ? b.frac_up : 1 - b.frac_up, ci });
+    const nInd = b.n_independent != null && Number.isFinite(b.n_independent) ? b.n_independent : null;
+    g.push({ lo: 0.5 + k / 10, hi: 0.6 + k / 10, n: b.n, said, happened: up ? b.frac_up : 1 - b.frac_up, ci, nInd });
     groups.set(k, g);
   }
   return [...groups.values()]
@@ -689,7 +701,12 @@ export function calFromScorecard(bins: ScorecardCalBin[] | null | undefined): Ca
       const n = g.reduce((a, x) => a + x.n, 0);
       const said = g.reduce((a, x) => a + x.said * x.n, 0) / n;
       const happened = g.reduce((a, x) => a + x.happened * x.n, 0) / n;
-      return { lo: g[0].lo, hi: g[0].hi, n, said, happened, ci: wilson(Math.round(happened * n), n) };
+      // Overlapping calls aren't independent: size the merged interval on independent calls,
+      // else keep the widest supplied interval, else make no interval claim.
+      const ind = g.every((x) => x.nInd != null) ? g.reduce((a, x) => a + (x.nInd as number), 0) : null;
+      const ci: [number, number] | null =
+        ind != null ? wilson(Math.round(happened * ind), ind) : g.every((x) => x.ci) ? [Math.min(...g.map((x) => x.ci![0])), Math.max(...g.map((x) => x.ci![1]))] : null;
+      return { lo: g[0].lo, hi: g[0].hi, n, said, happened, ci, nInd: ind };
     })
     .sort((a, b) => a.said - b.said);
 }
@@ -708,6 +725,13 @@ export interface TrackStats {
   baselines: { key: string; label: string; rate: number }[];
   rolling: { t: number; rate: number; n: number }[];
   bins: CalBin[];
+  /** where `bins` came from: the scorecard, or /history when the scorecard has none */
+  binsSource: 'scorecard' | 'history';
+}
+
+/** The strongest bar to clear: the best live baseline, or a coin flip if that's higher. */
+export function topBaseline(t: Pick<TrackStats, 'baselines'>): { key: string; label: string; rate: number } {
+  return t.baselines.reduce((a, b) => (b.rate > a.rate ? b : a), { key: 'coin_flip', label: 'coin flip', rate: 0.5 });
 }
 
 /** The live track record for one horizon: the server scorecard when it has this horizon,
@@ -735,7 +759,9 @@ export function trackStats(sc: Scorecard | null | undefined, h: Horizon, rows: H
         .filter((p) => p && p.hit_rate != null && Number.isFinite(p.hit_rate))
         .map((p) => ({ t: toSec(p.t), rate: p.hit_rate as number, n: p.n }))
         .sort((a, b) => a.t - b.t),
-      bins: calFromScorecard(r.calibration),
+      ...(r.calibration && r.calibration.length
+        ? { bins: calFromScorecard(r.calibration), binsSource: 'scorecard' as const }
+        : { bins: calibrationBins(rows ?? []), binsSource: 'history' as const }),
     };
   }
   const s = trackSummary(rows);
@@ -752,6 +778,7 @@ export function trackStats(sc: Scorecard | null | undefined, h: Horizon, rows: H
     baselines: s.alwaysUp != null ? [{ key: 'always_up', label: 'always up', rate: s.alwaysUp }] : [],
     rolling: rollingHitRate(rows ?? []),
     bins: calibrationBins(rows ?? []),
+    binsSource: 'history',
   };
 }
 
