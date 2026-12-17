@@ -23,7 +23,7 @@ import {
 } from 'lightweight-charts';
 import { fmtPrice, toSec } from './format';
 import { type Bar, type Horizon, type HistoryRow, type Prediction } from './types';
-import { ascUnique, bandAt, isPlaceholderCall, pastPlaceholderAt, bandExtent, buildForwardPath, forwardTime, initialFit, interpAt, pastCalls, isUserRangeChange, nextFit, rangeFrom, padLogicalRight, pickMarkLabels, readoutKind, segmentHorizon, STEP, type ChartRange, type FitState, type LogicalRange, type Readout } from './logic';
+import { ascUnique, bandAt, bandPoints, isPlaceholderCall, pastPlaceholderAt, bandExtent, buildForwardPath, forwardTime, initialFit, interpAt, pastCalls, isUserRangeChange, nextFit, rangeFrom, padLogicalRight, pickMarkLabels, readoutKind, segmentHorizon, STEP, type ChartRange, type FitState, type LogicalRange, type Readout } from './logic';
 
 type CanvasRenderingTarget2D = Parameters<IPrimitivePaneRenderer['draw']>[0];
 
@@ -464,7 +464,7 @@ export function MainChart({
     const hist = pastCalls(history ?? [], t0, Math.max(anchorT, Math.floor(Date.now() / 1000)));
     pastRows.current = hist;
     a.past.setData(ascUnique(hist.map((r) => ({ time: r.ts as UTCTimestamp, value: r.pred_price }))));
-    a.pastBand.setData(hist.map((r) => ({ time: r.ts, lo: r.band_lo, hi: r.band_hi })).sort((x, y) => x.time - y.time));
+    a.pastBand.setData(bandPoints(hist));
 
     // Forward path: from the last bar through each horizon up to the selected one.
     const { points, band, preds } = buildForwardPath(predictions, allPaths ? '24h' : horizon, anchorT, lastBar.current?.value);
@@ -573,8 +573,8 @@ export function TrackRecordChart({ rows, resetKey }: { rows: HistoryRow[]; reset
     // Placeholder rows (is_stub / gbm_error) aren't model calls: plot what happened, but no
     // predicted line, band or hit/miss marker for them.
     const real = done.filter((r) => !isPlaceholderCall(r, null));
-    a.pred.setData(ascUnique(real.map((r) => ({ time: r.ts as UTCTimestamp, value: r.pred_price }))));
-    a.band.setData(real.map((r) => ({ time: r.ts, lo: r.band_lo, hi: r.band_hi })));
+    a.pred.setData(ascUnique(real.filter((r) => r.pred_price != null).map((r) => ({ time: r.ts as UTCTimestamp, value: r.pred_price as number }))));
+    a.band.setData(bandPoints(real));
     // Thin the markers on long series so the line stays readable.
     const every = Math.max(1, Math.ceil(real.length / 40));
     a.marks.setMarkers(

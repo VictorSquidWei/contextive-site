@@ -67,9 +67,10 @@ export interface HistoryRow extends ModelProvenance {
   made_at: string;
   target_time: string;
   base_price?: number | null;
-  pred_price: number;
-  band_lo: number;
-  band_hi: number;
+  /** null on replayed calls made before the sentiment data the price model reads existed */
+  pred_price: number | null;
+  band_lo: number | null;
+  band_hi: number | null;
   p_up: number;
   actual_price: number | null;
   hit: boolean | null;
@@ -83,7 +84,12 @@ export interface HistoryRow extends ModelProvenance {
   realized_return?: number | null;
   model?: string;
   is_stub?: boolean;
+  /** which record the row is from: calls served live, or the replayed out-of-sample record */
+  source?: TrackSource;
 }
+
+/** The track record's two records: calls served live, or the replayed out-of-sample run. */
+export type TrackSource = 'live' | 'replay';
 
 export interface Post {
   created_at: string;
@@ -262,6 +268,8 @@ export interface ScorecardVersion {
 
 export interface Scorecard {
   as_of: string;
+  /** echoed ?source (absent on older APIs: live) */
+  source?: TrackSource;
   days: number;
   window: number;
   model_version: string | null;

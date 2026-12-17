@@ -10,12 +10,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { mockFallback, mockForced, mockGbmError, mockStub, mockXPaused } from './config';
-import { usePredictData, type PredictData } from './usePredictData';
+import { LIVE_HISTORY_DAYS, mockFallback, mockForced, mockGbmError, mockStub, mockXPaused, REPLAY_DAYS } from './config';
+import { usePredictData, type PredictData, type ReplayData } from './usePredictData';
 import { useLivePrice, useNow, usePrefersReducedMotion, type LiveTick } from './useLivePrice';
 import { MainChart, TrackRecordChart } from './charts';
-import { featureSentence, edgeText, extrasFor, heldOutRead, calledDir, rollingScale, type TrackStats, topBaseline, beatsText, calibrationVerdict, inBandOf, MIN_CAL_N, trackStats, type CalBin, bestHorizon, callLean, callSummary, chanceOf, forecastHeadline, stripScale, stripY, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout, qualityVerdict, typicalMissText, brierText, type QualityKind, qualityCallNote } from './logic';
-import { fmtAgo, fmtClock, fmtCountdown, fmtDay, fmtNum, fmtPct, fmtPriceRange, fmtRate, priceParts } from './format';
+import { featureSentence, edgeText, extrasFor, heldOutRead, calledDir, rollingScale, type TrackStats, topBaseline, beatsText, calibrationVerdict, inBandOf, MIN_CAL_N, trackStats, type CalBin, bestHorizon, callLean, callSummary, chanceOf, forecastHeadline, stripScale, stripY, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout, qualityVerdict, typicalMissText, brierText, type QualityKind, qualityCallNote, defaultTrackSource, recordSpan, REPLAY_LABEL } from './logic';
+import { fmtAgo, fmtClock, fmtCountdown, fmtDay, fmtNum, fmtPct, fmtPriceRange, fmtRate, fmtSpan, priceParts } from './format';
 import {
   HORIZONS,
   type Backtest,
@@ -27,6 +27,7 @@ import {
   type Post,
   type Prediction,
   type Scorecard,
+  type TrackSource,
 } from './types';
 
 // ── Small parts ───────────────────────────────────────────────────────────────
@@ -74,13 +75,14 @@ function SampleTag({ on }: { on: boolean }) {
   );
 }
 
-function PanelHead({ title, right, sample }: { title: string; right?: ReactNode; sample: boolean }) {
+function PanelHead({ title, right, sample, tag }: { title: string; right?: ReactNode; sample: boolean; tag?: ReactNode }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 sm:px-4 py-2.5 border-b border-ink/10">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
         <span aria-hidden className="inline-block w-1.5 h-1.5 rotate-45 bg-ink shrink-0" />
         <h2 className="small-caps text-[10px] tracking-[0.22em] text-ink leading-snug">{title}</h2>
         <SampleTag on={sample} />
+        {tag}
       </div>
       {right && <div className="ml-auto max-w-full">{right}</div>}
     </div>
@@ -1132,7 +1134,7 @@ function CalibrationChart({ bins }: { bins: CalBin[] }) {
 const LOG_STEP = 8;
 
 /** Newest first: what each call said, what happened, hit or miss, inside the band or not. */
-function CallLog({ rows, horizon, now }: { rows: HistoryRow[]; horizon: Horizon; now: number }) {
+function CallLog({ rows, horizon, now, period, replay }: { rows: HistoryRow[]; horizon: Horizon; now: number; period: string; replay: boolean }) {
   const [shown, setShown] = useState(LOG_STEP);
   useEffect(() => setShown(LOG_STEP), [horizon]);
   const all = [...rows].sort((a, b) => Date.parse(b.made_at) - Date.parse(a.made_at));
@@ -1141,12 +1143,12 @@ function CallLog({ rows, horizon, now }: { rows: HistoryRow[]; horizon: Horizon;
   return (
     <div className="border-t border-ink/10">
       <div className="px-3 sm:px-4 pt-3 pb-1 flex items-baseline justify-between gap-3">
-        <h3 className="small-caps text-[10px] tracking-[0.18em] text-ink">Every {horizon} call, newest first</h3>
-        <span className="font-mono text-[10px] text-muted">{fmtNum(all.length)} in the last 7 days</span>
+        <h3 className="small-caps text-[10px] tracking-[0.18em] text-ink">Every {replay ? 'replayed ' : ''}{horizon} call, newest first</h3>
+        <span className="font-mono text-[10px] text-muted">{fmtNum(all.length)} {replay ? `replayed · ${period}` : `in the ${period}`}</span>
       </div>
       <div className="overflow-x-auto overscroll-x-contain">
         <table className="w-full font-mono text-[11px] sm:text-[12px] tabular-nums">
-          <caption className="sr-only">Past {horizon} calls: what each said, what happened, and whether it hit and landed inside its band</caption>
+          <caption className="sr-only">{replay ? `Replayed ${horizon} calls (${REPLAY_LABEL})` : `Past ${horizon} calls`}: what each said, what happened, and whether it hit and landed inside its band</caption>
           <thead>
             <tr className="text-muted text-left">
               {['Made', 'Said', 'Happened', 'Direction', 'Range'].map((h, i) => (
@@ -1166,6 +1168,7 @@ function CallLog({ rows, horizon, now }: { rows: HistoryRow[]; horizon: Horizon;
                 <tr key={`${r.made_at}|${r.target_time}`} className={stub ? 'pd-stub' : ''}>
                   <th scope="row" className="text-left font-normal px-3 sm:px-4 py-2 text-muted whitespace-nowrap sticky left-0 bg-canvas">
                     {fmtDay(r.made_at)} {fmtClock(r.made_at)}
+                    {replay && <> <ReplayTag small /></>}
                   </th>
                   <td className="px-3 sm:px-4 py-2 whitespace-nowrap">
                     {stub ? (
@@ -1216,9 +1219,11 @@ function CallLog({ rows, horizon, now }: { rows: HistoryRow[]; horizon: Horizon;
 }
 
 /** Every horizon at once: the forward test against the live baselines and the held-out score. */
-function HorizonTrackTable({ history, scorecard, horizon, setHorizon, bt }: { history: Record<string, HistoryRow[]> | null; scorecard: Scorecard | null; horizon: Horizon; setHorizon: (h: Horizon) => void; bt: BacktestHorizon[] }) {
+function HorizonTrackTable({ history, scorecard, horizon, setHorizon, bt, replay }: { history: Partial<Record<string, HistoryRow[]>> | null; scorecard: Scorecard | null; horizon: Horizon; setHorizon: (h: Horizon) => void; bt: BacktestHorizon[]; replay: boolean }) {
   const live = !!scorecard && scorecard.status !== 'pending';
-  const period = live && scorecard?.days ? `last ${scorecard.days} days (live scorecard)` : 'last 7 days';
+  const period = replay
+    ? `replayed, last ${scorecard?.days ?? REPLAY_DAYS} days`
+    : live && scorecard?.days ? `last ${scorecard.days} days (live scorecard)` : `last ${LIVE_HISTORY_DAYS} days`;
   const stats = HORIZONS.map((h) => trackStats(scorecard, h, history?.[h] ?? []));
   // Rows (or calibration) the scorecard doesn't cover come from /history's 7 days: mark them.
   const mark = (s: TrackStats, part: 'rates' | 'cal') => live && (part === 'rates' ? s.source === 'history' : s.binsSource === 'history');
@@ -1230,7 +1235,7 @@ function HorizonTrackTable({ history, scorecard, horizon, setHorizon, bt }: { hi
       </h3>
       <div className="overflow-x-auto overscroll-x-contain">
       <table className="w-full font-mono text-[11px] sm:text-[12px] tabular-nums">
-        <caption className="sr-only">Live calls by horizon, {period}: hit rate against the best baseline, inside-range rate, calibration and the held-out test score</caption>
+        <caption className="sr-only">{replay ? 'Replayed calls' : 'Live calls'} by horizon, {period}: hit rate against the best baseline, inside-range rate, calibration and the held-out test score</caption>
         <thead>
           <tr className="text-muted">
             {[
@@ -1256,9 +1261,12 @@ function HorizonTrackTable({ history, scorecard, horizon, setHorizon, bt }: { hi
             return (
               <tr key={h} className={sel ? 'bg-ink/[0.05]' : ''}>
                 <th scope="row" className={`text-left px-3 sm:px-4 py-1.5 sticky left-0 ${sel ? 'bg-[rgb(30,30,29)]' : 'bg-canvas'}`}>
-                  <button type="button" onClick={() => setHorizon(h)} aria-pressed={sel} className={`font-display font-bold text-[13px] min-h-[32px] ${sel ? 'text-ink underline underline-offset-4' : 'text-ink/80 hover:text-ink'}`}>{h}</button>
+                  <span className="inline-flex items-center gap-2">
+                    <button type="button" onClick={() => setHorizon(h)} aria-pressed={sel} className={`font-display font-bold text-[13px] min-h-[32px] ${sel ? 'text-ink underline underline-offset-4' : 'text-ink/80 hover:text-ink'}`}>{h}</button>
+                    {replay && <ReplayTag small />}
+                  </span>
                 </th>
-                <td className="text-right px-3 sm:px-4 py-1.5 text-muted">{fmtNum(s.n)}{mark(s, 'rates') && <sup aria-label="from the last 7 days">†</sup>}</td>
+                <td className="text-right px-3 sm:px-4 py-1.5 text-muted">{fmtNum(s.n)}{mark(s, 'rates') && <sup aria-label={replay ? 'from the replayed calls' : `from the last ${LIVE_HISTORY_DAYS} days`}>†</sup>}</td>
                 {s.status === 'warming_up' ? (
                   <td colSpan={2} className="text-right px-3 sm:px-4 py-1.5 text-muted whitespace-nowrap">warming up · {fmtNum(s.n)}/{fmtNum(s.minMatured ?? 20)} matured</td>
                 ) : (
@@ -1268,7 +1276,7 @@ function HorizonTrackTable({ history, scorecard, horizon, setHorizon, bt }: { hi
                   </>
                 )}
                 <td className="text-right px-3 sm:px-4 py-1.5 text-muted">{fmtRate(s.inBand, 0)}</td>
-                <td className="text-left px-3 sm:px-4 py-1.5 text-muted whitespace-nowrap">{s.status === 'warming_up' ? '—' : cal.kind === 'few' ? 'too few calls' : cal.kind === 'ok' ? 'about right' : cal.kind === 'over' ? 'overconfident' : cal.kind === 'mixed' ? 'mixed' : 'underconfident'}{mark(s, 'cal') && !mark(s, 'rates') && <sup aria-label="from the last 7 days">†</sup>}</td>
+                <td className="text-left px-3 sm:px-4 py-1.5 text-muted whitespace-nowrap">{s.status === 'warming_up' ? '—' : cal.kind === 'few' ? 'too few calls' : cal.kind === 'ok' ? 'about right' : cal.kind === 'over' ? 'overconfident' : cal.kind === 'mixed' ? 'mixed' : 'underconfident'}{mark(s, 'cal') && !mark(s, 'rates') && <sup aria-label={replay ? 'from the replayed calls' : `from the last ${LIVE_HISTORY_DAYS} days`}>†</sup>}</td>
                 <td className="text-right px-3 sm:px-4 py-1.5 text-muted">{fmtRate(held?.model_acc, 0)}</td>
               </tr>
             );
@@ -1276,12 +1284,90 @@ function HorizonTrackTable({ history, scorecard, horizon, setHorizon, bt }: { hi
         </tbody>
       </table>
       </div>
-      {anyMark && <p className="px-3 sm:px-4 py-2 border-t border-ink/10 text-[11px] text-muted">† Not in the live scorecard yet, so computed from the last 7 days of calls.</p>}
+      {replay && (
+        <p className="px-3 sm:px-4 py-2 border-t border-ink/10 text-[11px] text-muted">
+          Replayed inside-range rates cover only the replayed calls that had a range ({stats.map((s, i) => `${HORIZONS[i]} ${s.nBand != null ? fmtNum(s.nBand) : '—'}`).join(' · ')}).
+        </p>
+      )}
+      {anyMark && (
+        <p className="px-3 sm:px-4 py-2 border-t border-ink/10 text-[11px] text-muted">
+          {replay ? '† Not in the replayed scorecard, so computed from the replayed calls loaded for that horizon.' : `† Not in the live scorecard yet, so computed from the last ${LIVE_HISTORY_DAYS} days of calls.`}
+        </p>
+      )}
     </div>
   );
 }
 
-function TrackRecord({ rows, history, scorecard, horizon, setHorizon, sample, failed, now, bt }: { rows: HistoryRow[] | null; history: Record<string, HistoryRow[]> | null; scorecard: Scorecard | null; horizon: Horizon; setHorizon: (h: Horizon) => void; sample: boolean; failed: boolean; now: number; bt: BacktestHorizon[] }) {
+function ReplayTag({ small }: { small?: boolean }) {
+  return (
+    <span className={`small-caps ${small ? 'text-[8px] px-1' : 'text-[9px] px-1.5'} tracking-[0.16em] py-0.5 border border-ink/60 text-ink whitespace-nowrap`} title={REPLAY_LABEL}>
+      Replayed
+    </span>
+  );
+}
+
+function SourceToggle({ value, onChange }: { value: TrackSource; onChange: (s: TrackSource) => void }) {
+  const opts: { id: TrackSource; label: string; title: string }[] = [
+    { id: 'live', label: 'Live', title: 'Calls made in real time, scored as they mature' },
+    { id: 'replay', label: 'Replayed', title: REPLAY_LABEL },
+  ];
+  return (
+    <div role="group" aria-label="Which track record" className="flex border border-ink/25">
+      {opts.map((o, i) => (
+        <button
+          key={o.id}
+          type="button"
+          aria-pressed={value === o.id}
+          onClick={() => onChange(o.id)}
+          title={o.title}
+          className={`font-mono text-[11px] px-3 min-h-[44px] sm:min-h-[30px] whitespace-nowrap transition-colors ${
+            value === o.id ? 'bg-ink text-paper' : 'text-muted hover:text-ink'
+          } ${i ? 'border-l border-ink/25' : ''}`}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function TrackRecord({
+  rows: liveRows,
+  history: liveHistory,
+  scorecard: liveSc,
+  failed: liveFailed,
+  replay: rp,
+  src,
+  setSrc,
+  horizon,
+  setHorizon,
+  sample,
+  now,
+  bt,
+}: {
+  rows: HistoryRow[] | null;
+  history: Record<string, HistoryRow[]> | null;
+  scorecard: Scorecard | null;
+  failed: boolean;
+  replay: ReplayData;
+  src: TrackSource;
+  setSrc: (s: TrackSource) => void;
+  horizon: Horizon;
+  setHorizon: (h: Horizon) => void;
+  sample: boolean;
+  now: number;
+  bt: BacktestHorizon[];
+}) {
+  // Live and Replayed never mix: every number, chart and row below comes from one record,
+  // and every replayed one says so. Replay never feeds the badge, forecast or main chart.
+  const isReplay = src === 'replay';
+  const rows = isReplay ? rp.history[horizon] ?? null : liveRows;
+  const history = isReplay ? rp.history : liveHistory;
+  const scorecard = isReplay ? rp.scorecard : liveSc;
+  const failed = isReplay ? !!rp.failed.history[horizon] : liveFailed;
+  const spanIso = isReplay ? recordSpan(rp.scorecard) : null;
+  const span = spanIso ? fmtSpan(spanIso[0], spanIso[1]) : null;
+  const liveWaiting = liveSc?.status === 'pending' || liveSc?.status === 'warming_up';
   // `failed` is per horizon: this horizon's last /history request failed.
   // Placeholder rows (is_stub / gbm_error) are listed but never counted as model accuracy.
   // Rates come from the server scorecard when it has this horizon, else from /history.
@@ -1290,14 +1376,20 @@ function TrackRecord({ rows, history, scorecard, horizon, setHorizon, sample, fa
   const scored = (rows ?? []).filter((r) => r.hit != null).length;
   const cal = calibrationVerdict(t.bins);
   const held = bt.find((b) => b.horizon === horizon)?.model_acc ?? null;
-  const days = t.source === 'scorecard' && scorecard?.days ? scorecard.days : 7;
+  const days = t.source === 'scorecard' && scorecard?.days ? scorecard.days : isReplay ? REPLAY_DAYS : LIVE_HISTORY_DAYS;
+  const logDays = isReplay ? scorecard?.days ?? REPLAY_DAYS : LIVE_HISTORY_DAYS;
   // The rates can cover the scorecard's window (e.g. 30 days) while the chart and call log
   // show /history's 7 days, so each part states its own period.
-  const warming = t.status === 'warming_up';
-  const lead = t.nScored === 0 || t.hitRate == null ? null : `Right on direction ${fmtRate(t.hitRate, 0)} of the time over ${fmtNum(t.nScored)} scored ${horizon} calls in the last ${days} days`;
+  const warming = !isReplay && t.status === 'warming_up';
+  const lead =
+    t.nScored === 0 || t.hitRate == null
+      ? null
+      : isReplay
+        ? `Replayed: right on direction ${fmtRate(t.hitRate, 0)} of the time over ${fmtNum(t.nScored)} scored ${horizon} calls, ${span ?? `last ${days} days`}`
+        : `Right on direction ${fmtRate(t.hitRate, 0)} of the time over ${fmtNum(t.nScored)} scored ${horizon} calls in the last ${days} days`;
   const need = t.minMatured ?? 20;
   const warmLead = warming ? `Warming up: ${fmtNum(t.n)} of ${fmtNum(need)} matured ${horizon} calls so far` : null;
-  const pending = scorecard?.status === 'pending';
+  const pending = !isReplay && liveSc?.status === 'pending';
   // The chart already draws the coin-flip line; this adds the strongest live baseline above it.
   const topLive = topBaseline(t);
   const lineBase = topLive.key === 'coin_flip' ? null : topLive;
@@ -1305,7 +1397,30 @@ function TrackRecord({ rows, history, scorecard, horizon, setHorizon, sample, fa
   const rollingN = t.source === 'scorecard' && scorecard?.window ? scorecard.window : 20;
   return (
     <section className={`${PANEL} lg:col-span-12 min-w-0`} aria-labelledby="pd-track">
-      <PanelHead title={`Track record · ${horizon}`} sample={sample} right={<HorizonToggle value={horizon} onChange={setHorizon} id="pd-track-toggle" />} />
+      <PanelHead title={`Track record · ${horizon}`} sample={sample} tag={isReplay ? <ReplayTag /> : null} right={<HorizonToggle value={horizon} onChange={setHorizon} id="pd-track-toggle" />} />
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 sm:px-4 py-2 border-b border-ink/10">
+        <SourceToggle value={src} onChange={setSrc} />
+        <span className="text-[11px] text-muted leading-snug max-w-[70ch]">
+          {isReplay
+            ? 'Made after the fact, not live. Switch to Live for calls made in real time.'
+            : liveWaiting
+              ? `Live is still ${liveSc?.status === 'pending' ? 'starting' : 'warming up'}. Replayed shows the same model recipe run over the last ${REPLAY_DAYS} days, a period it was not trained on.`
+              : 'Live: calls made in real time and scored as they mature.'}
+        </span>
+      </div>
+      {isReplay && (
+        <p className="px-4 py-2 border-b border-dashed border-ink/30 text-[12px] text-muted">
+          <span className="small-caps text-[10px] tracking-[0.2em] text-ink mr-2">{REPLAY_LABEL}</span>
+          {rp.scorecard?.definitions?.replay ?? 'Replayed calls were made after the fact, not live, by a model trained before this period.'}
+          {span ? ` Period: ${span}.` : ''} These are not live calls.
+        </p>
+      )}
+      {isReplay && rp.failed.scorecard && (
+        <p role="status" className="px-4 py-2 border-b border-dashed border-ink/30 text-[12px] text-muted">
+          <span className="small-caps text-[10px] tracking-[0.2em] text-ink mr-2">Delayed</span>
+          The replayed scorecard didn't load{rp.scorecard ? '; showing the last one that did' : '; rates come from the replayed calls loaded below'}.
+        </p>
+      )}
       {warming && (
         <p role="status" className="px-4 py-2 border-b border-dashed border-ink/30 text-[12px] text-muted">
           <span className="small-caps text-[10px] tracking-[0.2em] text-ink mr-2">Warming up</span>
@@ -1337,14 +1452,16 @@ function TrackRecord({ rows, history, scorecard, horizon, setHorizon, sample, fa
         {lead && !warming && (
           <p className="mt-1 text-[13px] text-muted max-w-[70ch]">
             {beatsText(t)}{' '}
-            {t.nScored < MIN_CAL_N ? 'Few calls so far, so this can swing a lot.' : 'Live calls are a small sample next to the held-out test below.'}
+            {isReplay
+              ? 'Replayed calls were made after the fact by a model trained before this period; they are not live calls.'
+              : t.nScored < MIN_CAL_N ? 'Few calls so far, so this can swing a lot.' : 'Live calls are a small sample next to the held-out test below.'}
           </p>
         )}
       </div>
       <dl className="grid grid-cols-3 border-y border-ink/10">
         <StatCell
           first
-          k="Direction hit rate"
+          k={isReplay ? 'Replayed hit rate' : 'Direction hit rate'}
           v={fmtRate(t.hitRate, 0)}
           sub={
             <>
@@ -1359,9 +1476,22 @@ function TrackRecord({ rows, history, scorecard, horizon, setHorizon, sample, fa
             </>
           }
         />
-        <StatCell k="Inside the range" v={fmtRate(t.inBand, 0)} sub={t.bandNominal != null ? `aims for ${fmtRate(t.bandNominal, 0)}` : 'outcome landed in the band'} />
         <StatCell
-          k={t.source === 'scorecard' ? 'Matured calls' : 'Scored calls'}
+          k={isReplay ? 'Replayed inside range' : 'Inside the range'}
+          v={fmtRate(t.inBand, 0)}
+          sub={
+            isReplay ? (
+              <>
+                <span className="block" title="Early replayed calls have no range: the sentiment data it needs didn't exist yet">
+                  {t.nBand ? `over ${fmtNum(t.nBand)} calls with a range` : 'no replayed calls had a range'}
+                </span>
+                {t.bandNominal != null && <span>aims for {fmtRate(t.bandNominal, 0)}</span>}
+              </>
+            ) : t.bandNominal != null ? `aims for ${fmtRate(t.bandNominal, 0)}` : 'outcome landed in the band'
+          }
+        />
+        <StatCell
+          k={`${isReplay ? 'Replayed ' : ''}${t.source === 'scorecard' ? (isReplay ? 'matured' : 'Matured') : isReplay ? 'scored' : 'Scored'} calls`}
           v={fmtNum(t.n)}
           sub={
             <>
@@ -1380,8 +1510,13 @@ function TrackRecord({ rows, history, scorecard, horizon, setHorizon, sample, fa
       <div className="grid lg:grid-cols-12">
         <div className="lg:col-span-8 min-w-0 lg:border-r border-ink/10">
           {rows && scored ? (
-            <div className="h-[220px] sm:h-[260px] p-1">
-              <TrackRecordChart rows={rows} resetKey={horizon} />
+            <div className="relative h-[220px] sm:h-[260px] p-1">
+              <TrackRecordChart rows={rows} resetKey={`${src}|${horizon}`} />
+              {isReplay && (
+                <span aria-hidden className="pointer-events-none absolute left-3 top-2 z-10 small-caps text-[10px] tracking-[0.2em] px-1.5 py-0.5 border border-ink/60 bg-canvas/90 text-ink">
+                  Replayed
+                </span>
+              )}
             </div>
           ) : (
             <div className="p-4">
@@ -1389,7 +1524,7 @@ function TrackRecord({ rows, history, scorecard, horizon, setHorizon, sample, fa
             </div>
           )}
           <div className="px-4 py-2 border-t border-ink/10 flex flex-wrap gap-x-5 gap-y-1 font-mono text-[10px] text-muted">
-            <span className="text-ink/80">Last 7 days</span>
+            <span className="text-ink/80">{isReplay ? `Replayed · ${span ?? `last ${logDays} days`}` : `Last ${LIVE_HISTORY_DAYS} days`}</span>
             <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-4 h-0.5 bg-ink" />Realized</span>
             {(rows ?? []).some((r) => r.hit != null && !isPlaceholderCall(r, null)) ? (
               <>
@@ -1404,7 +1539,7 @@ function TrackRecord({ rows, history, scorecard, horizon, setHorizon, sample, fa
           {t.rolling.length >= 2 && (
             <div className="px-3 sm:px-4 py-3 border-t border-ink/10">
               <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 mb-2">
-                <h3 className="small-caps text-[10px] tracking-[0.18em] text-ink">Rolling hit rate · last {rollingN} calls</h3>
+                <h3 className="small-caps text-[10px] tracking-[0.18em] text-ink">Rolling hit rate · last {rollingN} {isReplay ? 'replayed ' : ''}calls</h3>
                 <span className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-[10px] text-muted">
                   <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-4 h-0.5 bg-ink" />Model {fmtRate(t.rolling[t.rolling.length - 1].rate, 0)} now</span>
                   <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-4 border-t border-dotted border-ink/60" />Coin flip</span>
@@ -1416,7 +1551,7 @@ function TrackRecord({ rows, history, scorecard, horizon, setHorizon, sample, fa
           )}
         </div>
         <div className="lg:col-span-4 min-w-0 px-3 sm:px-4 py-3 border-t lg:border-t-0 border-ink/10">
-          <h3 className="small-caps text-[10px] tracking-[0.18em] text-ink">Calibration · did its chances come true?</h3>
+          <h3 className="small-caps text-[10px] tracking-[0.18em] text-ink">Calibration · {isReplay ? 'replayed · ' : ''}did its chances come true?</h3>
           <p className="mt-2 text-[13px] text-ink leading-snug">{cal.text}.</p>
           {t.bins.length > 0 && (
             <>
@@ -1449,14 +1584,14 @@ function TrackRecord({ rows, history, scorecard, horizon, setHorizon, sample, fa
                   : t.bins.some((b) => b.ci)
                     ? 'the vertical lines show the margin of error where known, otherwise the gap between what it said and what happened'
                     : 'the vertical lines show the gap between what it said and what happened'}
-                .{t.source === 'scorecard' && t.binsSource === 'history' ? ' The scorecard has no calibration for this horizon, so this uses the last 7 days of calls.' : ''}
+                .{t.source === 'scorecard' && t.binsSource === 'history' ? (isReplay ? ' The replayed scorecard has no calibration for this horizon, so this uses the replayed calls.' : ` The scorecard has no calibration for this horizon, so this uses the last ${LIVE_HISTORY_DAYS} days of calls.`) : ''}
               </p>
             </>
           )}
         </div>
       </div>
-      {rows && <CallLog rows={rows} horizon={horizon} now={now} />}
-      <HorizonTrackTable history={history} scorecard={scorecard} horizon={horizon} setHorizon={setHorizon} bt={bt} />
+      {rows && <CallLog rows={rows} horizon={horizon} now={now} period={isReplay ? span ?? `last ${logDays} days` : `last ${logDays} days`} replay={isReplay} />}
+      <HorizonTrackTable history={history} scorecard={scorecard} horizon={horizon} setHorizon={setHorizon} bt={bt} replay={isReplay} />
     </section>
   );
 }
@@ -1759,12 +1894,18 @@ export default function PredictPage() {
   const { search } = location;
   const navigate = useNavigate();
   const forced = mockForced(search);
-  const d = usePredictData(forced, { xPaused: mockXPaused(search), stub: mockStub(search), fallback: mockFallback(search), gbmError: mockGbmError(search) });
+  const [horizon, setHorizon] = useState<Horizon>('6h');
+  // Track record: Live by default, Replayed only while the live scorecard is pending,
+  // unless the visitor picks one. The replay is fetched only while it is shown.
+  const [userSrc, setUserSrc] = useState<TrackSource | null>(null);
+  const [replayOn, setReplayOn] = useState(false);
+  const d = usePredictData(forced, { xPaused: mockXPaused(search), stub: mockStub(search), fallback: mockFallback(search), gbmError: mockGbmError(search), replay: replayOn ? horizon : null });
+  const trackSrc = userSrc ?? defaultTrackSource(d.scorecard);
+  useEffect(() => setReplayOn(trackSrc === 'replay'), [trackSrc]);
   const sample = d.mode === 'sample';
   const reduced = usePrefersReducedMotion();
   const now = useNow(1000);
   const tick = useLivePrice(d.mode === 'live' ? 'live' : d.mode === 'sample' ? 'sample' : 'off', sample ? d.live?.price.last ?? null : null);
-  const [horizon, setHorizon] = useState<Horizon>('6h');
   const feed = useMemo(() => toFeed(d.posts, d.news), [d.posts, d.news]);
   const [winPick, setWin] = useState<string | null>(null);
   const windows = d.backtest?.windows ?? [];
@@ -1897,7 +2038,7 @@ export default function PredictPage() {
 
             <Broadcast items={feed} reduced={reduced} sample={sample} now={now} xPause={xPause} postsFailed={d.failed.posts} newsFailed={d.failed.news} />
 
-            <TrackRecord rows={d.history?.[horizon] ?? null} history={d.history} scorecard={d.scorecard} horizon={horizon} setHorizon={setHorizon} sample={sample} failed={!!d.historyFailed[horizon]} now={now} bt={btRows} />
+            <TrackRecord rows={d.history?.[horizon] ?? null} history={d.history} scorecard={d.scorecard} failed={!!d.historyFailed[horizon]} replay={d.replay} src={trackSrc} setSrc={setUserSrc} horizon={horizon} setHorizon={setHorizon} sample={sample} now={now} bt={btRows} />
             <ModelQuality
               d={d}
               rows={btRows}

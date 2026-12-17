@@ -1,7 +1,7 @@
 // Pure helpers for /predict, kept free of React and the chart library so they can be
 // unit-tested (see logic.test.ts).
 
-import { HORIZON_HOURS, type Backtest, type BacktestExtras, type BacktestHorizon, type HistoryRow, type Horizon, type Prediction, type Scorecard, type ScorecardCalBin, type ScorecardHorizon, type ScorecardHorizonStatus } from './types';
+import { HORIZON_HOURS, type Backtest, type BacktestExtras, type BacktestHorizon, type HistoryRow, type Horizon, type Prediction, type Scorecard, type ScorecardCalBin, type ScorecardHorizon, type ScorecardHorizonStatus, type TrackSource } from './types';
 import { fmtCountdown, toSec } from './format';
 
 export const STEP = 1800; // 30m grid, seconds
@@ -210,14 +210,21 @@ export function acceptSeed(s: { cancelled: boolean; pricedAlready: boolean; fall
 
 /** History rows to draw as "past calls": target time inside the chart and already
  *  reached (at or before the last bar). Calls still pending are the forward path. */
-export function pastCalls<T extends { target_time: string; pred_price: number }>(
+export function pastCalls<T extends { target_time: string; pred_price: number | null }>(
   rows: T[],
   t0: number,
   anchorT: number
-): (T & { ts: number })[] {
+): (T & { ts: number; pred_price: number })[] {
   return rows
     .map((r) => ({ ...r, ts: toSec(r.target_time) }))
-    .filter((r) => r.ts >= t0 && r.ts <= anchorT && Number.isFinite(r.pred_price));
+    .filter((r): r is T & { ts: number; pred_price: number } => r.ts >= t0 && r.ts <= anchorT && r.pred_price != null && Number.isFinite(r.pred_price));
+}
+
+/** Band points for the rows that have a range (early replayed calls don't). */
+export function bandPoints<T extends { ts: number; band_lo: number | null; band_hi: number | null }>(rows: T[]): { time: number; lo: number; hi: number }[] {
+  const out: { time: number; lo: number; hi: number }[] = [];
+  for (const r of rows) if (r.band_lo != null && r.band_hi != null && Number.isFinite(r.band_lo) && Number.isFinite(r.band_hi)) out.push({ time: r.ts, lo: r.band_lo, hi: r.band_hi });
+  return out.sort((x, y) => x.time - y.time);
 }
 
 // ── Reading a call at a glance ───────────────────────────────────────────────
@@ -601,8 +608,8 @@ type Scorable = Provenance & {
   matured?: boolean | null;
   actual_price: number | null;
   base_price?: number | null;
-  band_lo: number;
-  band_hi: number;
+  band_lo: number | null;
+  band_hi: number | null;
   in_band?: boolean | null;
 };
 
@@ -610,6 +617,8 @@ type Scorable = Provenance & {
 export function inBandOf(r: Pick<Scorable, 'in_band' | 'actual_price' | 'band_lo' | 'band_hi'>): boolean | null {
   if (r.in_band != null) return r.in_band;
   if (r.actual_price == null || !Number.isFinite(r.actual_price)) return null;
+  // No range on this call (early replayed calls): nothing to land inside.
+  if (r.band_lo == null || r.band_hi == null || !Number.isFinite(r.band_lo) || !Number.isFinite(r.band_hi)) return null;
   const lo = Math.min(r.band_lo, r.band_hi);
   const hi = Math.max(r.band_lo, r.band_hi);
   return r.actual_price >= lo && r.actual_price <= hi;
@@ -724,7 +733,7 @@ export function calibrationVerdict(bins: CalBin[], tol = 0.03): { kind: 'few' | 
 }
 
 /** One horizon's forward-test summary: hit rate, inside-band rate and the live baselines. */
-export function trackSummary(rows: Scorable[] | null | undefined): { n: number; hitRate: number | null; inBand: number | null; alwaysUp: number | null } {
+export function trackSummary(rows: Scorable[] | null | undefined): { n: number; hitRate: number | null; inBand: number | null; nBand: number; alwaysUp: number | null } {
   const s = scoredCalls(rows ?? []);
   // Band coverage counts every matured call, as the scorecard does; the hit rate only scored ones.
   const band = maturedCalls(rows).map(inBandOf).filter((v): v is boolean => v != null);
@@ -732,6 +741,7 @@ export function trackSummary(rows: Scorable[] | null | undefined): { n: number; 
     n: s.length,
     hitRate: s.length ? s.filter((r) => r.hit).length / s.length : null,
     inBand: band.length ? band.filter(Boolean).length / band.length : null,
+    nBand: band.length,
     alwaysUp: alwaysUpRate(rows ?? [])?.rate ?? null,
   };
 }
@@ -805,6 +815,8 @@ export interface TrackStats {
   /** 95% interval, sized on independent calls */
   hitCi: [number, number] | null;
   inBand: number | null;
+  /** calls the inside-range rate is over (replayed calls without a range are left out) */
+  nBand: number | null;
   bandNominal: number | null;
   /** Brier skill vs always-50/50; >0 = its stated chances beat a coin flip */
   brierSkill: number | null;
@@ -841,7 +853,7 @@ export function trackStats(sc: Scorecard | null | undefined, h: Horizon, rows: H
     if (r.status !== 'ok')
       // Warming up: too few matured calls to score; the API sends counts only, and the page
       // makes no rate claim of its own for this model version either.
-      return { ...counts, nScored: 0, hitRate: null, hitCi: null, inBand: null, brierSkill: null, baselines: [], rolling: [], bins: [], binsSource: 'scorecard' };
+      return { ...counts, nScored: 0, hitRate: null, hitCi: null, inBand: null, nBand: null, brierSkill: null, baselines: [], rolling: [], bins: [], binsSource: 'scorecard' };
     const hr = r.hit_rate;
     const baselines: TrackStats['baselines'] = [];
     const mo = r.baselines?.momentum?.hit_rate;
@@ -853,6 +865,7 @@ export function trackStats(sc: Scorecard | null | undefined, h: Horizon, rows: H
       hitRate: hr && hr.n > 0 ? hr.rate : null,
       hitCi: hr && hr.n > 0 ? independentCi(hr.rate, hr.n, r.n_independent, hr.ci95) : null,
       inBand: r.band_coverage && r.band_coverage.n > 0 ? r.band_coverage.rate : null,
+      nBand: r.band_coverage ? r.band_coverage.n : null,
       brierSkill: r.skill_vs_naive?.brier ?? null,
       baselines,
       rolling: (r.rolling ?? [])
@@ -877,6 +890,7 @@ export function trackStats(sc: Scorecard | null | undefined, h: Horizon, rows: H
     hitRate: s.hitRate,
     hitCi: null,
     inBand: s.inBand,
+    nBand: s.nBand,
     bandNominal: nominal,
     brierSkill: null,
     baselines: s.alwaysUp != null ? [{ key: 'always_up', label: 'always up', rate: s.alwaysUp }] : [],
@@ -1047,4 +1061,40 @@ export function padLogicalRight(r: LogicalRange, plotWidth: number, padPx: numbe
   if (!(bars > 0) || !(plotWidth > padPx) || !(padPx > 0)) return r;
   const need = (padPx * bars) / (plotWidth - padPx);
   return { from: r.from, to: Math.max(r.to, r.to + need) };
+}
+
+// ── Live / replayed record ───────────────────────────────────────────────────
+/** The replayed record's label, everywhere it is named in full. */
+export const REPLAY_LABEL = 'Replayed (model trained before this period)';
+
+/** Which record the track record opens on: Live, unless the live scorecard is still pending
+ *  (no live call has matured), in which case the replayed record is the only one to show. */
+export function defaultTrackSource(live: Pick<Scorecard, 'status'> | null | undefined): TrackSource {
+  return live?.status === 'pending' ? 'replay' : 'live';
+}
+
+/** A /scorecard answer for the requested record, or null when it is malformed or echoes the
+ *  other record (so live numbers are never shown as replayed, or replayed ones as live). */
+export function acceptScorecard(sc: unknown, want: TrackSource): Scorecard | null {
+  if (!sc || typeof sc !== 'object') return null;
+  const o = sc as Scorecard;
+  if (!o.status || !o.horizons || typeof o.horizons !== 'object' || Array.isArray(o.horizons)) return null;
+  if ((o.source ?? 'live') !== want) return null;
+  return o;
+}
+
+/** /history rows for the requested record, or null when any row says it is from the other one.
+ *  Rows without the field are kept only for live (older APIs had no replayed record). */
+export function acceptHistoryRows(rows: HistoryRow[], want: TrackSource): HistoryRow[] | null {
+  for (const r of rows) if ((r.source ?? 'live') !== want) return null;
+  return rows;
+}
+
+/** The replayed record's period from the scorecard's versions, e.g. ["2026-11-02T…", "2026-12-17T…"]. */
+export function recordSpan(sc: Pick<Scorecard, 'versions'> | null | undefined): [string, string] | null {
+  const v = (sc?.versions ?? []).filter((x) => x && x.first && x.last);
+  if (!v.length) return null;
+  const first = v.map((x) => x.first).sort()[0];
+  const last = v.map((x) => x.last).sort().slice(-1)[0];
+  return [first, last];
 }

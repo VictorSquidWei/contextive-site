@@ -3,9 +3,9 @@
 // answered, a failed poll keeps the last real reading and marks it stale).
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { POLL_MS, PREDICT_API_BASE, PREDICT_API_KEY, PREDICT_PATH } from './config';
+import { LIVE_HISTORY_DAYS, POLL_MS, PREDICT_API_BASE, PREDICT_API_KEY, PREDICT_PATH, REPLAY_DAYS } from './config';
 import { buildFixtures } from './fixtures';
-import { mergeHistory } from './logic';
+import { acceptHistoryRows, acceptScorecard, mergeHistory } from './logic';
 import {
   HORIZONS,
   type Horizon,
@@ -72,9 +72,21 @@ export interface PredictData {
   failed: { bars: boolean; history: boolean; posts: boolean; news: boolean; backtest: boolean };
   /** per-horizon: the last /history request for that horizon failed */
   historyFailed: Partial<Record<Horizon, boolean>>;
+  /** Replayed record (model trained before the period). Fetched only while it is selected. */
+  replay: ReplayData;
 }
 
-function usePoll(enabled: boolean, ms: number, run: (signal: AbortSignal) => Promise<void>) {
+export interface ReplayData {
+  scorecard: Scorecard | null;
+  /** cached per horizon: each replayed history is ~0.8 MB, so only the selected one is fetched */
+  history: Partial<Record<Horizon, HistoryRow[]>>;
+  /** history failures are per horizon, like the cache, so one horizon's error never marks another */
+  failed: { scorecard: boolean; history: Partial<Record<Horizon, boolean>> };
+}
+
+const NO_REPLAY: ReplayData = { scorecard: null, history: {}, failed: { scorecard: false, history: {} } };
+
+function usePoll(enabled: boolean, ms: number, run: (signal: AbortSignal) => Promise<void>, key: string = '') {
   const ref = useRef(run);
   ref.current = run;
   useEffect(() => {
@@ -109,14 +121,15 @@ function usePoll(enabled: boolean, ms: number, run: (signal: AbortSignal) => Pro
       clearTimeout(t);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [enabled, ms]);
+  }, [enabled, ms, key]);
 }
 
-export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean; stub?: boolean; fallback?: boolean; gbmError?: boolean } = {}): PredictData {
+export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean; stub?: boolean; fallback?: boolean; gbmError?: boolean; replay?: Horizon | null } = {}): PredictData {
   const xPaused = !!opts.xPaused;
   const stub = !!opts.stub;
   const fallback = !!opts.fallback;
   const gbmError = !!opts.gbmError;
+  const replayH = opts.replay ?? null;
   const fixtures = useMemo(() => (forcedSample ? buildFixtures(Date.now(), { xPaused, stub, fallback, gbmError }) : null), [forcedSample, xPaused, stub, fallback, gbmError]);
   const [mode, setMode] = useState<DataMode>(forcedSample ? 'sample' : 'connecting');
   const [sampleReason, setSampleReason] = useState<SampleReason>(forcedSample ? 'forced' : null);
@@ -134,6 +147,9 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean;
   const [scorecard, setScorecard] = useState<Scorecard | null>(null);
   const [failed, setFailed] = useState({ bars: false, history: false, posts: false, news: false, backtest: false });
   const [historyFailed, setHistoryFailed] = useState<Partial<Record<Horizon, boolean>>>({});
+  const [replaySc, setReplaySc] = useState<Scorecard | null>(null);
+  const [replayHist, setReplayHist] = useState<Partial<Record<Horizon, HistoryRow[]>>>({});
+  const [replayFailed, setReplayFailed] = useState<ReplayData['failed']>({ scorecard: false, history: {} });
   const everLive = useRef(false);
   const fail = (k: keyof typeof failed, v: boolean) => setFailed((f) => (f[k] === v ? f : { ...f, [k]: v }));
 
@@ -187,12 +203,14 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean;
     }
   });
   usePoll(isLive, POLL_MS.slow, async (signal) => {
-    const res = await Promise.allSettled(HORIZONS.map((h) => getJson(`/history?horizon=${h}&days=7`, signal)));
+    const res = await Promise.allSettled(HORIZONS.map((h) => getJson(`/history?source=live&horizon=${h}&days=${LIVE_HISTORY_DAYS}`, signal)));
     if (signal.aborted) return;
     const fresh: Partial<Record<string, HistoryRow[]>> = {};
     const bad: Partial<Record<Horizon, boolean>> = {};
     res.forEach((r, i) => {
-      if (r.status === 'fulfilled') fresh[HORIZONS[i]] = asList<HistoryRow>(r.value);
+      // A response that carries replayed rows is never shown as live.
+      const rows = r.status === 'fulfilled' ? acceptHistoryRows(asList<HistoryRow>(r.value), 'live') : null;
+      if (rows) fresh[HORIZONS[i]] = rows;
       else bad[HORIZONS[i]] = true;
     });
     // Keep the last good rows for horizons that failed this round.
@@ -223,13 +241,50 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean;
   // null and the track record is computed from /history; a failed poll keeps the last one.
   usePoll(isLive, POLL_MS.slow, async (signal) => {
     try {
-      const sc = await getJson<Scorecard>('/scorecard?days=30&window=48', signal);
-      if (!sc || typeof sc !== 'object' || !sc.status || !sc.horizons || typeof sc.horizons !== 'object' || Array.isArray(sc.horizons)) throw new Error('bad shape');
+      const sc = acceptScorecard(await getJson<unknown>('/scorecard?source=live&days=30&window=48', signal), 'live');
+      if (!sc) throw new Error('bad shape');
       setScorecard(sc);
     } catch {
       // keep the last good scorecard
     }
   });
+
+  // Replayed record: polled only while the visitor has it selected.
+  const replayOn = isLive && replayH !== null;
+  usePoll(replayOn, POLL_MS.slow, async (signal) => {
+    try {
+      const sc = acceptScorecard(await getJson<unknown>(`/scorecard?source=replay&days=${REPLAY_DAYS}&window=48`, signal), 'replay');
+      if (!sc) throw new Error('bad shape');
+      setReplaySc(sc);
+      setReplayFailed((f) => (f.scorecard ? { ...f, scorecard: false } : f));
+    } catch {
+      if (!signal.aborted) setReplayFailed((f) => (f.scorecard ? f : { ...f, scorecard: true }));
+    }
+  });
+  // Keyed on the horizon so switching horizons fetches straight away.
+  usePoll(
+    replayOn,
+    POLL_MS.slow,
+    async (signal) => {
+      if (!replayH) return;
+      try {
+        const rows = acceptHistoryRows(asList<HistoryRow>(await getJson(`/history?source=replay&horizon=${replayH}&days=${REPLAY_DAYS}`, signal)), 'replay');
+        if (!rows) throw new Error('not replayed rows');
+        setReplayHist((prev) => ({ ...prev, [replayH]: rows }));
+        setReplayFailed((f) => (f.history[replayH] ? { ...f, history: { ...f.history, [replayH]: false } } : f));
+      } catch {
+        if (!signal.aborted) setReplayFailed((f) => (f.history[replayH] ? f : { ...f, history: { ...f.history, [replayH]: true } }));
+      }
+    },
+    replayH ?? '',
+  );
+
+  const wantReplay = replayH !== null;
+  const sampleRp = useMemo(() => (wantReplay && sample ? sampleReplay(sample) : NO_REPLAY), [wantReplay, sample]);
+  const replay = useMemo<ReplayData>(
+    () => (wantReplay ? { scorecard: replaySc, history: replayHist, failed: replayFailed } : NO_REPLAY),
+    [wantReplay, replaySc, replayHist, replayFailed],
+  );
 
   if (mode === 'sample' && sample) {
     return {
@@ -248,7 +303,22 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean;
       scorecard: sample.scorecard,
       failed: { bars: false, history: false, posts: false, news: false, backtest: false },
       historyFailed: {},
+      // Sample replay is the same SAMPLE data relabelled; the page keeps the SAMPLE tag on it.
+      replay: sampleRp,
     };
   }
-  return { mode, sampleReason, live, liveStale, liveUpdatedAt, bars, history, posts, postsStatus, backtestPending, news, backtest, scorecard, failed, historyFailed };
+  return { mode, sampleReason, live, liveStale, liveUpdatedAt, bars, history, posts, postsStatus, backtestPending, news, backtest, scorecard, failed, historyFailed, replay };
+}
+
+function sampleReplay(sample: NonNullable<ReturnType<typeof buildFixtures>>): ReplayData {
+  const history: Partial<Record<Horizon, HistoryRow[]>> = {};
+  for (const h of HORIZONS) {
+    const rows = sample.history?.[h];
+    if (rows) history[h] = rows.map((r) => ({ ...r, source: 'replay' as const }));
+  }
+  return {
+    scorecard: sample.scorecard ? { ...sample.scorecard, source: 'replay' } : null,
+    history,
+    failed: { scorecard: false, history: {} },
+  };
 }
