@@ -14,7 +14,7 @@ import { mockFallback, mockForced, mockGbmError, mockStub, mockXPaused } from '.
 import { usePredictData, type PredictData } from './usePredictData';
 import { useLivePrice, useNow, usePrefersReducedMotion, type LiveTick } from './useLivePrice';
 import { MainChart, TrackRecordChart } from './charts';
-import { calledDir, rollingScale, type TrackStats, topBaseline, beatsText, calibrationVerdict, inBandOf, MIN_CAL_N, trackStats, type CalBin, bestHorizon, callLean, callSummary, chanceOf, forecastHeadline, stripScale, stripY, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout, qualityVerdict, typicalMissText, brierText, type QualityKind, qualityCallNote } from './logic';
+import { featureSentence, edgeText, extrasFor, heldOutRead, calledDir, rollingScale, type TrackStats, topBaseline, beatsText, calibrationVerdict, inBandOf, MIN_CAL_N, trackStats, type CalBin, bestHorizon, callLean, callSummary, chanceOf, forecastHeadline, stripScale, stripY, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout, qualityVerdict, typicalMissText, brierText, type QualityKind, qualityCallNote } from './logic';
 import { fmtAgo, fmtClock, fmtCountdown, fmtDay, fmtNum, fmtPct, fmtPriceRange, fmtRate, priceParts } from './format';
 import {
   HORIZONS,
@@ -1487,6 +1487,7 @@ const fmtAuc = (v: number | null | undefined) => (v == null || !Number.isFinite(
 
 const VERDICT_TONE: Record<QualityKind, string> = {
   beats: 'bg-ink text-paper',
+  noise: 'border border-ink/50 text-ink',
   mixed: 'border border-ink/50 text-ink',
   none: 'border border-ink/25 text-muted',
   few: 'border border-dashed border-ink/40 text-muted',
@@ -1525,19 +1526,23 @@ function ModelQuality({
   const windows = bt?.windows ?? [];
   const w = windows.find((x) => x.id === win) ?? null;
   const r = rows.find((x) => x.horizon === horizon) ?? null;
-  const v = qualityVerdict(r);
+  const exOf = (x: BacktestHorizon) => extrasFor(x, bt?.extras, windows);
+  const v = qualityVerdict(r, r ? exOf(r) : null);
+  const read = r ? heldOutRead(r, exOf(r)) : null;
+  const priceOnlyHs = rows.filter((x) => heldOutRead(x, exOf(x)).modelIsPriceOnly).map((x) => x.horizon);
   const aucs = rows.flatMap((x) => [x.model_auc, x.price_only_auc, x.naive_auc]).filter((x): x is number => x != null && Number.isFinite(x));
   const lo = Math.min(0.48, ...aucs.map((x) => x - 0.01));
   const hi = Math.max(0.58, ...aucs.map((x) => x + 0.01));
   const X = (x: number) => `${Math.max(0, Math.min(1, (x - lo) / (hi - lo))) * 100}%`;
   const start = w?.start ?? rows[0]?.test_start;
   const end = w?.end ?? rows[0]?.test_end;
-  const beatsCount = rows.filter((x) => qualityVerdict(x).kind === 'beats').length;
+  const beatsCount = rows.filter((x) => qualityVerdict(x, exOf(x)).kind === 'beats').length;
   const lead = !rows.length
     ? null
     : beatsCount === 0
       ? 'On the held-out test, no horizon clearly beats the simple baselines yet.'
       : `On the held-out test, the model beats both simple baselines at ${beatsCount} of ${rows.length} horizons, by small margins.`;
+  const list = (hs: string[]) => (hs.length < 2 ? hs.join('') : `${hs.slice(0, -1).join(', ')} and ${hs[hs.length - 1]}`);
   const miss = typicalMissText(r?.mae_pct, r?.naive_mae_pct);
   const brier = brierText(r?.brier_skill);
 
@@ -1554,7 +1559,7 @@ function ModelQuality({
           <div className="px-3 sm:px-4 pt-4 pb-3">
             <h2 id="pd-acc" className="font-display font-bold text-[20px] sm:text-[24px] leading-tight text-ink text-balance max-w-[48ch]">{lead}</h2>
             <p className="mt-1 text-[13px] text-muted max-w-[72ch]">
-              Calls it never saw while it was built{start && end ? `, ${fmtDay(start)} – ${fmtDay(end)}` : ''}{w ? ` (${w.label})` : ''}. A small edge is normal for short-term price moves and does not mean it will make money.
+              Calls it never saw while it was built{start && end ? `, ${fmtDay(start)} – ${fmtDay(end)}` : ''}.{w ? ` Test window: ${w.label}.` : ''} A small edge is normal for short-term price moves and does not mean it will make money.
             </p>
             {callNote && (
               <p role="note" className="mt-2 text-[12px] text-ink border-l-2 border-ink/40 pl-2 max-w-[72ch]">{callNote}</p>
@@ -1569,9 +1574,15 @@ function ModelQuality({
                 <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-0.5 h-3 bg-ink/50" />Naive</span>
                 <span className="sm:ml-auto">Skill score (AUC) · 0.50 = coin flip</span>
               </div>
+              {priceOnlyHs.length > 0 && (
+                <p className="px-3 sm:px-4 pt-1 text-[11px] text-muted leading-snug">
+                  {list(priceOnlyHs)} {priceOnlyHs.length > 1 ? 'use' : 'uses'} price data only, so the model is the price-only model there and is compared with a coin flip instead.
+                </p>
+              )}
               <ul className="py-2">
                 {rows.map((x) => {
-                  const xv = qualityVerdict(x);
+                  const xr = heldOutRead(x, exOf(x));
+                  const xv = qualityVerdict(x, exOf(x));
                   const on = x.horizon === horizon;
                   return (
                     <li key={x.horizon}>
@@ -1579,7 +1590,7 @@ function ModelQuality({
                         type="button"
                         onClick={() => setHorizon(x.horizon)}
                         aria-pressed={on}
-                        aria-label={`${x.horizon}: ${xv.short}${best === x.horizon ? ', most accurate' : ''}. Model AUC ${fmtAuc(x.model_auc)}, price-only ${fmtAuc(x.price_only_auc)}, naive ${fmtAuc(x.naive_auc)}`}
+                        aria-label={`${x.horizon}: ${xv.short}${best === x.horizon ? ', most accurate' : ''}. Model AUC ${fmtAuc(x.model_auc)}${xr.modelIsPriceOnly ? ' (price data only)' : `, price-only ${fmtAuc(x.price_only_auc)}`}, naive ${fmtAuc(x.naive_auc)}`}
                         className={`w-full grid grid-cols-[40px_minmax(0,1fr)] sm:grid-cols-[44px_minmax(0,1fr)_172px] xl:grid-cols-[44px_minmax(0,1fr)_200px] items-center gap-3 px-3 sm:px-4 py-2 text-left transition-colors duration-200 ${on ? 'bg-ink/[0.07]' : 'hover:bg-ink/[0.035]'}`}
                       >
                         <span className={`font-display font-bold text-[14px] ${on ? 'text-ink underline underline-offset-4' : 'text-ink'}`}>{x.horizon}</span>
@@ -1587,7 +1598,7 @@ function ModelQuality({
                           <span className="absolute inset-x-0 top-1/2 border-t border-ink/15" />
                           <span className="absolute top-0 bottom-0 border-l border-dashed border-ink/30" style={{ left: X(0.5) }} />
                           {x.naive_auc != null && <span className="absolute top-1 bottom-1 w-0.5 -ml-px bg-ink/50" style={{ left: X(x.naive_auc) }} />}
-                          {x.price_only_auc != null && <span className="absolute top-1/2 w-2.5 h-2.5 -ml-[5px] -mt-[5px] rounded-full border border-ink/70 bg-canvas" style={{ left: X(x.price_only_auc) }} />}
+                          {x.price_only_auc != null && !xr.modelIsPriceOnly && <span className="absolute top-1/2 w-2.5 h-2.5 -ml-[5px] -mt-[5px] rounded-full border border-ink/70 bg-canvas" style={{ left: X(x.price_only_auc) }} />}
                           {x.model_auc != null && <span className="absolute top-1/2 w-3 h-3 -ml-1.5 -mt-1.5 rounded-full bg-ink" style={{ left: X(x.model_auc) }} />}
                         </span>
                         <span className="col-start-2 sm:col-start-auto flex items-center justify-start sm:justify-end gap-1.5 -mt-1 sm:mt-0">
@@ -1622,9 +1633,17 @@ function ModelQuality({
                     <dt className="small-caps text-[9px] tracking-[0.16em] text-muted">Direction</dt>
                     <dd className="mt-0.5 text-ink">
                       Right {fmtRate(r.model_acc, 1)} of the time
-                      <span className="text-muted">{r.price_only_acc != null ? `, price-only ${fmtRate(r.price_only_acc, 1)}` : ''}{r.naive_acc != null ? `, naive ${fmtRate(r.naive_acc, 1)}` : ''}.</span>
+                      <span className="text-muted">{r.price_only_acc != null && !read?.modelIsPriceOnly ? `, price-only ${fmtRate(r.price_only_acc, 1)}` : ''}{r.naive_acc != null ? `, naive ${fmtRate(r.naive_acc, 1)}` : ''}.</span>
                     </dd>
                   </div>
+                  {read && read.edges.length > 0 && (
+                    <div className="py-2">
+                      <dt className="small-caps text-[9px] tracking-[0.16em] text-muted">Margin of error</dt>
+                      {read.edges.map((e) => (
+                        <dd key={e.vs} className="mt-0.5 text-ink">{edgeText(e)}</dd>
+                      ))}
+                    </div>
+                  )}
                   {r.band_coverage != null && (
                     <div className="py-2">
                       <dt className="small-caps text-[9px] tracking-[0.16em] text-muted">Likely range</dt>
@@ -1724,8 +1743,8 @@ function ModelQuality({
               ? `${fmtNum(bt.variants_tried)} model variants were tried before this one was picked, and the best of many tries tends to look better on paper than it does live. The live track record above is the fairer check. `
               : 'The live track record above is the fairer check. '}
             {best
-              ? `"Most accurate" marks the highest skill score among horizons that beat both baselines with at least ${fmtNum(MIN_N_EFF)} independent test windows.`
-              : `No horizon beats both baselines with at least ${fmtNum(MIN_N_EFF)} independent test windows in this window, so none is marked most accurate.`}
+              ? `"Most accurate" marks the highest skill score among horizons that beat both baselines, outside the margin of error where one is published, with at least ${fmtNum(MIN_N_EFF)} independent test windows.`
+              : `No horizon beats both baselines outside the margin of error with at least ${fmtNum(MIN_N_EFF)} independent test windows in this window, so none is marked most accurate.`}
           </p>
         </>
       )}
@@ -1750,7 +1769,8 @@ export default function PredictPage() {
   const windows = d.backtest?.windows ?? [];
   const win = windows.find((w) => w.id === winPick)?.id ?? windows[0]?.id ?? null;
   const btRows = rowsForWindow(d.backtest, win);
-  const best = bestHorizon(btRows);
+  const best = bestHorizon(btRows, d.backtest?.extras, d.backtest?.windows);
+  const features = featureSentence(d.backtest?.extras, HORIZONS);
   const xPause = d.live?.x_feed || (d.postsStatus && d.postsStatus !== 'ok' ? d.postsStatus : null);
   const price = tick.price ?? d.live?.price.last ?? null;
   const predictions = d.live?.predictions ?? [];
@@ -1904,8 +1924,10 @@ export default function PredictPage() {
             </p>
             <p>
               <span className="small-caps text-[9px] tracking-[0.2em] text-ink block mb-1">Methodology</span>
-              The model is trained on X mention volume, X post sentiment and price history. Sentiment uses only posts
-              first seen before the bar being predicted, and prices use the latest closed 30m bar. The no-LLM model is
+              {features
+                ? `${features.text} The feature set for each horizon was frozen before the test.${features.sentiment ? ' Sentiment uses only posts first seen before the bar being predicted.' : ''}`
+                : 'The model can draw on X mention volume, X post sentiment and price history; X data uses only posts first seen before the bar being predicted.'}{' '}
+              Prices use the latest closed 30m bar. The no-LLM model is
               tested on held-out data from 2026-01-01; any variant with an LLM in the loop is tested only after every
               model's release date. The live track record above is the forward test. Live price from Binance's public
               PEPE/USDT feed. Posts are shown as paraphrases, without usernames.
