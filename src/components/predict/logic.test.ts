@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { maturedCalls, calledDir, independentCi, rollingScale, topBaseline, beatsText, calFromScorecard, scorecardRow, trackStats, wilson, alwaysUpRate, calibrationBins, calibrationVerdict, inBandOf, rollingHitRate, scoredCalls, trackSummary, chanceOf, forecastHeadline, pickMarkLabels, stripScale, stripY, drawnHorizons, forecastSuffix, pastPlaceholderAt, isPlaceholderCall, PLACEHOLDER_TITLE, acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, segmentHorizon, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus } from './logic';
+import { maturedCalls, calledDir, independentCi, rollingScale, topBaseline, beatsText, calFromScorecard, scorecardRow, trackStats, wilson, alwaysUpRate, calibrationBins, calibrationVerdict, inBandOf, rollingHitRate, scoredCalls, trackSummary, chanceOf, forecastHeadline, pickMarkLabels, stripScale, stripY, drawnHorizons, forecastSuffix, pastPlaceholderAt, isPlaceholderCall, PLACEHOLDER_TITLE, acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, segmentHorizon, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus, qualityVerdict, typicalMissText, brierText } from './logic';
 import { fmtPrice, fmtPriceRange, priceParts } from './format';
 import { buildFixtures } from './fixtures';
 import type { BacktestHorizon, HistoryRow, Horizon, Prediction, Scorecard, ScorecardCalBin, ScorecardHorizon } from './types';
@@ -912,5 +912,31 @@ describe('band coverage in the history fallback', () => {
     const s = trackSummary(rows);
     expect(s.n).toBe(1);
     expect(s.inBand).toBeCloseTo(2 / 3, 9);
+  });
+});
+
+describe('how good is this', () => {
+  const r = (o: Partial<BacktestHorizon> = {}): BacktestHorizon => ({ horizon: '6h', window: 'w', test_n: 1000, n_eff: 156, model_acc: 0.54, model_auc: 0.556, price_only_acc: 0.52, price_only_auc: 0.531, naive_acc: 0.51, naive_auc: 0.5, baseline_acc: null, baseline_auc: null, brier_skill: 0.017, direction_hit_rate: null, band_coverage: 0.8, mae_pct: 0.0158, naive_mae_pct: 0.0169, ret_after_fees: null, ret_buy_hold: null, test_start: '', test_end: '', ...o });
+  it('qualityVerdict uses the badge gate', () => {
+    expect(qualityVerdict(r()).kind).toBe('beats');
+    expect(qualityVerdict(r({ n_eff: 99 })).kind).toBe('few');
+    expect(qualityVerdict(r({ n_eff: null })).kind).toBe('few');
+    expect(qualityVerdict(r({ model_auc: 0.52 })).kind).toBe('mixed');
+    expect(qualityVerdict(r({ model_auc: 0.52 })).text).toMatch(/naive baseline but not the price-only/);
+    expect(qualityVerdict(r({ model_auc: 0.49 })).kind).toBe('none');
+    expect(qualityVerdict(r({ naive_auc: null })).kind).toBe('unknown');
+    expect(qualityVerdict(null).kind).toBe('unknown');
+  });
+  it('typicalMissText compares with the naive guess', () => {
+    expect(typicalMissText(0.0158, 0.0169)).toMatch(/1\.58%.*7% closer than the naive guess \(1\.69%\)/);
+    expect(typicalMissText(0.02, 0.0199)).toMatch(/about the same as/);
+    expect(typicalMissText(0.022, 0.02)).toMatch(/10% further off/);
+    expect(typicalMissText(null, 0.02)).toBeNull();
+  });
+  it('brierText reads the sign', () => {
+    expect(brierText(0.017)).toMatch(/slightly better.*\+0\.017/);
+    expect(brierText(-0.011)).toMatch(/worse.*−0\.011/);
+    expect(brierText(0.002)).toMatch(/about as good/);
+    expect(brierText(null)).toBeNull();
   });
 });

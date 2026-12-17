@@ -873,3 +873,49 @@ export function rollingScale(rates: number[], refs: (number | null | undefined)[
   const hi = mx > 0.78 ? Math.min(1, Math.ceil((mx + 0.02) * 10 - 1e-9) / 10) : 0.8;
   return [lo, hi];
 }
+
+// ── How good is this (held-out backtest, in plain words) ────────────────────
+
+export type QualityKind = 'few' | 'beats' | 'mixed' | 'none' | 'unknown';
+
+/** One held-out horizon in plain words. Same gate as the Most-accurate badge: AUC against
+ *  both baselines, and at least MIN_N_EFF independent test windows before any claim. */
+export function qualityVerdict(r: BacktestHorizon | null | undefined): { kind: QualityKind; short: string; text: string } {
+  if (!r) return { kind: 'unknown', short: 'No result', text: 'No held-out result for this horizon.' };
+  const n = typeof r.n_eff === 'number' && Number.isFinite(r.n_eff) ? r.n_eff : null;
+  const ok = (v: number | null | undefined): v is number => v != null && Number.isFinite(v);
+  if (!ok(r.model_auc) || !ok(r.price_only_auc) || !ok(r.naive_auc))
+    return { kind: 'unknown', short: 'Incomplete', text: 'The test is missing a baseline, so there is nothing fair to compare against.' };
+  const po = r.model_auc > r.price_only_auc;
+  const nv = r.model_auc > r.naive_auc;
+  if (n == null || n < MIN_N_EFF)
+    return {
+      kind: 'few',
+      short: 'Too few tests',
+      text: `Only ${n == null ? 'an unknown number of' : n} independent test windows (needs ${MIN_N_EFF}), too few to tell skill from luck.`,
+    };
+  if (po && nv) return { kind: 'beats', short: 'Beats both', text: 'Better than both simple baselines on the held-out test, by a small margin.' };
+  if (po || nv)
+    return { kind: 'mixed', short: 'Mixed', text: `Better than the ${po ? 'price-only' : 'naive'} baseline but not the ${po ? 'naive' : 'price-only'} one.` };
+  return { kind: 'none', short: 'No better', text: 'No better than a simple baseline on the held-out test.' };
+}
+
+/** Typical miss of the price call vs the naive guess, in plain words (mae as fractions). */
+export function typicalMissText(mae: number | null | undefined, naive: number | null | undefined): string | null {
+  if (mae == null || !Number.isFinite(mae)) return null;
+  const m = `${(mae * 100).toFixed(2)}%`;
+  if (naive == null || !Number.isFinite(naive) || naive <= 0) return `Its price call missed by ${m} on a typical call.`;
+  const d = mae / naive - 1;
+  const cmp = Math.abs(d) < 0.01 ? 'about the same as' : d < 0 ? `${Math.round(-d * 100)}% closer than` : `${Math.round(d * 100)}% further off than`;
+  return `Its price call missed by ${m} on a typical call, ${cmp} the naive guess (${(naive * 100).toFixed(2)}%).`;
+}
+
+/** Brier skill in plain words: >0 means its stated chances beat the baseline's. */
+export function brierText(s: number | null | undefined): string | null {
+  if (s == null || !Number.isFinite(s)) return null;
+  const v = `${s >= 0 ? '+' : '−'}${Math.abs(s).toFixed(3)}`;
+  if (Math.abs(s) < 0.005) return `Its stated chances were about as good as the baseline's (Brier skill ${v}; 0 means no better).`;
+  return s > 0
+    ? `Its stated chances were slightly better than the baseline's (Brier skill ${v}; 0 means no better).`
+    : `Its stated chances were worse than the baseline's (Brier skill ${v}; 0 means no better).`;
+}
