@@ -224,7 +224,7 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean;
   usePoll(isLive, POLL_MS.slow, async (signal) => {
     try {
       const sc = await getJson<Scorecard>('/scorecard?days=30&window=48', signal);
-      if (!sc || typeof sc !== 'object' || !sc.status || !sc.horizons) throw new Error('bad shape');
+      if (!sc || typeof sc !== 'object' || !sc.status || !sc.horizons || typeof sc.horizons !== 'object' || Array.isArray(sc.horizons)) throw new Error('bad shape');
       setScorecard(sc);
     } catch {
       // keep the last good scorecard

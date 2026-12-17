@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { rollingScale, topBaseline, beatsText, calFromScorecard, scorecardRow, trackStats, wilson, alwaysUpRate, calibrationBins, calibrationVerdict, inBandOf, rollingHitRate, scoredCalls, trackSummary, chanceOf, forecastHeadline, pickMarkLabels, stripScale, stripY, drawnHorizons, forecastSuffix, pastPlaceholderAt, isPlaceholderCall, PLACEHOLDER_TITLE, acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, segmentHorizon, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus } from './logic';
+import { calledDir, independentCi, rollingScale, topBaseline, beatsText, calFromScorecard, scorecardRow, trackStats, wilson, alwaysUpRate, calibrationBins, calibrationVerdict, inBandOf, rollingHitRate, scoredCalls, trackSummary, chanceOf, forecastHeadline, pickMarkLabels, stripScale, stripY, drawnHorizons, forecastSuffix, pastPlaceholderAt, isPlaceholderCall, PLACEHOLDER_TITLE, acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, segmentHorizon, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus } from './logic';
 import { fmtPrice, fmtPriceRange, priceParts } from './format';
 import { buildFixtures } from './fixtures';
-import type { BacktestHorizon, HistoryRow, Horizon, Prediction, Scorecard, ScorecardHorizon } from './types';
+import type { BacktestHorizon, HistoryRow, Horizon, Prediction, Scorecard, ScorecardCalBin, ScorecardHorizon } from './types';
+import prodPending from './__fixtures__/scorecard.prod-pending.json';
+import apiOk from './__fixtures__/scorecard.api-ok.json';
+import apiMixed from './__fixtures__/scorecard.api-mixed.json';
 
 const iso = (s: number) => new Date(s * 1000).toISOString();
 
@@ -763,46 +766,92 @@ describe('track record helpers', () => {
 });
 
 describe('scorecard adapter', () => {
-  const hz = (h: Horizon, extra: Partial<ScorecardHorizon> = {}): ScorecardHorizon => ({ horizon: h, n: 120, hit_rate: 0.56, ...extra });
-  it('scorecardRow reads arrays and horizon-keyed objects', () => {
-    expect(scorecardRow({ status: 'ok', horizons: [hz('1h'), hz('6h', { n: 7 })] }, '6h')?.n).toBe(7);
-    expect(scorecardRow({ status: 'ok', horizons: { '3h': { n: 3, hit_rate: 0.5 } as ScorecardHorizon } }, '3h')).toMatchObject({ horizon: '3h', n: 3 });
+  // pending: captured from prod (curl https://api.contextive.info/v1/predict/pepe/scorecard).
+  // ok / mixed: produced by the API's own scorecard() (contextive-api app/predict/scorecard.py)
+  // on synthetic calls, so the shape is the server's, not a guess.
+  const pending = prodPending as unknown as Scorecard;
+  const ok = apiOk as unknown as Scorecard;
+  const mixed = apiMixed as unknown as Scorecard;
+  const bin = (x: Partial<ScorecardCalBin>): ScorecardCalBin => ({ lo: 0, hi: 0.1, n: 0, n_independent: 0, mean_p: null, frac_up: null, ci95: null, ...x });
+  const hz = (extra: Partial<ScorecardHorizon> = {}): ScorecardHorizon => ({
+    status: 'ok', n: 120, n_flat: 0, n_no_call: 0, n_primary: 120, n_fallback: 0, n_independent: 120, first_target: null, last_target: null,
+    hit_rate: { k: 67, n: 120, rate: 67 / 120, ci95: [0.47, 0.65] }, ...extra,
+  });
+  const card = (horizons: Scorecard['horizons'], extra: Partial<Scorecard> = {}): Scorecard => ({
+    as_of: iso(0), days: 30, window: 48, model_version: 'v1', versions: [], definitions: {}, nominal_band_coverage: 0.8, status: 'ok', min_matured: 20, horizons, ...extra,
+  });
+
+  it('scorecardRow reads the horizon-keyed payload', () => {
+    expect(scorecardRow(ok, '6h')?.status).toBe('ok');
+    expect(scorecardRow(mixed, '24h')?.status).toBe('warming_up');
+    expect(scorecardRow(pending, '1h')).toBeNull();
     expect(scorecardRow(null, '1h')).toBeNull();
+  });
+  it('prod pending scorecard falls back to /history with the nominal band', () => {
+    expect(pending.status).toBe('pending');
+    const t = trackStats(pending, '1h', []);
+    expect(t.source).toBe('history');
+    expect(t.bandNominal).toBe(0.8);
+  });
+  it('a warming_up horizon shows counts only, no rates', () => {
+    const raw = scorecardRow(mixed, '12h')!;
+    const t = trackStats(mixed, '12h', []);
+    expect(t).toMatchObject({ source: 'scorecard', status: 'warming_up', n: raw.n, minMatured: 20, hitRate: null, hitCi: null, inBand: null, rolling: [], bins: [] });
+    expect(t.baselines).toEqual([]);
+  });
+  it('an ok horizon reads the {k,n,rate,ci95} rates and the momentum baseline', () => {
+    const raw = scorecardRow(mixed, '1h')!;
+    const t = trackStats(mixed, '1h', []);
+    expect(t.status).toBe('ok');
+    expect(t.hitRate).toBe(raw.hit_rate!.rate);
+    expect(t.nScored).toBe(raw.hit_rate!.n);
+    expect(t.inBand).toBe(raw.band_coverage!.rate);
+    expect(t.brierSkill).toBe(raw.skill_vs_naive!.brier);
+    // naive is always 50/50: it has no hit rate, the coin flip line stands in for it
+    expect(t.baselines.map((b) => b.key)).toEqual(['momentum']);
+    expect(t.rolling.length).toBe(raw.rolling!.length);
+    expect(t.rolling.every((p, i, a) => !i || a[i - 1].t <= p.t)).toBe(true);
+    expect(t.binsSource).toBe('scorecard');
+  });
+  it('hit-rate interval is re-sized on independent calls', () => {
+    const raw = scorecardRow(mixed, '1h')!;
+    const t = trackStats(mixed, '1h', []);
+    expect(raw.n_independent).toBeLessThan(raw.hit_rate!.n);
+    expect(t.hitCi![1] - t.hitCi![0]).toBeGreaterThan(raw.hit_rate!.ci95![1] - raw.hit_rate!.ci95![0]);
+    // with no overlap the API's interval is kept
+    expect(independentCi(0.5, 100, 100, [0.4, 0.6])).toEqual([0.4, 0.6]);
+    expect(independentCi(null, 100, 10, [0.4, 0.6])).toBeNull();
   });
   it('calFromScorecard folds P(up) bins into called-direction bins', () => {
     const bins = calFromScorecard([
-      { n: 10, mean_p: 0.3, frac_up: 0.3, ci: [0.1, 0.6] },
-      { n: 0, mean_p: 0.55, frac_up: 0 },
-      { n: 20, mean_p: 0.62, frac_up: 0.6 },
+      bin({ lo: 0.3, hi: 0.4, n: 10, n_independent: 10, mean_p: 0.3, frac_up: 0.3, ci95: [0.1, 0.6] }),
+      bin({ lo: 0.5, hi: 0.6, n: 0 }),
+      bin({ lo: 0.6, hi: 0.7, n: 20, n_independent: 20, mean_p: 0.62, frac_up: 0.6 }),
     ]);
     expect(bins.map((b) => [b.n, +b.said.toFixed(2), +b.happened.toFixed(2)])).toEqual([[20, 0.62, 0.6], [10, 0.7, 0.7]]);
     expect(bins[1].ci?.map((v) => +v.toFixed(2))).toEqual([0.4, 0.9]);
   });
-  it('calFromScorecard merges mirrored bins into one confidence level', () => {
-    const bins = calFromScorecard([
-      { n: 30, mean_p: 0.43, frac_up: 0.4 },
-      { n: 10, mean_p: 0.57, frac_up: 0.7 },
+  it('calFromScorecard merges mirrored bins and sizes intervals on independent calls', () => {
+    const [m] = calFromScorecard([
+      bin({ n: 300, n_independent: 30, mean_p: 0.43, frac_up: 0.4 }),
+      bin({ n: 100, n_independent: 10, mean_p: 0.57, frac_up: 0.7 }),
     ]);
-    expect(bins).toHaveLength(1);
-    expect(bins[0].n).toBe(40);
-    expect(+bins[0].said.toFixed(3)).toBe(0.57);
-    expect(+bins[0].happened.toFixed(3)).toBe(0.625);
-    // no independent counts or intervals supplied: no interval claim
-    expect(bins[0].ci).toBeNull();
+    expect(m.n).toBe(400);
+    expect(m.nInd).toBe(40);
+    expect(+m.happened.toFixed(3)).toBe(0.625);
+    expect(m.ci![1] - m.ci![0]).toBeGreaterThan(0.25);
   });
-  it('trackStats prefers the scorecard, else computes from history', () => {
-    const sc: Scorecard = { status: 'ok', horizons: [hz('1h', { hit_rate_ci: [0.5, 0.62], baselines: { naive: { hit_rate: 0.51 }, momentum: { hit_rate: 0.49 } }, rolling: [{ t: 20, n: 48, hit_rate: 0.5 }, { t: 10, n: 48, hit_rate: 0.6 }] })] };
-    const t = trackStats(sc, '1h', []);
-    expect(t.source).toBe('scorecard');
-    expect(t.baselines.map((b) => b.key)).toEqual(['naive', 'momentum']);
-    expect(t.rolling.map((p) => p.t)).toEqual([10, 20]);
-    expect(trackStats(sc, '3h', []).source).toBe('history');
-    expect(trackStats({ ...sc, status: 'pending' }, '1h', []).source).toBe('history');
+  it('calFromScorecard reads the real API bins', () => {
+    const raw = scorecardRow(ok, '1h')!.calibration!;
+    const bins = calFromScorecard(raw);
+    expect(bins.length).toBeGreaterThan(0);
+    expect(bins.reduce((a, b) => a + b.n, 0)).toBe(raw.reduce((a, b) => a + b.n, 0));
+    expect(bins.every((b) => b.said >= 0.5 && b.ci != null)).toBe(true);
   });
   it('beatsText respects the margin of error', () => {
     expect(beatsText({ hitRate: 0.48, hitCi: null, baselines: [] })).toMatch(/does not beat a coin flip/);
-    expect(beatsText({ hitRate: 0.56, hitCi: [0.49, 0.62], baselines: [{ key: 'naive', label: 'naive', rate: 0.51 }] })).toMatch(/within the margin of error/);
-    expect(beatsText({ hitRate: 0.6, hitCi: [0.55, 0.65], baselines: [{ key: 'naive', label: 'naive', rate: 0.51 }] })).toMatch(/beyond the margin of error/);
+    expect(beatsText({ hitRate: 0.56, hitCi: [0.49, 0.62], baselines: [{ key: 'momentum', label: 'momentum', rate: 0.51 }] })).toMatch(/within the margin of error/);
+    expect(beatsText({ hitRate: 0.6, hitCi: [0.55, 0.65], baselines: [{ key: 'momentum', label: 'momentum', rate: 0.51 }] })).toMatch(/beyond the margin of error/);
     expect(beatsText({ hitRate: 0.55, hitCi: null, baselines: [{ key: 'always_up', label: 'always up', rate: 0.58 }] })).toMatch(/does not beat the always up baseline \(58%\)/);
   });
   it('calibrationVerdict treats a gap inside every margin of error as about right', () => {
@@ -817,34 +866,23 @@ describe('scorecard adapter', () => {
     expect(calibrationVerdict([b(0.55, 0.65, [0.6, 0.7]), b(0.65, 0.55, [0.5, 0.6])]).kind).toBe('mixed');
     expect(calibrationVerdict([b(0.55, 0.65, [0.6, 0.7]), b(0.65, 0.6, [0.5, 0.7])]).kind).toBe('under');
   });
-  it('calFromScorecard sizes merged intervals on independent calls', () => {
-    const [m] = calFromScorecard([
-      { n: 300, mean_p: 0.43, frac_up: 0.4, n_independent: 30 },
-      { n: 100, mean_p: 0.57, frac_up: 0.7, n_independent: 10 },
-    ]);
-    expect(m.nInd).toBe(40);
-    const [w] = calFromScorecard([
-      { n: 300, mean_p: 0.43, frac_up: 0.4 },
-      { n: 100, mean_p: 0.57, frac_up: 0.7 },
-    ]);
-    expect(w.ci).toBeNull();
-    expect(m.ci![1] - m.ci![0]).toBeGreaterThan(0.25);
-  });
   it('topBaseline never drops below a coin flip', () => {
-    expect(topBaseline({ baselines: [{ key: 'naive', label: 'naive', rate: 0.47 }] }).label).toBe('coin flip');
-    expect(topBaseline({ baselines: [{ key: 'naive', label: 'naive', rate: 0.51 }, { key: 'momentum', label: 'momentum', rate: 0.53 }] }).label).toBe('momentum');
+    expect(topBaseline({ baselines: [{ key: 'momentum', label: 'momentum', rate: 0.47 }] }).label).toBe('coin flip');
+    expect(topBaseline({ baselines: [{ key: 'momentum', label: 'momentum', rate: 0.53 }] }).label).toBe('momentum');
   });
-  it('trackStats falls back to history calibration when the scorecard has none', () => {
-    const sc: Scorecard = { status: 'ok', horizons: [hz('1h', { calibration: [] })] };
-    expect(trackStats(sc, '1h', []).binsSource).toBe('history');
+  it('trackStats falls back to history calibration when no scorecard bin is usable', () => {
+    expect(trackStats(card({ '1h': hz({ calibration: [] }) }), '1h', []).binsSource).toBe('history');
+    expect(trackStats(card({ '1h': hz({ calibration: [bin({ n: 0 })] }) }), '1h', []).binsSource).toBe('history');
+    expect(trackStats(card({ '1h': hz() }), '3h', []).source).toBe('history');
   });
-  it('scoredCalls leaves out 50/50 calls', () => {
-    const row = (p_up: number) => ({ made_at: iso(0), target_time: iso(3600), pred_price: 1, band_lo: 0.9, band_hi: 1.1, p_up, hit: true }) as HistoryRow;
-    expect(scoredCalls([row(0.502), row(0.6)]).map((r) => r.p_up)).toEqual([0.6]);
-  });
-  it('trackStats falls back to history when every scorecard bin is unusable', () => {
-    const sc: Scorecard = { status: 'ok', horizons: [hz('1h', { calibration: [{ n: 0, mean_p: 0.55, frac_up: 0 }] })] };
-    expect(trackStats(sc, '1h', []).binsSource).toBe('history');
+  it('scoredCalls counts calls the way the scorecard does', () => {
+    const row = (p_up: number, extra: Partial<HistoryRow> = {}) => ({ made_at: iso(0), target_time: iso(3600), pred_price: 1, band_lo: 0.9, band_hi: 1.1, p_up, hit: true, ...extra }) as HistoryRow;
+    // only exactly 50/50 is no call; a 50.2% call is scored, as the server scores it
+    expect(scoredCalls([row(0.5), row(0.502), row(0.6)]).map((r) => r.p_up)).toEqual([0.502, 0.6]);
+    // the API's called / outcome fields win: no-calls and flat outcomes are left out
+    expect(scoredCalls([row(0.6, { called: null }), row(0.6, { outcome: 'flat', hit: false }), row(0.4, { called: 'down', outcome: 'down' })]).map((r) => r.called)).toEqual(['down']);
+    expect(calledDir({ p_up: 0.49 })).toBe(-1);
+    expect(calledDir({ p_up: 0.5 })).toBe(0);
   });
   it('rollingScale widens past 20–80% only when needed', () => {
     expect(rollingScale([0.4, 0.6])).toEqual([0.2, 0.8]);

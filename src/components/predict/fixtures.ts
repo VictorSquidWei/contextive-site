@@ -18,7 +18,10 @@ import {
   type PostsResponse,
   type Prediction,
   type Scorecard,
+  type Horizon,
+  type ScorecardCalBin,
   type ScorecardHorizon,
+  type ScorecardRate,
 } from './types';
 import { inBandOf, rollingHitRate, scoredCalls, wilson } from './logic';
 
@@ -280,52 +283,81 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stu
     horizons: [...rowsFor('gbm_2026', '2026-01-01', GBM), ...rowsFor('llm_post_release', '2026-11-06', LLM)],
   };
 
-  // Live scorecard in the API's shape, scored from the sample history above. The naive and
-  // momentum baselines are drawn near 50%: sample values, not measurements.
-  const scorecard: Scorecard = {
-    status: stub || gbm ? 'warming_up' : 'ok',
-    generated_at: iso(nowS - 300),
-    days: 7,
-    window: 48,
-    model_version: stub ? 'stub' : fb && !gbm ? 'sample-gbm' : 'sample',
-    definitions: {
-      hit_rate: 'Share of scored calls whose direction matched the move from the base price.',
-      naive: 'Always calls the direction of the long-run drift.',
-      momentum: 'Calls the direction of the last completed move.',
-    },
-    horizons: HORIZONS.map((h): ScorecardHorizon => {
-      const rows = scoredCalls(history[h]);
-      const step = HORIZON_HOURS[h] <= 1 ? 2 : HORIZON_HOURS[h];
-      const k = rows.filter((x) => x.hit).length;
-      // Overlapping calls aren't independent: one per horizon length, and the margin of
-      // error is computed on that count, not on every hourly call.
-      const nInd = Math.floor(rows.length / step);
-      const nFb = rows.filter((x) => x.model_status === 'fallback').length;
-      const band = rows.map(inBandOf).filter((v): v is boolean => v != null);
-      const cal = Array.from({ length: 10 }, (_, i) => {
-        const inBin = rows.filter((x) => Math.min(9, Math.floor(x.p_up * 10)) === i);
-        const up = inBin.filter((x) => (x.actual_price ?? 0) > (x.base_price ?? Infinity)).length;
-        return { n: inBin.length, mean_p: inBin.length ? inBin.reduce((a, x) => a + x.p_up, 0) / inBin.length : (i + 0.5) / 10, frac_up: inBin.length ? up / inBin.length : 0, ci: wilson(Math.round((up / Math.max(1, inBin.length)) * Math.floor(inBin.length / step)), Math.floor(inBin.length / step)), n_independent: Math.floor(inBin.length / step) };
-      });
+  // Live scorecard in the API's exact shape (app/predict/scorecard.py), scored from the sample
+  // history above. Sample values, not measurements: the momentum baseline is drawn near 50%.
+  // A placeholder-only state has no model calls, so it is "pending", as prod is before the
+  // first model call matures; the 24h horizon is "warming_up" (counts only) in every state.
+  const MIN_MATURED = 20;
+  const rate = (k: number, n: number): ScorecardRate => ({ k, n, rate: n ? k / n : null, ci95: wilson(k, n) });
+  const scHorizons: Partial<Record<Horizon, ScorecardHorizon>> = {};
+  for (const h of HORIZONS) {
+    const all = (history[h] ?? []).filter((x) => x.hit != null && !x.is_stub && x.model_status !== 'stub');
+    const rows = scoredCalls(all);
+    const step = HORIZON_HOURS[h] <= 1 ? 2 : HORIZON_HOURS[h];
+    // Overlapping calls aren't independent: about one per horizon length.
+    const ind = (n: number) => Math.max(n ? 1 : 0, Math.floor(n / step));
+    const nFb = all.filter((x) => x.model_status === 'fallback').length;
+    const counts = {
+      n: all.length,
+      n_flat: 0,
+      n_no_call: all.length - rows.length,
+      n_primary: all.length - nFb,
+      n_fallback: nFb,
+      n_independent: ind(all.length),
+      first_target: all[0]?.target_time ?? null,
+      last_target: all[all.length - 1]?.target_time ?? null,
+    };
+    if (h === '24h' || all.length < MIN_MATURED) {
+      scHorizons[h] = { status: 'warming_up', ...counts, n: Math.min(all.length, MIN_MATURED - 3), n_independent: ind(Math.min(all.length, MIN_MATURED - 3)) };
+      continue;
+    }
+    const k = rows.filter((x) => x.hit).length;
+    const band = all.map(inBandOf).filter((v): v is boolean => v != null);
+    const cal: ScorecardCalBin[] = Array.from({ length: 10 }, (_, i) => {
+      const inBin = rows.filter((x) => Math.min(9, Math.floor(x.p_up * 10)) === i);
+      const up = inBin.filter((x) => (x.actual_price ?? 0) > (x.base_price ?? Infinity)).length;
       return {
-        horizon: h,
-        n: rows.length,
-        n_flat: 0,
-        n_primary: rows.length - nFb,
-        n_fallback: nFb,
-        n_independent: nInd,
-        hit_rate: rows.length ? k / rows.length : null,
-        hit_rate_ci: rows.length ? wilson(Math.round((k / rows.length) * nInd), nInd) : null,
-        band_coverage: band.length ? band.filter(Boolean).length / band.length : null,
-        band_nominal: 0.8,
-        brier: rows.length ? 0.25 - 0.01 * r() : null,
-        log_loss: rows.length ? 0.693 - 0.02 * r() : null,
-        baselines: { naive: { hit_rate: 0.49 + 0.03 * r(), brier: 0.25 }, momentum: { hit_rate: 0.48 + 0.04 * r(), brier: 0.251 } },
-        skill: { naive: 0.01 * r(), momentum: 0.01 * r() },
-        rolling: rollingHitRate(rows, 48, 12).map((x) => ({ t: iso(x.t), n: x.n, hit_rate: x.rate, n_independent: Math.floor(x.n / step) })),
-        calibration: cal,
+        lo: i / 10,
+        hi: (i + 1) / 10,
+        n: inBin.length,
+        n_independent: ind(inBin.length),
+        mean_p: inBin.length ? inBin.reduce((a, x) => a + x.p_up, 0) / inBin.length : null,
+        frac_up: inBin.length ? up / inBin.length : null,
+        ci95: wilson(up, inBin.length),
       };
-    }),
+    });
+    const brier = 0.25 - 0.01 * r();
+    const ll = 0.693 - 0.02 * r();
+    const momN = rows.length;
+    scHorizons[h] = {
+      status: 'ok',
+      ...counts,
+      hit_rate: rate(k, rows.length),
+      band_coverage: rate(band.filter(Boolean).length, band.length),
+      brier,
+      log_loss: ll,
+      baselines: { naive: { brier: 0.25, log_loss: Math.LN2, hit_rate: null }, momentum: { hit_rate: rate(Math.round(momN * (0.48 + 0.04 * r())), momN) } },
+      skill_vs_naive: { brier: 1 - brier / 0.25, log_loss: 1 - ll / Math.LN2 },
+      rolling: rollingHitRate(rows, 48, 12).map((x) => ({ t: iso(x.t), n: x.n, n_independent: ind(x.n), hit_rate: x.rate })),
+      calibration: cal,
+    };
+  }
+  const version = stub ? null : fb && !gbm ? 'sample-gbm' : 'sample';
+  const scorecard: Scorecard = {
+    as_of: iso(nowS - 300),
+    days: 30,
+    window: 48,
+    model_version: version,
+    versions: stub ? [] : [{ model_version: version, rows: 5 * 24 * 7, matured: 5 * 24 * 7 - 40, first: iso(nowS - 7 * 86400), last: iso(nowS - 1800) }],
+    definitions: {
+      hit_rate: 'Share of calls whose direction was right. Flat outcomes and no-calls are left out.',
+      naive: 'Baseline that always says 50/50.',
+      momentum: 'Baseline that calls the same direction as the move over the previous window of the same length, from closed 30-minute bars known when the call was made.',
+    },
+    nominal_band_coverage: 0.8,
+    ...(stub
+      ? { status: 'pending', horizons: {} }
+      : { status: Object.values(scHorizons).some((x) => x?.status === 'ok') ? 'ok' : 'warming_up', min_matured: MIN_MATURED, horizons: scHorizons }),
   };
 
   // The bars endpoint serves 72h; the extra days only feed the sample history.

@@ -1,7 +1,7 @@
 // Pure helpers for /predict, kept free of React and the chart library so they can be
 // unit-tested (see logic.test.ts).
 
-import { HORIZON_HOURS, type BacktestHorizon, type HistoryRow, type Horizon, type Prediction, type Scorecard, type ScorecardCalBin, type ScorecardHorizon, type ScorecardStatus } from './types';
+import { HORIZON_HOURS, type BacktestHorizon, type HistoryRow, type Horizon, type Prediction, type Scorecard, type ScorecardCalBin, type ScorecardHorizon, type ScorecardHorizonStatus } from './types';
 import { fmtCountdown, toSec } from './format';
 
 export const STEP = 1800; // 30m grid, seconds
@@ -551,6 +551,8 @@ type Scorable = Provenance & {
   target_time: string;
   p_up: number;
   hit: boolean | null;
+  called?: 'up' | 'down' | null;
+  outcome?: 'up' | 'down' | 'flat' | null;
   actual_price: number | null;
   base_price?: number | null;
   band_lo: number;
@@ -567,13 +569,23 @@ export function inBandOf(r: Pick<Scorable, 'in_band' | 'actual_price' | 'band_lo
   return r.actual_price >= lo && r.actual_price <= hi;
 }
 
-/** Calls that count toward accuracy: scored (hit known) and made by a model, not a
- *  placeholder. Oldest first. */
-/** Scored, directional model calls: placeholders and 50/50 calls (within FLAT_EPS) have no
- *  direction to be right or wrong about, so they never count toward a hit rate. */
+/** Direction a past call pointed, as the scorecard defines it: the API's `called` when
+ *  sent, else the sign of p_up - 0.5 (exactly 0.5 is no call). Unlike callLean, there is no
+ *  dead zone, so the page counts the same calls the server does. */
+export function calledDir(r: Pick<Scorable, 'p_up' | 'called'>): -1 | 0 | 1 {
+  if (r.called === 'up') return 1;
+  if (r.called === 'down') return -1;
+  if (r.called === null) return 0;
+  if (r.p_up == null || !Number.isFinite(r.p_up) || r.p_up === 0.5) return 0;
+  return r.p_up > 0.5 ? 1 : -1;
+}
+
+/** Calls that count toward a hit rate, as the scorecard counts them: matured (hit known),
+ *  made by a model (not a placeholder), with a direction (not exactly 50/50) and a move to
+ *  be right about (flat outcomes are left out). Oldest first. */
 export function scoredCalls<T extends Scorable>(rows: T[] | null | undefined): T[] {
   return (rows ?? [])
-    .filter((r) => r.hit != null && !isPlaceholderCall(r, null) && callLean(r.p_up).dir !== 0)
+    .filter((r) => r.hit != null && !isPlaceholderCall(r, null) && calledDir(r) !== 0 && r.outcome !== 'flat')
     .sort((a, b) => Date.parse(a.target_time) - Date.parse(b.target_time));
 }
 
@@ -670,13 +682,19 @@ export function trackSummary(rows: Scorable[] | null | undefined): { n: number; 
 }
 
 // ── Live scorecard adapter ───────────────────────────────────────────────────
-/** One horizon's scorecard row, whether the payload lists horizons or keys them. */
+/** One horizon's scorecard entry (keyed by horizon in the API). */
 export function scorecardRow(sc: Scorecard | null | undefined, h: Horizon): ScorecardHorizon | null {
-  if (!sc || !sc.horizons) return null;
-  const hs = sc.horizons;
-  if (Array.isArray(hs)) return hs.find((r) => r && r.horizon === h) ?? null;
-  const r = (hs as Partial<Record<Horizon, ScorecardHorizon>>)[h];
-  return r ? { ...r, horizon: h } : null;
+  const r = sc?.horizons?.[h];
+  return r && typeof r === 'object' ? r : null;
+}
+
+/** 95% interval sized on independent calls. The API's ci95 is Wilson on every call, but
+ *  overlapping calls (a 24h call every 30 min) are not independent, so that interval is too
+ *  narrow. With n_independent below n, re-size it on n_independent; else keep the API's. */
+export function independentCi(rate: number | null | undefined, n: number, nInd: number | null | undefined, ci95: [number, number] | null | undefined): [number, number] | null {
+  if (rate == null || !Number.isFinite(rate) || !(n > 0)) return null;
+  if (nInd != null && Number.isFinite(nInd) && nInd > 0 && nInd < n) return wilson(Math.round(rate * nInd), nInd);
+  return ci95 && ci95.length === 2 ? ci95 : wilson(Math.round(rate * n), n);
 }
 
 /** Scorecard calibration bins (P(up) space) folded into "chance of the called direction"
@@ -687,14 +705,16 @@ export function calFromScorecard(bins: ScorecardCalBin[] | null | undefined): Ca
   // merge the mirrored pair (0.4–0.5 with 0.5–0.6, …) so each confidence level shows once.
   const groups = new Map<number, CalBin[]>();
   for (const b of bins ?? []) {
-    if (!b || !(b.n > 0) || !Number.isFinite(b.mean_p) || !Number.isFinite(b.frac_up)) continue;
+    if (!b || !(b.n > 0) || b.mean_p == null || b.frac_up == null || !Number.isFinite(b.mean_p) || !Number.isFinite(b.frac_up)) continue;
     const up = b.mean_p >= 0.5;
     const said = up ? b.mean_p : 1 - b.mean_p;
-    const ci = b.ci && b.ci.length === 2 ? ((up ? [b.ci[0], b.ci[1]] : [1 - b.ci[1], 1 - b.ci[0]]) as [number, number]) : null;
+    const happened = up ? b.frac_up : 1 - b.frac_up;
+    const nInd = b.n_independent != null && Number.isFinite(b.n_independent) && b.n_independent > 0 ? b.n_independent : null;
+    const raw = b.ci95 && b.ci95.length === 2 ? ((up ? [b.ci95[0], b.ci95[1]] : [1 - b.ci95[1], 1 - b.ci95[0]]) as [number, number]) : null;
+    const ci = independentCi(happened, b.n, nInd, raw);
     const k = Math.min(4, Math.max(0, Math.floor((said - 0.5) * 10 + 1e-9)));
     const g = groups.get(k) ?? [];
-    const nInd = b.n_independent != null && Number.isFinite(b.n_independent) ? b.n_independent : null;
-    g.push({ lo: 0.5 + k / 10, hi: 0.6 + k / 10, n: b.n, said, happened: up ? b.frac_up : 1 - b.frac_up, ci, nInd });
+    g.push({ lo: 0.5 + k / 10, hi: 0.6 + k / 10, n: b.n, said, happened, ci, nInd });
     groups.set(k, g);
   }
   return [...groups.values()]
@@ -703,11 +723,10 @@ export function calFromScorecard(bins: ScorecardCalBin[] | null | undefined): Ca
       const n = g.reduce((a, x) => a + x.n, 0);
       const said = g.reduce((a, x) => a + x.said * x.n, 0) / n;
       const happened = g.reduce((a, x) => a + x.happened * x.n, 0) / n;
-      // Overlapping calls aren't independent: size the merged interval on independent calls,
-      // else keep the widest supplied interval, else make no interval claim.
+      // Size the merged interval on independent calls, else keep the widest supplied one.
       const ind = g.every((x) => x.nInd != null) ? g.reduce((a, x) => a + (x.nInd as number), 0) : null;
       const ci: [number, number] | null =
-        ind != null ? wilson(Math.round(happened * ind), ind) : g.every((x) => x.ci) ? [Math.min(...g.map((x) => x.ci![0])), Math.max(...g.map((x) => x.ci![1]))] : null;
+        ind != null ? independentCi(happened, n, ind, null) : g.every((x) => x.ci) ? [Math.min(...g.map((x) => x.ci![0])), Math.max(...g.map((x) => x.ci![1]))] : null;
       return { lo: g[0].lo, hi: g[0].hi, n, said, happened, ci, nInd: ind };
     })
     .sort((a, b) => a.said - b.said);
@@ -715,14 +734,25 @@ export function calFromScorecard(bins: ScorecardCalBin[] | null | undefined): Ca
 
 export interface TrackStats {
   source: 'scorecard' | 'history';
-  status: ScorecardStatus | null;
+  /** this horizon's scorecard status: warming_up shows counts only */
+  status: ScorecardHorizonStatus | null;
+  /** matured calls (scorecard) or scored calls (history) */
   n: number;
+  /** calls the hit rate is over: flat outcomes and 50/50 calls left out */
+  nScored: number;
   nIndependent: number | null;
   nFallback: number | null;
+  nFlat: number | null;
+  nNoCall: number | null;
+  /** matured calls needed before the scorecard scores a horizon */
+  minMatured: number | null;
   hitRate: number | null;
+  /** 95% interval, sized on independent calls */
   hitCi: [number, number] | null;
   inBand: number | null;
   bandNominal: number | null;
+  /** Brier skill vs always-50/50; >0 = its stated chances beat a coin flip */
+  brierSkill: number | null;
   /** live baselines to beat, as hit rates */
   baselines: { key: string; label: string; rate: number }[];
   rolling: { t: number; rate: number; n: number }[];
@@ -736,35 +766,46 @@ export function topBaseline(t: Pick<TrackStats, 'baselines'>): { key: string; la
   return t.baselines.reduce((a, b) => (b.rate > a.rate ? b : a), { key: 'coin_flip', label: 'coin flip', rate: 0.5 });
 }
 
-/** The live track record for one horizon: the server scorecard when it has this horizon,
- *  otherwise computed in the browser from the /history rows (placeholders excluded). */
+/** The live track record for one horizon: the server scorecard when it covers this horizon
+ *  (counts only while warming up), otherwise computed from the /history rows. */
 export function trackStats(sc: Scorecard | null | undefined, h: Horizon, rows: HistoryRow[] | null | undefined): TrackStats {
   const r = sc && sc.status !== 'pending' ? scorecardRow(sc, h) : null;
+  const nominal = sc?.nominal_band_coverage != null && Number.isFinite(sc.nominal_band_coverage) ? sc.nominal_band_coverage : null;
   if (r) {
-    const baselines: TrackStats['baselines'] = [];
-    const nv = r.baselines?.naive?.hit_rate;
-    const mo = r.baselines?.momentum?.hit_rate;
-    if (nv != null && Number.isFinite(nv)) baselines.push({ key: 'naive', label: 'naive', rate: nv });
-    if (mo != null && Number.isFinite(mo)) baselines.push({ key: 'momentum', label: 'momentum', rate: mo });
-    return {
-      source: 'scorecard',
-      status: sc?.status ?? null,
+    const counts = {
+      source: 'scorecard' as const,
+      status: r.status,
       n: r.n ?? 0,
       nIndependent: r.n_independent ?? null,
       nFallback: r.n_fallback ?? null,
-      hitRate: r.hit_rate ?? null,
-      hitCi: r.hit_rate_ci && r.hit_rate_ci.length === 2 ? r.hit_rate_ci : null,
-      inBand: r.band_coverage ?? null,
-      bandNominal: r.band_nominal ?? null,
+      nFlat: r.n_flat ?? null,
+      nNoCall: r.n_no_call ?? null,
+      minMatured: sc?.min_matured ?? null,
+      bandNominal: nominal,
+    };
+    if (r.status !== 'ok')
+      // Warming up: too few matured calls to score; the API sends counts only, and the page
+      // makes no rate claim of its own for this model version either.
+      return { ...counts, nScored: 0, hitRate: null, hitCi: null, inBand: null, brierSkill: null, baselines: [], rolling: [], bins: [], binsSource: 'scorecard' };
+    const hr = r.hit_rate;
+    const baselines: TrackStats['baselines'] = [];
+    const mo = r.baselines?.momentum?.hit_rate;
+    if (mo && mo.n > 0 && mo.rate != null && Number.isFinite(mo.rate)) baselines.push({ key: 'momentum', label: 'momentum', rate: mo.rate });
+    const cal = calFromScorecard(r.calibration);
+    return {
+      ...counts,
+      nScored: hr?.n ?? 0,
+      hitRate: hr && hr.n > 0 ? hr.rate : null,
+      hitCi: hr && hr.n > 0 ? independentCi(hr.rate, hr.n, r.n_independent, hr.ci95) : null,
+      inBand: r.band_coverage && r.band_coverage.n > 0 ? r.band_coverage.rate : null,
+      brierSkill: r.skill_vs_naive?.brier ?? null,
       baselines,
       rolling: (r.rolling ?? [])
         .filter((p) => p && p.hit_rate != null && Number.isFinite(p.hit_rate))
-        .map((p) => ({ t: toSec(p.t), rate: p.hit_rate as number, n: p.n }))
+        .map((p) => ({ t: toSec(p.t), rate: p.hit_rate, n: p.n }))
         .sort((a, b) => a.t - b.t),
       // An absent, empty or all-unusable calibration falls back to the /history bins.
-      ...(calFromScorecard(r.calibration).length
-        ? { bins: calFromScorecard(r.calibration), binsSource: 'scorecard' as const }
-        : { bins: calibrationBins(rows ?? []), binsSource: 'history' as const }),
+      ...(cal.length ? { bins: cal, binsSource: 'scorecard' as const } : { bins: calibrationBins(rows ?? []), binsSource: 'history' as const }),
     };
   }
   const s = trackSummary(rows);
@@ -772,12 +813,17 @@ export function trackStats(sc: Scorecard | null | undefined, h: Horizon, rows: H
     source: 'history',
     status: null,
     n: s.n,
+    nScored: s.n,
     nIndependent: null,
     nFallback: null,
+    nFlat: null,
+    nNoCall: null,
+    minMatured: null,
     hitRate: s.hitRate,
     hitCi: null,
     inBand: s.inBand,
-    bandNominal: null,
+    bandNominal: nominal,
+    brierSkill: null,
     baselines: s.alwaysUp != null ? [{ key: 'always_up', label: 'always up', rate: s.alwaysUp }] : [],
     rolling: rollingHitRate(rows ?? []),
     bins: calibrationBins(rows ?? []),
