@@ -270,7 +270,7 @@ function TickerTape({ items, reduced, now }: { items: FeedItem[]; reduced: boole
     );
   }
   return (
-    <div className="border-b border-ink/15 overflow-hidden py-2 relative" aria-label="Latest posts and headlines">
+    <div className="border-b border-ink/15 overflow-hidden py-2 relative pd-tape-mask" aria-label="Latest posts and headlines">
       <div className="flex w-max pd-tape" style={{ ['--pd-tape-s' as string]: `${Math.max(60, items.length * 7)}s` }}>
         {row(false)}
         {row(true)}
