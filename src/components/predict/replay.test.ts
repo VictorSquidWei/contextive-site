@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { acceptHistoryRows, acceptScorecard, bandPoints, defaultTrackSource, inBandOf, pastCalls, recordSpan, REPLAY_LABEL, trackStats, trackSummary, wilson } from './logic';
+import { fmtSpan } from './format';
 import type { HistoryRow, Scorecard } from './types';
 import prodReplay from './__fixtures__/scorecard.prod-replay.json';
 import prodLiveWarming from './__fixtures__/scorecard.prod-live-warming.json';
@@ -90,5 +91,13 @@ describe('replayed rows without a range', () => {
     expect(past.every((r) => r.pred_price != null)).toBe(true);
     expect(past.length).toBe(rows1h.filter((r) => r.pred_price != null).length);
     expect(withBand).toBeTruthy();
+  });
+});
+
+describe('the replay period', () => {
+  it('reads as one span in UTC', () => {
+    expect(fmtSpan('2026-11-02T04:30:00Z', '2026-12-17T03:00:00Z')).toBe('Nov 2 – Dec 17, 2026');
+    expect(fmtSpan('2025-12-20T00:00:00Z', '2026-01-03T00:00:00Z')).toBe('Dec 20, 2025 – Jan 3, 2026');
+    expect(fmtSpan('nope', '2026-01-03T00:00:00Z')).toBe('—');
   });
 });

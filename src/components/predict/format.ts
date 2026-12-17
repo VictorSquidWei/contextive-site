@@ -108,3 +108,13 @@ export function fmtPriceRange(lo: number | null | undefined, hi: number | null |
   if (a.zeros != null && a.zeros === b.zeros && a.lead === b.lead) return `${fmtPrice(lo, sig)}–${b.digits}`;
   return `${fmtPrice(lo, sig)}–${fmtPrice(hi, sig)}`;
 }
+
+/** "Nov 2 – Dec 17, 2026" (UTC); the year is given once when both ends share it. */
+export function fmtSpan(first: string, last: string): string {
+  const a = new Date(first);
+  const b = new Date(last);
+  if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime())) return '—';
+  const md = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const y = (d: Date) => d.getUTCFullYear();
+  return y(a) === y(b) ? `${md(a)} – ${md(b)}, ${y(b)}` : `${md(a)}, ${y(a)} – ${md(b)}, ${y(b)}`;
+}
