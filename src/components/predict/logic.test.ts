@@ -771,8 +771,8 @@ describe('track record helpers', () => {
 
   it('trackSummary combines hit rate, band and the always-up baseline', () => {
     const s = trackSummary([row(1, 0.6, true, { actual_price: 1.01 }), row(2, 0.6, false, { actual_price: 1.05 }), row(3, 0.6, null)]);
-    expect(s).toEqual({ n: 2, hitRate: 0.5, inBand: 0.5, alwaysUp: 1 });
-    expect(trackSummary(null)).toEqual({ n: 0, hitRate: null, inBand: null, alwaysUp: null });
+    expect(s).toEqual({ n: 2, hitRate: 0.5, inBand: 0.5, alwaysUp: 1, nBand: 2 });
+    expect(trackSummary(null)).toEqual({ n: 0, hitRate: null, inBand: null, alwaysUp: null, nBand: 0 });
   });
 });
 
