@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { maturedCalls, calledDir, independentCi, rollingScale, topBaseline, beatsText, calFromScorecard, scorecardRow, trackStats, wilson, alwaysUpRate, calibrationBins, calibrationVerdict, inBandOf, rollingHitRate, scoredCalls, trackSummary, chanceOf, forecastHeadline, pickMarkLabels, stripScale, stripY, drawnHorizons, forecastSuffix, pastPlaceholderAt, isPlaceholderCall, PLACEHOLDER_TITLE, acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, segmentHorizon, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus, qualityVerdict, typicalMissText, brierText, qualityCallNote, featureSentence, edgeText, extrasFor, heldOutRead } from './logic';
+import { maturedCalls, calledDir, independentCi, rollingScale, topBaseline, beatsText, calFromScorecard, scorecardRow, trackStats, wilson, alwaysUpRate, calibrationBins, calibrationVerdict, inBandOf, rollingHitRate, scoredCalls, trackSummary, chanceOf, forecastHeadline, pickMarkLabels, stripScale, stripY, drawnHorizons, forecastSuffix, pastPlaceholderAt, isPlaceholderCall, PLACEHOLDER_TITLE, acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, segmentHorizon, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus, qualityVerdict, typicalMissText, brierText, qualityCallNote, featureSentence, edgeText, extrasFor, heldOutRead, padLogicalRight } from './logic';
 import { fmtPrice, fmtPriceRange, priceParts } from './format';
 import { buildFixtures } from './fixtures';
 import type { Backtest, BacktestHorizon, HistoryRow, Horizon, Prediction, Scorecard, ScorecardCalBin, ScorecardHorizon } from './types';
@@ -1008,5 +1008,18 @@ describe('featureSentence', () => {
   it('flags sentiment and handles a single set or none', () => {
     expect(featureSentence({ '1h': { feature_set: 'price_attn_sent' } }, H)).toEqual({ text: 'The model uses price history, X mention volume and X post sentiment at 1h.', sentiment: true });
     expect(featureSentence(null, H)).toBeNull();
+  });
+});
+
+describe('padLogicalRight', () => {
+  it('leaves padPx between the last bar and the plot edge', () => {
+    const r = padLogicalRight({ from: 0, to: 100 }, 700, 28);
+    const spacing = 700 / (r.to - r.from);
+    expect((r.to - 100) * spacing).toBeCloseTo(28, 6);
+    expect(r.from).toBe(0);
+  });
+  it('is a no-op for empty ranges or a plot narrower than the pad', () => {
+    expect(padLogicalRight({ from: 5, to: 5 }, 700, 28)).toEqual({ from: 5, to: 5 });
+    expect(padLogicalRight({ from: 0, to: 10 }, 20, 28)).toEqual({ from: 0, to: 10 });
   });
 });

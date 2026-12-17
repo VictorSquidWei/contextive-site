@@ -1032,3 +1032,14 @@ export function featureSentence(extras: Backtest['extras'] | null | undefined, o
   const text = groups.size === 1 ? `The model uses ${parts[0]}.` : `The model uses ${parts.slice(0, -1).join(', ')}, and ${parts[parts.length - 1]}.`;
   return { text, sentiment: [...groups.keys()].some((f) => f.includes('sent')) };
 }
+
+/** Right-edge room for the time axis: the last tick label is centred on the last bar, so at
+ *  the plot edge it clips into the price scale ("07:"). Extends the logical range so the last
+ *  bar sits at least padPx in from the edge. The chart draws no ticks past the last bar,
+ *  so nothing else lands in the gap. Returns the range unchanged if it already has the room. */
+export function padLogicalRight(r: LogicalRange, plotWidth: number, padPx: number): LogicalRange {
+  const bars = r.to - r.from;
+  if (!(bars > 0) || !(plotWidth > padPx) || !(padPx > 0)) return r;
+  const need = (padPx * bars) / (plotWidth - padPx);
+  return { from: r.from, to: Math.max(r.to, r.to + need) };
+}

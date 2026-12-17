@@ -23,7 +23,7 @@ import {
 } from 'lightweight-charts';
 import { fmtPrice, toSec } from './format';
 import { type Bar, type Horizon, type HistoryRow, type Prediction } from './types';
-import { ascUnique, bandAt, isPlaceholderCall, pastPlaceholderAt, bandExtent, buildForwardPath, forwardTime, initialFit, interpAt, pastCalls, isUserRangeChange, nextFit, rangeFrom, pickMarkLabels, readoutKind, segmentHorizon, STEP, type ChartRange, type FitState, type LogicalRange, type Readout } from './logic';
+import { ascUnique, bandAt, isPlaceholderCall, pastPlaceholderAt, bandExtent, buildForwardPath, forwardTime, initialFit, interpAt, pastCalls, isUserRangeChange, nextFit, rangeFrom, padLogicalRight, pickMarkLabels, readoutKind, segmentHorizon, STEP, type ChartRange, type FitState, type LogicalRange, type Readout } from './logic';
 
 type CanvasRenderingTarget2D = Parameters<IPrimitivePaneRenderer['draw']>[0];
 
@@ -125,6 +125,14 @@ class BandPrimitive implements ISeriesPrimitive<Time> {
       },
     ];
   }
+}
+
+// Room for the last time-axis label (about half a "08:00" label plus a margin).
+const AXIS_RIGHT_PAD = 28;
+function padAxisRight(chart: IChartApi) {
+  const ts = chart.timeScale();
+  const r = ts.getVisibleLogicalRange();
+  if (r) ts.setVisibleLogicalRange(padLogicalRight({ from: r.from, to: r.to }, ts.width(), AXIS_RIGHT_PAD));
 }
 
 function baseChart(el: HTMLElement): IChartApi {
@@ -287,7 +295,11 @@ export function MainChart({
     if (!a || !src) return;
     const wide = (el.current?.clientWidth ?? 0) >= 640;
     const fromT = rangeFrom(range, src.t0, src.anchorT, wide);
-    vp.programmatic(() => a.chart.timeScale().setVisibleRange({ from: fromT as UTCTimestamp, to: src.endT as UTCTimestamp }));
+    vp.programmatic(() => {
+      const ts = a.chart.timeScale();
+      ts.setVisibleRange({ from: fromT as UTCTimestamp, to: src.endT as UTCTimestamp });
+      padAxisRight(a.chart);
+    });
   };
   const markSrc = useRef<{ preds: Prediction[]; anchorT: number; horizon: Horizon } | null>(null);
   // Labels drawn last time, so a pan or zoom only rewrites the markers when they change.
@@ -584,7 +596,11 @@ export function TrackRecordChart({ rows, resetKey }: { rows: HistoryRow[]; reset
     const f = nextFit(fit.current, `${gen}|${resetKey ?? ''}`, done.length > 0);
     fit.current = f.state;
     vp.sync(); // range shifts caused by new data are ours, not the user's
-    if (f.fit) vp.programmatic(() => a.chart.timeScale().fitContent());
+    if (f.fit)
+      vp.programmatic(() => {
+        a.chart.timeScale().fitContent();
+        padAxisRight(a.chart);
+      });
   }, [rows, gen, resetKey]);
 
   return <div ref={el} className="w-full h-full" />;
