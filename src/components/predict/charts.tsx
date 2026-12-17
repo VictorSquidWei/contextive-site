@@ -129,11 +129,6 @@ class BandPrimitive implements ISeriesPrimitive<Time> {
 
 // Room for the last time-axis label (about half a "08:00" label plus a margin).
 const AXIS_RIGHT_PAD = 28;
-function padAxisRight(chart: IChartApi) {
-  const ts = chart.timeScale();
-  const r = ts.getVisibleLogicalRange();
-  if (r) ts.setVisibleLogicalRange(padLogicalRight({ from: r.from, to: r.to }, ts.width(), AXIS_RIGHT_PAD));
-}
 
 function baseChart(el: HTMLElement): IChartApi {
   const chart = createChart(el, {
@@ -147,7 +142,7 @@ function baseChart(el: HTMLElement): IChartApi {
     },
     grid: { vertLines: { color: C.grid }, horzLines: { color: C.grid } },
     rightPriceScale: { borderColor: C.grid, scaleMargins: { top: 0.12, bottom: 0.08 } },
-    timeScale: { borderColor: C.grid, timeVisible: true, secondsVisible: false, rightOffset: 2 },
+    timeScale: { borderColor: C.grid, timeVisible: true, secondsVisible: false, rightOffset: 2, rightOffsetPixels: AXIS_RIGHT_PAD },
     crosshair: {
       mode: CrosshairMode.Normal,
       vertLine: { color: C.faint, labelBackgroundColor: '#2A2A28' },
@@ -297,8 +292,12 @@ export function MainChart({
     const fromT = rangeFrom(range, src.t0, src.anchorT, wide);
     vp.programmatic(() => {
       const ts = a.chart.timeScale();
-      ts.setVisibleRange({ from: fromT as UTCTimestamp, to: src.endT as UTCTimestamp });
-      padAxisRight(a.chart);
+      // Bar indices for the requested window, computed here rather than read back after
+      // setVisibleRange (which applies later), then widened so the last axis label fits.
+      const fi = ts.timeToIndex(fromT as UTCTimestamp, true);
+      const ti = ts.timeToIndex(src.endT as UTCTimestamp, true);
+      if (fi == null || ti == null) ts.setVisibleRange({ from: fromT as UTCTimestamp, to: src.endT as UTCTimestamp });
+      else ts.setVisibleLogicalRange(padLogicalRight({ from: fi, to: ti }, ts.width(), AXIS_RIGHT_PAD));
     });
   };
   const markSrc = useRef<{ preds: Prediction[]; anchorT: number; horizon: Horizon } | null>(null);
@@ -596,11 +595,8 @@ export function TrackRecordChart({ rows, resetKey }: { rows: HistoryRow[]; reset
     const f = nextFit(fit.current, `${gen}|${resetKey ?? ''}`, done.length > 0);
     fit.current = f.state;
     vp.sync(); // range shifts caused by new data are ours, not the user's
-    if (f.fit)
-      vp.programmatic(() => {
-        a.chart.timeScale().fitContent();
-        padAxisRight(a.chart);
-      });
+    // fitContent keeps rightOffsetPixels, so the last axis label has room.
+    if (f.fit) vp.programmatic(() => a.chart.timeScale().fitContent());
   }, [rows, gen, resetKey]);
 
   return <div ref={el} className="w-full h-full" />;
