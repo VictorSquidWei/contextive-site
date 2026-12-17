@@ -1,7 +1,7 @@
 // Pure helpers for /predict, kept free of React and the chart library so they can be
 // unit-tested (see logic.test.ts).
 
-import { HORIZON_HOURS, type BacktestHorizon, type HistoryRow, type Horizon, type Prediction, type Scorecard, type ScorecardCalBin, type ScorecardHorizon, type ScorecardHorizonStatus } from './types';
+import { HORIZON_HOURS, type Backtest, type BacktestExtras, type BacktestHorizon, type HistoryRow, type Horizon, type Prediction, type Scorecard, type ScorecardCalBin, type ScorecardHorizon, type ScorecardHorizonStatus } from './types';
 import { fmtCountdown, toSec } from './format';
 
 export const STEP = 1800; // 30m grid, seconds
@@ -84,20 +84,60 @@ export function mergeHistory(
 /** "Most accurate" only where the model beats BOTH baselines (price-only and naive) on
  *  AUC with at least MIN_N_EFF non-overlapping test windows (n_eff); among those, the highest
  *  model AUC. A missing or null n_eff never qualifies. Otherwise null. */
-export function bestHorizon(rows: BacktestHorizon[] | undefined): Horizon | null {
-  const beats = (rows ?? []).filter(
-    (r) =>
-      r.model_auc != null &&
-      r.price_only_auc != null &&
-      r.naive_auc != null &&
-      typeof r.n_eff === 'number' &&
-      Number.isFinite(r.n_eff) &&
-      r.n_eff >= MIN_N_EFF &&
-      r.model_auc > r.price_only_auc &&
-      r.model_auc > r.naive_auc
-  );
+export function bestHorizon(rows: BacktestHorizon[] | undefined, extras?: Backtest['extras'], windows?: Backtest['windows']): Horizon | null {
+  const beats = (rows ?? []).filter((r) => qualityVerdict(r, extrasFor(r, extras, windows)).kind === 'beats');
   if (!beats.length) return null;
   return [...beats].sort((a, b) => (b.model_auc ?? 0) - (a.model_auc ?? 0))[0].horizon;
+}
+
+/** backtest.json's extras describe the GBM window; rows of any other window get none. */
+export function extrasFor(r: BacktestHorizon, extras?: Backtest['extras'], windows?: Backtest['windows']): BacktestExtras | null {
+  const ex = extras?.[r.horizon];
+  if (!ex) return null;
+  const w = windows?.find((x) => x.id === r.window);
+  if (windows && windows.length > 1 && w && w.model !== 'gbm') return null;
+  return ex;
+}
+
+export interface HeldOutRead {
+  /** the model is the price-only model at this horizon, so it can't be its own baseline */
+  modelIsPriceOnly: boolean;
+  /** the second baseline: the price-only model, or a coin flip when the model is price-only */
+  second: 'price_only' | 'coin_flip';
+  secondLabel: string;
+  secondAuc: number | null;
+  beatsNaive: boolean | null;
+  beatsSecond: boolean | null;
+  /** the published intervals on its edge; clear = every one sits above zero */
+  edges: { vs: string; point: number; ci: [number, number]; days: number | null }[];
+  clear: boolean | null;
+}
+
+/** How one held-out horizon compares with its two baselines, using backtest.json's intervals
+ *  when it has them. Where the frozen feature set is price only, the "price-only baseline" is
+ *  the model itself, so the bar it must clear is a coin flip (AUC 0.5, log-loss skill > 0). */
+export function heldOutRead(r: BacktestHorizon, ex?: BacktestExtras | null): HeldOutRead {
+  const fin = (v: number | null | undefined): v is number => v != null && Number.isFinite(v);
+  const modelIsPriceOnly =
+    ex?.feature_set != null ? ex.feature_set === 'price' : fin(r.model_auc) && r.model_auc === r.price_only_auc && r.model_acc === r.price_only_acc;
+  const second = modelIsPriceOnly ? 'coin_flip' : 'price_only';
+  const secondAuc = modelIsPriceOnly ? (fin(r.baseline_auc) ? r.baseline_auc : 0.5) : fin(r.price_only_auc) ? r.price_only_auc : null;
+  const edges: HeldOutRead['edges'] = [];
+  const add = (vs: string, k: BacktestExtras['logloss_skill_vs_climatology']) => {
+    if (k && fin(k.point) && k.ci95 && k.ci95.length === 2 && fin(k.ci95[0]) && fin(k.ci95[1])) edges.push({ vs, point: k.point, ci: k.ci95, days: k.n_days ?? null });
+  };
+  add('a coin flip', ex?.logloss_skill_vs_climatology);
+  if (!modelIsPriceOnly) add('the price-only model', ex?.logloss_skill_vs_price_only);
+  return {
+    modelIsPriceOnly,
+    second,
+    secondLabel: modelIsPriceOnly ? 'coin flip' : 'price-only',
+    secondAuc,
+    beatsNaive: fin(r.model_auc) && fin(r.naive_auc) ? r.model_auc > r.naive_auc : null,
+    beatsSecond: fin(r.model_auc) && secondAuc != null ? r.model_auc > secondAuc : null,
+    edges,
+    clear: edges.length ? edges.every((e) => e.ci[0] > 0) : null,
+  };
 }
 
 /** Viewport policy for the charts: fit on a new chart instance or horizon, keep
@@ -876,30 +916,51 @@ export function rollingScale(rates: number[], refs: (number | null | undefined)[
 
 // ── How good is this (held-out backtest, in plain words) ────────────────────
 
-export type QualityKind = 'few' | 'beats' | 'mixed' | 'none' | 'unknown';
+export type QualityKind = 'few' | 'beats' | 'noise' | 'mixed' | 'none' | 'unknown';
 
-/** One held-out horizon in plain words. Same gate as the Most-accurate badge: AUC against
- *  both baselines, and at least MIN_N_EFF independent test windows before any claim. */
-export function qualityVerdict(r: BacktestHorizon | null | undefined): { kind: QualityKind; short: string; text: string } {
+/** One held-out horizon in plain words; also the Most-accurate gate. "Beats both" needs at
+ *  least MIN_N_EFF independent test windows, an AUC above both baselines, and, where
+ *  backtest.json publishes intervals, every interval on its edge above zero. */
+export function qualityVerdict(r: BacktestHorizon | null | undefined, ex?: BacktestExtras | null): { kind: QualityKind; short: string; text: string } {
   if (!r) return { kind: 'unknown', short: 'No result', text: 'No held-out result for this horizon.' };
   const n = typeof r.n_eff === 'number' && Number.isFinite(r.n_eff) ? r.n_eff : null;
   const ok = (v: number | null | undefined): v is number => v != null && Number.isFinite(v);
   if (!ok(r.model_auc))
     return { kind: 'unknown', short: 'Incomplete', text: 'The test has no skill score for the model, so there is nothing to judge.' };
-  if (!ok(r.price_only_auc) || !ok(r.naive_auc))
+  const h = heldOutRead(r, ex);
+  if (h.beatsNaive == null || h.beatsSecond == null)
     return { kind: 'unknown', short: 'Incomplete', text: 'The test is missing a baseline, so there is nothing fair to compare against.' };
-  const po = r.model_auc > r.price_only_auc;
-  const nv = r.model_auc > r.naive_auc;
   if (n == null || n < MIN_N_EFF)
     return {
       kind: 'few',
       short: 'Too few tests',
       text: `Only ${n == null ? 'an unknown number of' : n} independent test windows (needs ${MIN_N_EFF}), too few to tell skill from luck.`,
     };
-  if (po && nv) return { kind: 'beats', short: 'Beats both', text: 'Its skill score (AUC) beats both simple baselines on the held-out test, by a small margin. Direction accuracy below can rank them differently.' };
-  if (po || nv)
-    return { kind: 'mixed', short: 'Mixed', text: `Its skill score (AUC) beats the ${po ? 'price-only' : 'naive'} baseline but not the ${po ? 'naive' : 'price-only'} one. Direction accuracy below can rank them differently.` };
-  return { kind: 'none', short: 'No better', text: 'Its skill score (AUC) is no better than a simple baseline on the held-out test. Direction accuracy below can rank them differently.' };
+  const po = h.modelIsPriceOnly ? 'This horizon uses price data only, so it is compared with a coin flip instead of with itself. ' : '';
+  const bars = `the naive baseline and ${h.second === 'coin_flip' ? 'a coin flip' : 'the price-only model'}`;
+  const tail = ' Direction accuracy below can rank them differently.';
+  if (h.beatsNaive && h.beatsSecond) {
+    if (h.clear === false)
+      return { kind: 'noise', short: 'Within noise', text: `${po}Its skill score (AUC) is ahead of ${bars} on paper, but the 95% interval on its edge includes zero, so it could be luck.${tail}` };
+    return {
+      kind: 'beats',
+      short: 'Beats both',
+      text: `${po}Its skill score (AUC) beats ${bars} on the held-out test${h.clear ? ', outside the margin of error,' : ''} by a small margin.${tail}`,
+    };
+  }
+  if (h.beatsNaive || h.beatsSecond) {
+    const yes = h.beatsNaive ? 'the naive baseline' : h.second === 'coin_flip' ? 'a coin flip' : 'the price-only model';
+    const no = h.beatsNaive ? (h.second === 'coin_flip' ? 'a coin flip' : 'the price-only model') : 'the naive baseline';
+    return { kind: 'mixed', short: 'Mixed', text: `${po}Its skill score (AUC) beats ${yes} but not ${no}.${tail}` };
+  }
+  return { kind: 'none', short: 'No better', text: `${po}Its skill score (AUC) is no better than a simple baseline on the held-out test.${tail}` };
+}
+
+/** One edge interval in plain words, e.g. "+0.64% better log loss than a coin flip
+ *  (95% interval +0.45% to +0.80%, 349 test days)". */
+export function edgeText(e: HeldOutRead['edges'][number]): string {
+  const pct = (v: number) => `${v >= 0 ? '+' : '−'}${Math.abs(v * 100).toFixed(2)}%`;
+  return `${pct(e.point)} log-loss skill vs ${e.vs} (95% interval ${pct(e.ci[0])} to ${pct(e.ci[1])}${e.days ? `, ${e.days} test days` : ''})${e.ci[0] > 0 ? '' : ', which includes zero'}.`;
 }
 
 /** Typical miss of the price call vs the naive guess, in plain words (mae as fractions). */
@@ -947,4 +1008,27 @@ export function qualityCallNote(selected: string, calls: { horizon: string; sour
   if (selSrc === 'placeholder' && bk.length) parts.unshift(...parts.splice(0, 1));
   if (selSrc === 'backup' && ph.length) parts.unshift(...parts.splice(1, 1));
   return parts.length ? parts.join(' ') : null;
+}
+
+const FEATURE_WORDS: Record<string, string> = {
+  price: 'price history only',
+  price_attn: 'price history and X mention volume',
+  price_attn_sent: 'price history, X mention volume and X post sentiment',
+};
+
+/** What the model reads, per horizon, from backtest.json's frozen feature sets, e.g. "The model uses
+ *  price history only at 1h, 3h, 6h and 12h, and price history and X mention volume at 24h."
+ *  Null when the sets are not published (the page then makes no per-feature claim). */
+export function featureSentence(extras: Backtest['extras'] | null | undefined, order: readonly Horizon[]): { text: string; sentiment: boolean } | null {
+  const groups = new Map<string, Horizon[]>();
+  for (const h of order) {
+    const f = extras?.[h]?.feature_set;
+    if (!f) continue;
+    groups.set(f, [...(groups.get(f) ?? []), h]);
+  }
+  if (!groups.size) return null;
+  const list = (hs: string[]) => (hs.length < 2 ? hs.join('') : `${hs.slice(0, -1).join(', ')} and ${hs[hs.length - 1]}`);
+  const parts = [...groups.entries()].map(([f, hs]) => `${FEATURE_WORDS[f] ?? `the "${f}" feature set`} at ${list(hs)}`);
+  const text = groups.size === 1 ? `The model uses ${parts[0]}.` : `The model uses ${parts.slice(0, -1).join(', ')}, and ${parts[parts.length - 1]}.`;
+  return { text, sentiment: [...groups.keys()].some((f) => f.includes('sent')) };
 }

@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { maturedCalls, calledDir, independentCi, rollingScale, topBaseline, beatsText, calFromScorecard, scorecardRow, trackStats, wilson, alwaysUpRate, calibrationBins, calibrationVerdict, inBandOf, rollingHitRate, scoredCalls, trackSummary, chanceOf, forecastHeadline, pickMarkLabels, stripScale, stripY, drawnHorizons, forecastSuffix, pastPlaceholderAt, isPlaceholderCall, PLACEHOLDER_TITLE, acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, segmentHorizon, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus, qualityVerdict, typicalMissText, brierText, qualityCallNote } from './logic';
+import { maturedCalls, calledDir, independentCi, rollingScale, topBaseline, beatsText, calFromScorecard, scorecardRow, trackStats, wilson, alwaysUpRate, calibrationBins, calibrationVerdict, inBandOf, rollingHitRate, scoredCalls, trackSummary, chanceOf, forecastHeadline, pickMarkLabels, stripScale, stripY, drawnHorizons, forecastSuffix, pastPlaceholderAt, isPlaceholderCall, PLACEHOLDER_TITLE, acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, segmentHorizon, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus, qualityVerdict, typicalMissText, brierText, qualityCallNote, featureSentence, edgeText, extrasFor, heldOutRead } from './logic';
 import { fmtPrice, fmtPriceRange, priceParts } from './format';
 import { buildFixtures } from './fixtures';
-import type { BacktestHorizon, HistoryRow, Horizon, Prediction, Scorecard, ScorecardCalBin, ScorecardHorizon } from './types';
+import type { Backtest, BacktestHorizon, HistoryRow, Horizon, Prediction, Scorecard, ScorecardCalBin, ScorecardHorizon } from './types';
 import prodPending from './__fixtures__/scorecard.prod-pending.json';
 import apiOk from './__fixtures__/scorecard.api-ok.json';
 import apiMixed from './__fixtures__/scorecard.api-mixed.json';
+import prodBacktest from './__fixtures__/backtest.prod.json';
 
 const iso = (s: number) => new Date(s * 1000).toISOString();
 
@@ -954,5 +955,58 @@ describe('how good is this', () => {
     expect(brierText(-0.011)).toMatch(/worse.*−0\.011/);
     expect(brierText(0.002)).toMatch(/about as good/);
     expect(brierText(null)).toBeNull();
+  });
+});
+
+describe('held-out gate on the real backtest.json', () => {
+  // captured from prod: curl https://api.contextive.info/v1/predict/pepe/backtest
+  const bt = prodBacktest as unknown as Backtest;
+  const verdict = (h: Horizon) => {
+    const r = bt.horizons.find((x) => x.horizon === h)!;
+    return qualityVerdict(r, extrasFor(r, bt.extras, bt.windows)).kind;
+  };
+  it('only 1h and 3h beat both baselines outside the margin of error', () => {
+    expect(['1h', '3h', '6h', '12h', '24h'].map((h) => verdict(h as Horizon))).toEqual(['beats', 'beats', 'noise', 'noise', 'noise']);
+  });
+  it('Most accurate follows the intervals: 1h, never 24h', () => {
+    expect(bestHorizon(bt.horizons, bt.extras, bt.windows)).toBe('1h');
+    // without the intervals the old AUC-only gate would have picked 24h
+    expect(bestHorizon(bt.horizons.filter((x) => x.horizon === '24h'), bt.extras, bt.windows)).toBeNull();
+  });
+  it('a price-only feature set is compared with a coin flip, not with itself', () => {
+    const r = bt.horizons.find((x) => x.horizon === '3h')!;
+    const h = heldOutRead(r, extrasFor(r, bt.extras, bt.windows));
+    expect(h).toMatchObject({ modelIsPriceOnly: true, second: 'coin_flip', secondAuc: 0.5, beatsNaive: true, beatsSecond: true, clear: true });
+    const r24 = bt.horizons.find((x) => x.horizon === '24h')!;
+    const h24 = heldOutRead(r24, extrasFor(r24, bt.extras, bt.windows));
+    expect(h24.modelIsPriceOnly).toBe(false);
+    expect(h24.edges.map((e) => e.vs)).toEqual(['a coin flip', 'the price-only model']);
+    expect(h24.clear).toBe(false);
+  });
+  it('equal AUCs without extras are read as the price-only model', () => {
+    const r = bt.horizons.find((x) => x.horizon === '1h')!;
+    expect(heldOutRead(r, null)).toMatchObject({ modelIsPriceOnly: true, clear: null });
+  });
+  it('extras are ignored for a non-GBM window', () => {
+    const r = { ...bt.horizons[0], window: 'llm_post_release' };
+    const windows = [...bt.windows, { id: 'llm_post_release', label: 'LLM', start: '', end: '', model: 'llm' }];
+    expect(extrasFor(r, bt.extras, windows)).toBeNull();
+    expect(extrasFor(bt.horizons[0], bt.extras, windows)).not.toBeNull();
+  });
+  it('edgeText states the interval and whether it includes zero', () => {
+    expect(edgeText({ vs: 'a coin flip', point: 0.0064, ci: [0.0045, 0.008], days: 349 })).toBe('+0.64% log-loss skill vs a coin flip (95% interval +0.45% to +0.80%, 349 test days).');
+    expect(edgeText({ vs: 'a coin flip', point: 0.0006, ci: [-0.0014, 0.0027], days: null })).toMatch(/−0.14% to \+0.27%\), which includes zero\.$/);
+  });
+});
+
+describe('featureSentence', () => {
+  const H = ['1h', '3h', '6h', '12h', '24h'] as const;
+  it('reads the real frozen feature sets', () => {
+    const f = featureSentence((prodBacktest as unknown as Backtest).extras, H);
+    expect(f).toEqual({ text: 'The model uses price history only at 1h, 3h, 6h and 12h, and price history and X mention volume at 24h.', sentiment: false });
+  });
+  it('flags sentiment and handles a single set or none', () => {
+    expect(featureSentence({ '1h': { feature_set: 'price_attn_sent' } }, H)).toEqual({ text: 'The model uses price history, X mention volume and X post sentiment at 1h.', sentiment: true });
+    expect(featureSentence(null, H)).toBeNull();
   });
 });
