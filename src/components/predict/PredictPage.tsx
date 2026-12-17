@@ -14,7 +14,7 @@ import { mockFallback, mockForced, mockGbmError, mockStub, mockXPaused } from '.
 import { usePredictData, type PredictData } from './usePredictData';
 import { useLivePrice, useNow, usePrefersReducedMotion, type LiveTick } from './useLivePrice';
 import { MainChart, TrackRecordChart } from './charts';
-import { beatsText, calibrationVerdict, inBandOf, MIN_CAL_N, trackStats, type CalBin, bestHorizon, callLean, callSummary, chanceOf, forecastHeadline, stripScale, stripY, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout } from './logic';
+import { topBaseline, beatsText, calibrationVerdict, inBandOf, MIN_CAL_N, trackStats, type CalBin, bestHorizon, callLean, callSummary, chanceOf, forecastHeadline, stripScale, stripY, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout } from './logic';
 import { fmtAgo, fmtClock, fmtCountdown, fmtDay, fmtNum, fmtPct, fmtPriceRange, fmtRate, priceParts } from './format';
 import {
   HORIZONS,
@@ -1217,10 +1217,16 @@ function CallLog({ rows, horizon, now }: { rows: HistoryRow[]; horizon: Horizon;
 
 /** Every horizon at once: the forward test against the live baselines and the held-out score. */
 function HorizonTrackTable({ history, scorecard, horizon, setHorizon, bt }: { history: Record<string, HistoryRow[]> | null; scorecard: Scorecard | null; horizon: Horizon; setHorizon: (h: Horizon) => void; bt: BacktestHorizon[] }) {
+  const live = !!scorecard && scorecard.status !== 'pending';
+  const period = live && scorecard?.days ? `last ${scorecard.days} days (live scorecard)` : 'last 7 days';
   return (
-    <div className="border-t border-ink/10 overflow-x-auto overscroll-x-contain">
+    <div className="border-t border-ink/10">
+      <h3 className="px-3 sm:px-4 pt-3 pb-1 small-caps text-[10px] tracking-[0.18em] text-ink">
+        Every horizon · <span className="text-muted">{period}</span>
+      </h3>
+      <div className="overflow-x-auto overscroll-x-contain">
       <table className="w-full font-mono text-[11px] sm:text-[12px] tabular-nums">
-        <caption className="sr-only">Forward test by horizon: hit rate against the coin flip and always-up baselines, inside-band rate, calibration and the held-out test score</caption>
+        <caption className="sr-only">Live calls by horizon, {period}: hit rate against the best baseline, inside-range rate, calibration and the held-out test score</caption>
         <thead>
           <tr className="text-muted">
             {[
@@ -1239,7 +1245,7 @@ function HorizonTrackTable({ history, scorecard, horizon, setHorizon, bt }: { hi
         <tbody className="divide-y divide-ink/10">
           {HORIZONS.map((h) => {
             const s = trackStats(scorecard, h, history?.[h] ?? []);
-            const top = s.baselines.reduce<{ label: string; rate: number } | null>((a, b) => (!a || b.rate > a.rate ? b : a), null);
+            const top = topBaseline(s);
             const cal = calibrationVerdict(s.bins);
             const held = bt.find((b) => b.horizon === h);
             const sel = h === horizon;
@@ -1249,16 +1255,17 @@ function HorizonTrackTable({ history, scorecard, horizon, setHorizon, bt }: { hi
                   <button type="button" onClick={() => setHorizon(h)} aria-pressed={sel} className={`font-display font-bold text-[13px] min-h-[32px] ${sel ? 'text-ink underline underline-offset-4' : 'text-ink/80 hover:text-ink'}`}>{h}</button>
                 </th>
                 <td className="text-right px-3 sm:px-4 py-1.5 text-muted">{fmtNum(s.n)}</td>
-                <td className={`text-right px-3 sm:px-4 py-1.5 ${s.hitRate != null && s.hitRate > Math.max(0.5, top?.rate ?? 0) ? 'text-ink font-bold' : 'text-ink'}`}>{fmtRate(s.hitRate, 0)}</td>
-                <td className="text-right px-3 sm:px-4 py-1.5 text-muted whitespace-nowrap">{top ? `${fmtRate(top.rate, 0)} ${top.label}` : '50% coin flip'}</td>
+                <td className={`text-right px-3 sm:px-4 py-1.5 ${s.hitRate != null && s.hitRate > top.rate ? 'text-ink font-bold' : 'text-ink'}`}>{fmtRate(s.hitRate, 0)}</td>
+                <td className="text-right px-3 sm:px-4 py-1.5 text-muted whitespace-nowrap">{`${fmtRate(top.rate, 0)} ${top.label}`}</td>
                 <td className="text-right px-3 sm:px-4 py-1.5 text-muted">{fmtRate(s.inBand, 0)}</td>
-                <td className="text-left px-3 sm:px-4 py-1.5 text-muted whitespace-nowrap">{cal.kind === 'few' ? 'too few calls' : cal.kind === 'ok' ? 'about right' : cal.kind === 'over' ? 'overconfident' : 'underconfident'}</td>
+                <td className="text-left px-3 sm:px-4 py-1.5 text-muted whitespace-nowrap">{cal.kind === 'few' ? 'too few calls' : cal.kind === 'ok' ? 'about right' : cal.kind === 'over' ? 'overconfident' : cal.kind === 'mixed' ? 'mixed' : 'underconfident'}</td>
                 <td className="text-right px-3 sm:px-4 py-1.5 text-muted">{fmtRate(held?.model_acc, 0)}</td>
               </tr>
             );
           })}
         </tbody>
       </table>
+      </div>
     </div>
   );
 }
@@ -1273,12 +1280,17 @@ function TrackRecord({ rows, history, scorecard, horizon, setHorizon, sample, fa
   const cal = calibrationVerdict(t.bins);
   const held = bt.find((b) => b.horizon === horizon)?.model_acc ?? null;
   const days = t.source === 'scorecard' && scorecard?.days ? scorecard.days : 7;
-  const lead = t.n === 0 || t.hitRate == null ? null : `Right on direction ${fmtRate(t.hitRate, 0)} of the time over ${fmtNum(t.n)} scored ${horizon} calls`;
+  // The rates can cover the scorecard's window (e.g. 30 days) while the chart and call log
+  // show /history's 7 days, so each part states its own period.
+  const lead = t.n === 0 || t.hitRate == null ? null : `Right on direction ${fmtRate(t.hitRate, 0)} of the time over ${fmtNum(t.n)} scored ${horizon} calls in the last ${days} days`;
+  // The chart already draws the coin-flip line; this adds the strongest live baseline above it.
+  const topLive = topBaseline(t);
+  const lineBase = topLive.key === 'coin_flip' ? null : topLive;
   const ci = t.hitCi ? `${fmtRate(t.hitCi[0], 0)}–${fmtRate(t.hitCi[1], 0)}` : null;
   const rollingN = t.source === 'scorecard' && scorecard?.window ? scorecard.window : 20;
   return (
     <section className={`${PANEL} lg:col-span-12 min-w-0`} aria-labelledby="pd-track">
-      <PanelHead title={`Track record · ${horizon} · last ${days} days`} sample={sample} right={<HorizonToggle value={horizon} onChange={setHorizon} id="pd-track-toggle" />} />
+      <PanelHead title={`Track record · ${horizon}`} sample={sample} right={<HorizonToggle value={horizon} onChange={setHorizon} id="pd-track-toggle" />} />
       {t.status === 'warming_up' && (
         <p role="status" className="px-4 py-2 border-b border-dashed border-ink/30 text-[12px] text-muted">
           <span className="small-caps text-[9px] tracking-[0.2em] text-ink mr-2">Warming up</span>
@@ -1345,6 +1357,7 @@ function TrackRecord({ rows, history, scorecard, horizon, setHorizon, sample, fa
             </div>
           )}
           <div className="px-4 py-2 border-t border-ink/10 flex flex-wrap gap-x-5 gap-y-1 font-mono text-[10px] text-muted">
+            <span className="text-ink/80">Last 7 days</span>
             <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-4 h-0.5 bg-ink" />Realized</span>
             {(rows ?? []).some((r) => r.hit != null && !isPlaceholderCall(r, null)) ? (
               <>
@@ -1363,10 +1376,10 @@ function TrackRecord({ rows, history, scorecard, horizon, setHorizon, sample, fa
                 <span className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-[10px] text-muted">
                   <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-4 h-0.5 bg-ink" />Model {fmtRate(t.rolling[t.rolling.length - 1].rate, 0)} now</span>
                   <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-4 border-t border-dotted border-ink/60" />Coin flip</span>
-                  {t.baselines[0] && <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-4 border-t border-dashed border-ink/40" />{t.baselines[0].label[0].toUpperCase() + t.baselines[0].label.slice(1)}</span>}
+                  {lineBase && <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-4 border-t border-dashed border-ink/40" />{lineBase.label[0].toUpperCase() + lineBase.label.slice(1)}</span>}
                 </span>
               </div>
-              <RollingChart pts={t.rolling} alwaysUp={t.baselines[0]?.rate ?? null} heldOut={null} />
+              <RollingChart pts={t.rolling} alwaysUp={lineBase?.rate ?? null} heldOut={null} />
             </div>
           )}
         </div>
@@ -1398,7 +1411,7 @@ function TrackRecord({ rows, history, scorecard, horizon, setHorizon, sample, fa
                 </table>
               </div>
               <p className="mt-3 text-[11px] text-muted leading-relaxed">
-                Each dot is a group of calls by the chance the model gave its direction. On the dashed diagonal, its chances came true about as often as it said; below it, less often. Hollow dots have fewer than 10 calls{t.bins.some((b) => b.ci) ? '; the vertical lines show the margin of error' : ''}.
+                Each dot is a group of calls by the chance the model gave its direction. On the dashed diagonal, its chances came true about as often as it said; below it, less often. Hollow dots have fewer than 10 calls{t.bins.some((b) => b.ci) ? '; the vertical lines show the margin of error' : ''}.{t.source === 'scorecard' && t.binsSource === 'history' ? ' The scorecard has no calibration for this horizon, so this uses the last 7 days of calls.' : ''}
               </p>
             </>
           )}
