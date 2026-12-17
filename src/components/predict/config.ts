@@ -19,6 +19,11 @@ export const POLL_MS = {
   restPrice: 5_000,
 } as const;
 
+// Replayed track record: the out-of-sample replay window the API keeps (max 90).
+export const REPLAY_DAYS = 45;
+/** Live track record: how far back the live call log reaches. */
+export const LIVE_HISTORY_DAYS = 7;
+
 // Binance public market-data hosts (no key; read-only). Both are in vercel.json connect-src.
 export const BINANCE_WS = 'wss://data-stream.binance.vision/ws/pepeusdt@trade';
 export const BINANCE_REST = 'https://data-api.binance.vision/api/v3/ticker/price?symbol=PEPEUSDT';
