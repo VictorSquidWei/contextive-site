@@ -14,7 +14,7 @@ import { mockFallback, mockForced, mockGbmError, mockStub, mockXPaused } from '.
 import { usePredictData, type PredictData } from './usePredictData';
 import { useLivePrice, useNow, usePrefersReducedMotion, type LiveTick } from './useLivePrice';
 import { MainChart, TrackRecordChart } from './charts';
-import { rollingScale, type TrackStats, topBaseline, beatsText, calibrationVerdict, inBandOf, MIN_CAL_N, trackStats, type CalBin, bestHorizon, callLean, callSummary, chanceOf, forecastHeadline, stripScale, stripY, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout } from './logic';
+import { calledDir, rollingScale, type TrackStats, topBaseline, beatsText, calibrationVerdict, inBandOf, MIN_CAL_N, trackStats, type CalBin, bestHorizon, callLean, callSummary, chanceOf, forecastHeadline, stripScale, stripY, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout } from './logic';
 import { fmtAgo, fmtClock, fmtCountdown, fmtDay, fmtNum, fmtPct, fmtPriceRange, fmtRate, priceParts } from './format';
 import {
   HORIZONS,
@@ -1189,7 +1189,7 @@ function CallLog({ rows, horizon, now }: { rows: HistoryRow[]; horizon: Horizon;
                       <span className="text-muted">{due > 0 ? `scores in ${fmtCountdown(due)}` : 'waiting to be scored'}</span>
                     )}
                   </td>
-                  <td className="px-3 sm:px-4 py-2">{stub ? <span className="text-muted">not scored</span> : ch && ch.dir === 0 ? <span className="text-muted">no direction</span> : r.hit == null ? <span className="text-muted">—</span> : <HitMark hit={r.hit} />}</td>
+                  <td className="px-3 sm:px-4 py-2">{stub ? <span className="text-muted">not scored</span> : calledDir(r) === 0 ? <span className="text-muted">no direction</span> : r.outcome === 'flat' ? <span className="text-muted" title="The price didn't move, so there was no direction to be right about">flat · not scored</span> : r.hit == null ? <span className="text-muted">—</span> : <HitMark hit={r.hit} />}</td>
                   <td className="px-3 sm:px-4 py-2 whitespace-nowrap">
                     {stub || band == null ? <span className="text-muted">—</span> : <span className={band ? 'text-ink' : 'text-muted'}>{band ? 'Inside' : 'Outside'}</span>}
                   </td>
@@ -1258,10 +1258,16 @@ function HorizonTrackTable({ history, scorecard, horizon, setHorizon, bt }: { hi
                   <button type="button" onClick={() => setHorizon(h)} aria-pressed={sel} className={`font-display font-bold text-[13px] min-h-[32px] ${sel ? 'text-ink underline underline-offset-4' : 'text-ink/80 hover:text-ink'}`}>{h}</button>
                 </th>
                 <td className="text-right px-3 sm:px-4 py-1.5 text-muted">{fmtNum(s.n)}{mark(s, 'rates') && <sup aria-label="from the last 7 days">†</sup>}</td>
-                <td className={`text-right px-3 sm:px-4 py-1.5 ${s.hitRate != null && s.hitRate > top.rate ? 'text-ink font-bold' : 'text-ink'}`}>{fmtRate(s.hitRate, 0)}</td>
-                <td className="text-right px-3 sm:px-4 py-1.5 text-muted whitespace-nowrap">{`${fmtRate(top.rate, 0)} ${top.label}`}</td>
+                {s.status === 'warming_up' ? (
+                  <td colSpan={2} className="text-right px-3 sm:px-4 py-1.5 text-muted whitespace-nowrap">warming up · {fmtNum(s.n)}/{fmtNum(s.minMatured ?? 20)} matured</td>
+                ) : (
+                  <>
+                    <td className={`text-right px-3 sm:px-4 py-1.5 ${s.hitRate != null && s.hitRate > top.rate ? 'text-ink font-bold' : 'text-ink'}`}>{fmtRate(s.hitRate, 0)}</td>
+                    <td className="text-right px-3 sm:px-4 py-1.5 text-muted whitespace-nowrap">{`${fmtRate(top.rate, 0)} ${top.label}`}</td>
+                  </>
+                )}
                 <td className="text-right px-3 sm:px-4 py-1.5 text-muted">{fmtRate(s.inBand, 0)}</td>
-                <td className="text-left px-3 sm:px-4 py-1.5 text-muted whitespace-nowrap">{cal.kind === 'few' ? 'too few calls' : cal.kind === 'ok' ? 'about right' : cal.kind === 'over' ? 'overconfident' : cal.kind === 'mixed' ? 'mixed' : 'underconfident'}{mark(s, 'cal') && !mark(s, 'rates') && <sup aria-label="from the last 7 days">†</sup>}</td>
+                <td className="text-left px-3 sm:px-4 py-1.5 text-muted whitespace-nowrap">{s.status === 'warming_up' ? '—' : cal.kind === 'few' ? 'too few calls' : cal.kind === 'ok' ? 'about right' : cal.kind === 'over' ? 'overconfident' : cal.kind === 'mixed' ? 'mixed' : 'underconfident'}{mark(s, 'cal') && !mark(s, 'rates') && <sup aria-label="from the last 7 days">†</sup>}</td>
                 <td className="text-right px-3 sm:px-4 py-1.5 text-muted">{fmtRate(held?.model_acc, 0)}</td>
               </tr>
             );
@@ -1286,7 +1292,11 @@ function TrackRecord({ rows, history, scorecard, horizon, setHorizon, sample, fa
   const days = t.source === 'scorecard' && scorecard?.days ? scorecard.days : 7;
   // The rates can cover the scorecard's window (e.g. 30 days) while the chart and call log
   // show /history's 7 days, so each part states its own period.
-  const lead = t.n === 0 || t.hitRate == null ? null : `Right on direction ${fmtRate(t.hitRate, 0)} of the time over ${fmtNum(t.n)} scored ${horizon} calls in the last ${days} days`;
+  const warming = t.status === 'warming_up';
+  const lead = t.nScored === 0 || t.hitRate == null ? null : `Right on direction ${fmtRate(t.hitRate, 0)} of the time over ${fmtNum(t.nScored)} scored ${horizon} calls in the last ${days} days`;
+  const need = t.minMatured ?? 20;
+  const warmLead = warming ? `Warming up: ${fmtNum(t.n)} of ${fmtNum(need)} matured ${horizon} calls so far` : null;
+  const pending = scorecard?.status === 'pending';
   // The chart already draws the coin-flip line; this adds the strongest live baseline above it.
   const topLive = topBaseline(t);
   const lineBase = topLive.key === 'coin_flip' ? null : topLive;
@@ -1295,10 +1305,16 @@ function TrackRecord({ rows, history, scorecard, horizon, setHorizon, sample, fa
   return (
     <section className={`${PANEL} lg:col-span-12 min-w-0`} aria-labelledby="pd-track">
       <PanelHead title={`Track record · ${horizon}`} sample={sample} right={<HorizonToggle value={horizon} onChange={setHorizon} id="pd-track-toggle" />} />
-      {t.status === 'warming_up' && (
+      {warming && (
         <p role="status" className="px-4 py-2 border-b border-dashed border-ink/30 text-[12px] text-muted">
           <span className="small-caps text-[9px] tracking-[0.2em] text-ink mr-2">Warming up</span>
-          The live scorecard has too few independent calls to say much yet; read every rate below as provisional.
+          The live scorecard scores a horizon once this model has {fmtNum(need)} matured calls there, so no rate is shown yet. The calls below are listed as they mature.
+        </p>
+      )}
+      {pending && !stub && (
+        <p role="status" className="px-4 py-2 border-b border-dashed border-ink/30 text-[12px] text-muted">
+          <span className="small-caps text-[9px] tracking-[0.2em] text-ink mr-2">Scorecard pending</span>
+          The live scorecard starts when the model's first calls mature.
         </p>
       )}
       {stub && (
@@ -1315,12 +1331,12 @@ function TrackRecord({ rows, history, scorecard, horizon, setHorizon, sample, fa
       )}
       <div className="px-3 sm:px-4 pt-3 pb-3">
         <h2 id="pd-track" className="font-display font-bold text-[20px] sm:text-[24px] leading-tight text-ink text-balance">
-          {lead ?? `No scored ${horizon} calls yet`}
+          {warmLead ?? lead ?? `No scored ${horizon} calls yet`}
         </h2>
-        {lead && (
+        {lead && !warming && (
           <p className="mt-1 text-[13px] text-muted max-w-[70ch]">
             {beatsText(t)}{' '}
-            {t.n < MIN_CAL_N ? 'Few calls so far, so this can swing a lot.' : 'Live calls are a small sample next to the held-out test below.'}
+            {t.nScored < MIN_CAL_N ? 'Few calls so far, so this can swing a lot.' : 'Live calls are a small sample next to the held-out test below.'}
           </p>
         )}
       </div>
@@ -1331,18 +1347,29 @@ function TrackRecord({ rows, history, scorecard, horizon, setHorizon, sample, fa
           v={fmtRate(t.hitRate, 0)}
           sub={
             <>
-              {ci && <span className="block">likely between {ci}</span>}
-              <span>coin flip 50%{t.baselines.map((b) => ` · ${b.label} ${fmtRate(b.rate, 0)}`).join('')}</span>
+              {warming ? (
+                <span className="block">warming up, no rate yet</span>
+              ) : (
+                <>
+                  {ci && <span className="block" title="95% interval, sized on independent (non-overlapping) calls">likely between {ci}</span>}
+                  <span>coin flip 50%{t.baselines.map((b) => ` · ${b.label} ${fmtRate(b.rate, 0)}`).join('')}</span>
+                </>
+              )}
             </>
           }
         />
         <StatCell k="Inside the range" v={fmtRate(t.inBand, 0)} sub={t.bandNominal != null ? `aims for ${fmtRate(t.bandNominal, 0)}` : 'outcome landed in the band'} />
         <StatCell
-          k="Scored calls"
+          k={t.source === 'scorecard' ? 'Matured calls' : 'Scored calls'}
           v={fmtNum(t.n)}
           sub={
             <>
               {t.nIndependent != null && <span className="block">{fmtNum(t.nIndependent)} independent</span>}
+              {t.nNoCall || t.nFlat ? (
+                <span className="block" title="Left out of the hit rate: calls at exactly 50/50, and outcomes where the price didn't move">
+                  {[t.nNoCall ? `${fmtNum(t.nNoCall)} at 50/50` : null, t.nFlat ? `${fmtNum(t.nFlat)} flat` : null].filter(Boolean).join(' · ')} left out
+                </span>
+              ) : null}
               {t.nFallback ? <span className="block">{fmtNum(t.nFallback)} from the backup model</span> : null}
               <span>{held != null ? `held-out test ${fmtRate(held, 0)}` : 'placeholders excluded'}</span>
             </>
