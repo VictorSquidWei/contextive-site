@@ -456,7 +456,7 @@ function StripColumn({ c, max, best, selected, onSelect, now }: { c: StripCall; 
       onClick={onSelect}
       aria-pressed={selected}
       aria-label={label}
-      className={`group relative min-w-0 text-left border-l border-ink/10 first:border-l-0 transition-colors duration-200 ${c.stub ? 'pd-stub' : ''} ${
+      className={`group relative min-w-0 flex flex-col justify-start items-stretch text-left border-l border-ink/10 first:border-l-0 transition-colors duration-200 ${c.stub ? 'pd-stub' : ''} ${
         selected ? 'bg-ink/[0.07] shadow-[inset_0_0_0_1px_rgb(var(--color-ink))]' : 'hover:bg-ink/[0.035]'
       }`}
     >
@@ -501,8 +501,10 @@ function StripColumn({ c, max, best, selected, onSelect, now }: { c: StripCall; 
       </div>
       <div className="px-2 sm:px-3 pt-2 pb-2.5 font-mono tabular-nums">
         <div className={`text-[11px] sm:text-[12px] ${c.stub ? 'text-muted' : 'text-ink'}`}>{c.stub ? '—' : fmtPct(c.mid, c.mid != null && Math.abs(c.mid) >= 0.1 ? 0 : 2)}</div>
+        {/* Phones: the header row is too narrow for tags, so backup / best sit here. */}
+        {!c.stub && (c.backup || best) && <div className="sm:hidden mt-1">{c.backup ? <BackupTag title={c.backup} /> : <BestTag />}</div>}
         <div className="hidden sm:block mt-0.5 text-[11px] text-muted">{c.stub ? '' : <Px value={c.p?.pred_price} />}</div>
-        <div className="hidden sm:block mt-0.5 text-[10px] text-muted">{c.p ? `ends ${fmtCountdown(left)}` : '—'}</div>
+        <div className="hidden sm:block mt-0.5 text-[10px] text-muted">{c.p ? (left > 0 ? `ends in ${fmtCountdown(left)}` : fmtCountdown(left)) : '—'}</div>
       </div>
     </button>
   );
@@ -527,12 +529,13 @@ function ForecastStrip({ d, horizon, setHorizon, price, best, now, sample }: { d
   });
   // Placeholders draw nothing, so they don't set the scale either.
   const max = stripScale(calls.filter((c) => !c.stub));
-  const headline = forecastHeadline(calls.filter((c) => c.p).map((c) => ({ pUp: c.p?.p_up, stub: c.stub })));
+  const headline = forecastHeadline(calls.map((c) => ({ pUp: c.p?.p_up, stub: c.stub })));
   const allStub = d.live?.model_status === 'stub' || (calls.some((c) => c.p) && calls.every((c) => !c.p || c.stub));
   const anyBackup = calls.some((c) => c.backup && !c.stub);
   const hasReal = calls.some((c) => c.p && !c.stub);
+  const allBackup = hasReal && calls.every((c) => !c.p || c.stub || c.backup);
   const sel = calls.find((c) => c.h === horizon);
-  const axis = (v: number) => fmtPct(v, max >= 0.02 ? 0 : 1);
+  const axis = (v: number) => fmtPct(v, Math.abs(max * 100 - Math.round(max * 100)) < 1e-9 ? 0 : 1);
   return (
     <section className={`${PANEL} lg:col-span-12 min-w-0`} aria-labelledby="pd-horizons">
       <PanelHead
@@ -553,7 +556,9 @@ function ForecastStrip({ d, horizon, setHorizon, price, best, now, sample }: { d
         <p className="text-[12px] text-muted">
           {allStub
             ? 'Every call below is a placeholder value while the model is unavailable.'
-            : anyBackup
+            : allBackup
+              ? 'Every call comes from the backup (price-only) model. Choose a horizon to chart it.'
+              : anyBackup
               ? 'Some calls come from the backup (price-only) model. Choose a horizon to chart it.'
               : 'Change vs the live price. Choose a horizon to chart it.'}
         </p>
@@ -592,7 +597,7 @@ function StripDetail({ c, now, best }: { c: StripCall | undefined; now: number; 
           {!c.stub && !c.backup && best && <span className="mr-2 align-middle"><BestTag /></span>}
           <span>
             made {fmtClock(p.made_at)}, scored at {fmtClock(p.target_time)}
-            <span className="tabular-nums"> (in {fmtCountdown(Date.parse(p.target_time) - now)})</span>.{' '}
+            <span className="tabular-nums"> ({Date.parse(p.target_time) - now > 0 ? `in ${fmtCountdown(Date.parse(p.target_time) - now)}` : fmtCountdown(Date.parse(p.target_time) - now)})</span>.{' '}
           </span>
           {c.stub ? (
             <span>This is a placeholder value, not a forecast.</span>
