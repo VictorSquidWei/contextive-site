@@ -884,7 +884,9 @@ export function qualityVerdict(r: BacktestHorizon | null | undefined): { kind: Q
   if (!r) return { kind: 'unknown', short: 'No result', text: 'No held-out result for this horizon.' };
   const n = typeof r.n_eff === 'number' && Number.isFinite(r.n_eff) ? r.n_eff : null;
   const ok = (v: number | null | undefined): v is number => v != null && Number.isFinite(v);
-  if (!ok(r.model_auc) || !ok(r.price_only_auc) || !ok(r.naive_auc))
+  if (!ok(r.model_auc))
+    return { kind: 'unknown', short: 'Incomplete', text: 'The test has no skill score for the model, so there is nothing to judge.' };
+  if (!ok(r.price_only_auc) || !ok(r.naive_auc))
     return { kind: 'unknown', short: 'Incomplete', text: 'The test is missing a baseline, so there is nothing fair to compare against.' };
   const po = r.model_auc > r.price_only_auc;
   const nv = r.model_auc > r.naive_auc;
@@ -894,10 +896,10 @@ export function qualityVerdict(r: BacktestHorizon | null | undefined): { kind: Q
       short: 'Too few tests',
       text: `Only ${n == null ? 'an unknown number of' : n} independent test windows (needs ${MIN_N_EFF}), too few to tell skill from luck.`,
     };
-  if (po && nv) return { kind: 'beats', short: 'Beats both', text: 'Better than both simple baselines on the held-out test, by a small margin.' };
+  if (po && nv) return { kind: 'beats', short: 'Beats both', text: 'Its skill score (AUC) beats both simple baselines on the held-out test, by a small margin. Direction accuracy below can rank them differently.' };
   if (po || nv)
-    return { kind: 'mixed', short: 'Mixed', text: `Better than the ${po ? 'price-only' : 'naive'} baseline but not the ${po ? 'naive' : 'price-only'} one.` };
-  return { kind: 'none', short: 'No better', text: 'No better than a simple baseline on the held-out test.' };
+    return { kind: 'mixed', short: 'Mixed', text: `Its skill score (AUC) beats the ${po ? 'price-only' : 'naive'} baseline but not the ${po ? 'naive' : 'price-only'} one. Direction accuracy below can rank them differently.` };
+  return { kind: 'none', short: 'No better', text: 'Its skill score (AUC) is no better than a simple baseline on the held-out test. Direction accuracy below can rank them differently.' };
 }
 
 /** Typical miss of the price call vs the naive guess, in plain words (mae as fractions). */
@@ -918,4 +920,23 @@ export function brierText(s: number | null | undefined): string | null {
   return s > 0
     ? `Its stated chances were slightly better than the baseline's (Brier skill ${v}; 0 means no better).`
     : `Its stated chances were worse than the baseline's (Brier skill ${v}; 0 means no better).`;
+}
+
+export type CallSource = 'model' | 'placeholder' | 'backup';
+
+/** Note under "How good is this" when calls showing now are not the tested model. Covers the
+ *  selected horizon and any other horizon, so no row reads as describing a call it does not. */
+export function qualityCallNote(selected: string, calls: { horizon: string; source: CallSource }[], allPlaceholder = false): string | null {
+  if (allPlaceholder) return 'The calls showing now are placeholder values, not this model. These results are for the model, not the placeholder.';
+  const list = (hs: string[]) => (hs.length < 2 ? hs.join('') : `${hs.slice(0, -1).join(', ')} and ${hs[hs.length - 1]}`);
+  const sel = calls.find((c) => c.horizon === selected)?.source ?? 'model';
+  const parts: string[] = [];
+  if (sel === 'placeholder') parts.push(`The ${selected} call showing now is a placeholder value, not this model.`);
+  else if (sel === 'backup') parts.push(`The ${selected} call showing now comes from the backup (price-only) model, not the model tested here.`);
+  const others = (s: CallSource) => calls.filter((c) => c.horizon !== selected && c.source === s).map((c) => c.horizon);
+  const ph = others('placeholder');
+  const bk = others('backup');
+  if (ph.length) parts.push(`The ${list(ph)} ${ph.length > 1 ? 'calls are placeholders' : 'call is a placeholder'}, not this model.`);
+  if (bk.length) parts.push(`The ${list(bk)} ${bk.length > 1 ? 'calls come' : 'call comes'} from the backup (price-only) model, not the model tested here.`);
+  return parts.length ? parts.join(' ') : null;
 }

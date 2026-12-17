@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { maturedCalls, calledDir, independentCi, rollingScale, topBaseline, beatsText, calFromScorecard, scorecardRow, trackStats, wilson, alwaysUpRate, calibrationBins, calibrationVerdict, inBandOf, rollingHitRate, scoredCalls, trackSummary, chanceOf, forecastHeadline, pickMarkLabels, stripScale, stripY, drawnHorizons, forecastSuffix, pastPlaceholderAt, isPlaceholderCall, PLACEHOLDER_TITLE, acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, segmentHorizon, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus, qualityVerdict, typicalMissText, brierText } from './logic';
+import { maturedCalls, calledDir, independentCi, rollingScale, topBaseline, beatsText, calFromScorecard, scorecardRow, trackStats, wilson, alwaysUpRate, calibrationBins, calibrationVerdict, inBandOf, rollingHitRate, scoredCalls, trackSummary, chanceOf, forecastHeadline, pickMarkLabels, stripScale, stripY, drawnHorizons, forecastSuffix, pastPlaceholderAt, isPlaceholderCall, PLACEHOLDER_TITLE, acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, segmentHorizon, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus, qualityVerdict, typicalMissText, brierText, qualityCallNote } from './logic';
 import { fmtPrice, fmtPriceRange, priceParts } from './format';
 import { buildFixtures } from './fixtures';
 import type { BacktestHorizon, HistoryRow, Horizon, Prediction, Scorecard, ScorecardCalBin, ScorecardHorizon } from './types';
@@ -926,6 +926,20 @@ describe('how good is this', () => {
     expect(qualityVerdict(r({ model_auc: 0.49 })).kind).toBe('none');
     expect(qualityVerdict(r({ naive_auc: null })).kind).toBe('unknown');
     expect(qualityVerdict(null).kind).toBe('unknown');
+    expect(qualityVerdict(r({ model_auc: null })).text).toMatch(/no skill score for the model/);
+    expect(qualityVerdict(r({ naive_auc: null })).text).toMatch(/missing a baseline/);
+    expect(qualityVerdict(r()).text).toMatch(/skill score \(AUC\)/);
+  });
+
+  it('qualityCallNote names every horizon not served by the tested model', () => {
+    const m = (horizon: string, source: 'model' | 'placeholder' | 'backup') => ({ horizon, source });
+    expect(qualityCallNote('1h', [m('1h', 'model'), m('3h', 'model')])).toBeNull();
+    expect(qualityCallNote('1h', [m('1h', 'model')], true)).toMatch(/placeholder values/);
+    expect(qualityCallNote('1h', [m('1h', 'backup')])).toMatch(/^The 1h call showing now comes from the backup/);
+    const t = qualityCallNote('1h', [m('1h', 'model'), m('3h', 'backup'), m('6h', 'backup'), m('24h', 'placeholder')]);
+    expect(t).toMatch(/3h and 6h calls come from the backup/);
+    expect(t).toMatch(/24h call is a placeholder/);
+    expect(t).not.toMatch(/1h/);
   });
   it('typicalMissText compares with the naive guess', () => {
     expect(typicalMissText(0.0158, 0.0169)).toMatch(/1\.58%.*7% closer than the naive guess \(1\.69%\)/);
