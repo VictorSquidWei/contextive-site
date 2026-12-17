@@ -23,7 +23,7 @@ import {
 } from 'lightweight-charts';
 import { fmtPrice, toSec } from './format';
 import { type Bar, type Horizon, type HistoryRow, type Prediction } from './types';
-import { ascUnique, bandAt, pastPlaceholderAt, bandExtent, buildForwardPath, forwardTime, initialFit, interpAt, pastCalls, isUserRangeChange, nextFit, rangeFrom, readoutKind, segmentHorizon, STEP, type ChartRange, type FitState, type LogicalRange, type Readout } from './logic';
+import { ascUnique, bandAt, pastPlaceholderAt, bandExtent, buildForwardPath, forwardTime, initialFit, interpAt, pastCalls, isUserRangeChange, nextFit, rangeFrom, pickMarkLabels, readoutKind, segmentHorizon, STEP, type ChartRange, type FitState, type LogicalRange, type Readout } from './logic';
 
 type CanvasRenderingTarget2D = Parameters<IPrimitivePaneRenderer['draw']>[0];
 
@@ -36,6 +36,9 @@ const C = {
   bandPast: 'rgba(245,245,243,0.06)',
   bandEdge: 'rgba(245,245,243,0.28)',
 };
+
+/** Minimum on-screen distance between two forward-marker labels ("12h" is ~20px wide). */
+const MARK_LABEL_GAP = 26;
 const FONT = '"JetBrains Mono", ui-monospace, monospace';
 
 export interface BandPoint {
@@ -272,11 +275,9 @@ export function MainChart({
   // zooms or pans, then keep their range (see nextFit).
   const fit = useRef<FitState>(initialFit);
   const vp = useViewport(el, api, fit, gen);
-  // Wide enough to label every forward marker; tracked so a resize across the
-  // breakpoint relabels them.
+  // Wide (≥640px) charts default to the full 72h; tracked so a resize across the
+  // breakpoint re-applies the default window.
   const [roomy, setRoomy] = useState(false);
-  const roomyRef = useRef(roomy);
-  roomyRef.current = roomy;
   const fitSrc = useRef<{ t0: number; anchorT: number; endT: number } | null>(null);
   // The chosen range (auto: phones get the last 24h plus the forward path, wider
   // screens the full 72h).
@@ -289,11 +290,20 @@ export function MainChart({
     vp.programmatic(() => a.chart.timeScale().setVisibleRange({ from: fromT as UTCTimestamp, to: src.endT as UTCTimestamp }));
   };
   const markSrc = useRef<{ preds: Prediction[]; anchorT: number; horizon: Horizon } | null>(null);
-  // On narrow charts the horizon labels crowd into each other; label only the selected one.
-  const paintMarks = () => {
+  // Labels drawn last time, so a pan or zoom only rewrites the markers when they change.
+  const labelKey = useRef('');
+  // Horizon labels sit close together near "now" (1h is two bars out): label the selected
+  // horizon always and every other one only where it clears its neighbours on screen.
+  const paintMarks = (force = true) => {
     const a = api.current;
     const m = markSrc.current;
     if (!a || !m) return;
+    const ts = a.chart.timeScale();
+    const at = m.preds.map((p) => ({ key: p.horizon as string, time: forwardTime(p, m.anchorT) }));
+    const shown = pickMarkLabels(at.map((x) => ({ key: x.key, x: ts.timeToCoordinate(x.time as UTCTimestamp) })), m.horizon, MARK_LABEL_GAP);
+    const key = `${m.horizon}|${at.map((x) => `${x.key}@${x.time}:${shown.has(x.key) ? 1 : 0}`).join(',')}`;
+    if (!force && key === labelKey.current) return;
+    labelKey.current = key;
     a.marks.setMarkers(
       m.preds.map(
         (p): SeriesMarker<Time> => ({
@@ -301,12 +311,25 @@ export function MainChart({
           position: 'aboveBar',
           shape: 'circle',
           color: p.horizon === m.horizon ? C.ink : C.faint,
-          text: roomyRef.current || p.horizon === m.horizon ? p.horizon : '',
+          text: shown.has(p.horizon) ? p.horizon : '',
           size: p.horizon === m.horizon ? 1 : 0.5,
         })
       )
     );
   };
+  // Pans, zooms and resizes move the markers relative to each other: re-pick the labels.
+  useEffect(() => {
+    const a = api.current;
+    if (!a) return;
+    const ts = a.chart.timeScale();
+    const repaint = () => paintMarks(false);
+    ts.subscribeVisibleLogicalRangeChange(repaint);
+    ts.subscribeSizeChange(repaint);
+    return () => {
+      ts.unsubscribeVisibleLogicalRangeChange(repaint);
+      ts.unsubscribeSizeChange(repaint);
+    };
+  }, [gen]);
   useEffect(() => {
     const node = el.current;
     if (!node) return;
@@ -447,8 +470,8 @@ export function MainChart({
     if (f.fit) applyFit();
   }, [bars, history, predictions, horizon, gen, range, allPaths]);
 
-  // A resize across the breakpoint relabels the markers and, unless the user has zoomed
-  // or panned, re-applies the default window for the new width. It must not rewrite the
+  // A resize across the breakpoint re-picks the marker labels and, unless the user has
+  // zoomed or panned, re-applies the default window for the new width. It must not rewrite the
   // series (that would drop the live tick drawn on top of the polled bars).
   useEffect(() => {
     paintMarks();

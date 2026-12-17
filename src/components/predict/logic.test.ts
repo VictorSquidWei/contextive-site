@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { drawnHorizons, forecastSuffix, pastPlaceholderAt, isPlaceholderCall, PLACEHOLDER_TITLE, acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, segmentHorizon, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus } from './logic';
+import { chanceOf, forecastHeadline, pickMarkLabels, stripScale, stripY, drawnHorizons, forecastSuffix, pastPlaceholderAt, isPlaceholderCall, PLACEHOLDER_TITLE, acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, segmentHorizon, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus } from './logic';
 import { fmtPrice, fmtPriceRange, priceParts } from './format';
 import { buildFixtures } from './fixtures';
 import type { BacktestHorizon, HistoryRow, Horizon, Prediction } from './types';
@@ -636,5 +636,65 @@ describe('forecast legend label', () => {
     const p = (h: Horizon) => ({ horizon: h }) as Prediction;
     expect(drawnHorizons([p('6h'), p('1h'), p('24h'), p('3h')], '6h')).toEqual(['1h', '3h', '6h']);
     expect(drawnHorizons([p('6h'), p('1h')], '24h')).toEqual(['1h', '6h']);
+  });
+});
+
+describe('pickMarkLabels', () => {
+  const m = (key: string, x: number | null) => ({ key, x });
+  it('labels every marker when they are far apart', () => {
+    expect([...pickMarkLabels([m('1h', 100), m('3h', 200), m('6h', 300)], '6h', 24)].sort()).toEqual(['1h', '3h', '6h']);
+  });
+  it('drops crowded labels but always keeps the selected one', () => {
+    const s = pickMarkLabels([m('1h', 600), m('3h', 612), m('6h', 636)], '1h', 24);
+    expect(s.has('1h')).toBe(true);
+    expect(s.has('3h')).toBe(false); // 12px from 1h
+    expect(s.has('6h')).toBe(true); // 36px from 1h
+  });
+  it('prefers the furthest-out label among unselected crowded ones', () => {
+    const s = pickMarkLabels([m('1h', 600), m('3h', 610), m('6h', 620)], '24h', 24);
+    expect([...s]).toEqual(['6h']);
+  });
+  it('skips off-screen markers', () => {
+    expect([...pickMarkLabels([m('1h', null), m('3h', 50)], '1h', 24)]).toEqual(['3h']);
+  });
+});
+
+describe('chanceOf', () => {
+  it('reads P(up) as the likelier direction', () => {
+    expect(chanceOf(0.6)).toEqual({ pct: 60, dir: 1 });
+    expect(chanceOf(0.46)).toEqual({ pct: 54, dir: -1 });
+    expect(chanceOf(0.502)).toEqual({ pct: 50, dir: 0 });
+    expect(chanceOf(null)).toBeNull();
+    expect(chanceOf(NaN)).toBeNull();
+  });
+});
+
+describe('forecastHeadline', () => {
+  const c = (pUp: number | null, stub = false) => ({ pUp, stub });
+  it('summarises agreement', () => {
+    expect(forecastHeadline([c(0.6), c(0.55), c(0.57)])).toBe('Leans up at every horizon');
+    expect(forecastHeadline([c(0.6), c(0.55), c(0.4), c(0.57), c(0.58)])).toBe('Leans up at 4 of 5 horizons');
+    expect(forecastHeadline([c(0.4), c(0.45), c(0.6)])).toBe('Leans down at 2 of 3 horizons');
+  });
+  it('says mixed or no lean', () => {
+    expect(forecastHeadline([c(0.6), c(0.4), c(0.5)])).toBe('Mixed: up at 1, down at 1, 50/50 at 1');
+    expect(forecastHeadline([c(0.5), c(0.501)])).toBe('No lean: every call is close to 50/50');
+  });
+  it('ignores placeholders and returns null without real calls', () => {
+    expect(forecastHeadline([c(0.9, true), c(0.9, true)])).toBeNull();
+    expect(forecastHeadline([c(0.9, true), c(0.4)])).toBe('Leans down at the one horizon called');
+  });
+});
+
+describe('stripScale / stripY', () => {
+  it('covers every band with a tidy step and a floor', () => {
+    expect(stripScale([{ lo: -0.001, hi: 0.002, mid: 0 }])).toBe(0.005);
+    expect(stripScale([{ lo: -0.012, hi: 0.03, mid: 0.01 }])).toBe(0.05);
+    expect(stripScale([{ lo: null, hi: null, mid: null }])).toBe(0.005);
+  });
+  it('maps 0 to the middle and clamps', () => {
+    expect(stripY(0, 0.01)).toBe(50);
+    expect(stripY(0.01, 0.01)).toBe(0);
+    expect(stripY(-0.02, 0.01)).toBe(100);
   });
 });

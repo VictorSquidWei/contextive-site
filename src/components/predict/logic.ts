@@ -488,3 +488,56 @@ export function drawnHorizons(predictions: Prediction[], upTo: Horizon): Horizon
     .sort((x, y) => HORIZON_HOURS[x.horizon] - HORIZON_HOURS[y.horizon])
     .map((p) => p.horizon);
 }
+
+// ── Forecast labels on the chart ─────────────────────────────────────────────
+/** Which forward-marker labels to draw so none overlap. `x` is each marker's pixel
+ *  position (null: off screen). The selected horizon always keeps its label; the others,
+ *  furthest out first, are labelled only with at least `minGap` px to every kept label. */
+export function pickMarkLabels(marks: { key: string; x: number | null }[], selected: string, minGap: number): Set<string> {
+  const keep: { key: string; x: number }[] = [];
+  const sel = marks.find((m) => m.key === selected && m.x != null && Number.isFinite(m.x));
+  if (sel) keep.push({ key: sel.key, x: sel.x as number });
+  const rest = marks
+    .filter((m): m is { key: string; x: number } => m.key !== selected && m.x != null && Number.isFinite(m.x))
+    .sort((a, b) => b.x - a.x);
+  for (const m of rest) if (keep.every((k) => Math.abs(k.x - m.x) >= minGap)) keep.push(m);
+  return new Set(keep.map((k) => k.key));
+}
+
+// ── Forecast strip ───────────────────────────────────────────────────────────
+/** A call's chance read as a plain direction: "60% up", "54% down", or 50/50. */
+export function chanceOf(pUp: number | null | undefined): { pct: number; dir: 1 | -1 | 0 } | null {
+  if (pUp == null || !Number.isFinite(pUp)) return null;
+  const p = Math.max(0, Math.min(1, pUp));
+  const dir = callLean(p).dir;
+  return { pct: Math.round((dir < 0 ? 1 - p : p) * 100), dir };
+}
+
+/** One sentence for the whole strip, from the calls that are real (placeholders excluded):
+ *  "Leans up at every horizon", "Leans up at 4 of 5 horizons", "Mixed: up at 2, down at 2". */
+export function forecastHeadline(calls: { pUp: number | null | undefined; stub: boolean }[]): string | null {
+  const real = calls.filter((c) => !c.stub && c.pUp != null && Number.isFinite(c.pUp));
+  if (!real.length) return null;
+  const up = real.filter((c) => callLean(c.pUp).dir > 0).length;
+  const down = real.filter((c) => callLean(c.pUp).dir < 0).length;
+  const n = real.length;
+  const of = (k: number) => (k === n ? (n === 1 ? 'at the one horizon called' : 'at every horizon') : `at ${k} of ${n} horizons`);
+  if (!up && !down) return 'No lean: every call is close to 50/50';
+  if (up > down && up * 2 > n) return `Leans up ${of(up)}`;
+  if (down > up && down * 2 > n) return `Leans down ${of(down)}`;
+  return `Mixed: up at ${up}, down at ${down}${n - up - down ? `, 50/50 at ${n - up - down}` : ''}`;
+}
+
+/** Shared vertical scale for the strip, in fractional change vs the live price: symmetric
+ *  around 0 and wide enough for every band, so ranges keep their real size across horizons. */
+export function stripScale(calls: { lo: number | null; hi: number | null; mid: number | null }[], floor = 0.005): number {
+  let m = 0;
+  for (const c of calls) for (const v of [c.lo, c.hi, c.mid]) if (v != null && Number.isFinite(v)) m = Math.max(m, Math.abs(v));
+  // A little headroom, then round up to a tidy step so the axis labels read cleanly.
+  const need = Math.max(floor, m * 1.08);
+  const steps = [0.005, 0.01, 0.02, 0.025, 0.05, 0.1, 0.2, 0.25, 0.5, 1];
+  return steps.find((s) => s >= need) ?? need;
+}
+
+/** Position on a symmetric scale [-max, +max] as a percent from the top (0 = +max). */
+export const stripY = (v: number, max: number) => Math.max(0, Math.min(100, 50 - (v / max) * 50));
