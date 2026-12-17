@@ -335,6 +335,9 @@
 .pd-down { color: rgb(var(--pd-down)); }
 .pd-bg-up { background-color: rgb(var(--pd-up)); }
 .pd-bg-down { background-color: rgb(var(--pd-down)); }
+/* Forecast-strip range pills: a tinted fill with a full-strength edge. */
+.pd-pill-up { background-color: rgb(var(--pd-up) / 0.28); border-color: rgb(var(--pd-up) / 0.9); }
+.pd-pill-down { background-color: rgb(var(--pd-down) / 0.28); border-color: rgb(var(--pd-down) / 0.9); }
 /* Placeholder (stub) calls: a faint diagonal hatch, so 50% numbers never read as a real call. */
 .pd-stub {
   background-image: repeating-linear-gradient(
@@ -351,6 +354,11 @@
 }
 .pd-tape { animation: pd-tape var(--pd-tape-s, 90s) linear infinite; }
 .pd-tape:hover, .pd-tape:focus-within { animation-play-state: paused; }
+/* Items scroll in and out under a soft edge, so no word is cut off hard at either side. */
+.pd-tape-mask {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent);
+}
 
 @keyframes pd-flash-up {
   0% { background-color: rgb(var(--color-ink) / 0.22); }

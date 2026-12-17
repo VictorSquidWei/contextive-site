@@ -74,6 +74,13 @@ export interface HistoryRow extends ModelProvenance {
   actual_price: number | null;
   hit: boolean | null;
   in_band?: boolean | null;
+  /** target time passed and the realized price is known */
+  matured?: boolean;
+  /** direction the call pointed (from p_up); null = exactly 50/50, no call */
+  called?: 'up' | 'down' | null;
+  /** what happened; "flat" is left out of hit rate and calibration */
+  outcome?: 'up' | 'down' | 'flat' | null;
+  realized_return?: number | null;
   model?: string;
   is_stub?: boolean;
 }
@@ -137,12 +144,34 @@ export interface BacktestHorizon {
   test_end: string;
 }
 
+/** A skill score with a bootstrap 95% interval (by test day). */
+export interface BacktestSkill {
+  point: number;
+  ci95: [number, number] | null;
+  n_days?: number;
+  n_boot?: number;
+}
+
+/** Per-horizon extras in backtest.json (GBM window): the frozen feature set and log-loss skill
+ *  with intervals. feature_set "price" means the model IS the price-only model there. */
+export interface BacktestExtras {
+  feature_set?: string | null;
+  logloss_model?: number | null;
+  logloss_climatology?: number | null;
+  /** vs climatology (the base rate; AUC 0.5): >0 = better than a coin flip */
+  logloss_skill_vs_climatology?: BacktestSkill | null;
+  /** vs the price-only model; null when the model is the price-only model */
+  logloss_skill_vs_price_only?: BacktestSkill | null;
+}
+
 export interface Backtest {
   generated_at: string;
   variants_tried: number | null;
   fee_bps: number | null;
   windows: BacktestWindow[];
   horizons: BacktestHorizon[];
+  extras?: Partial<Record<Horizon, BacktestExtras>> | null;
+  notes?: string | null;
 }
 
 export interface Bar {
@@ -155,4 +184,94 @@ export interface Bar {
   v: number;
   n?: number;
   closed?: boolean;
+}
+
+// ── Live scorecard (GET /scorecard?days=30&window=48&model_version=) ────────
+// The live forward-test record for one model version, scored server-side from matured,
+// non-placeholder calls (contextive-api app/predict/scorecard.py). backtest.json stays the
+// source for held-out numbers. Shape mirrors the API exactly; optional fields are the ones
+// a warming-up horizon or a pending scorecard leaves out.
+
+/** k of n, with a 95% Wilson interval computed on n (the server does not adjust for overlap) */
+export interface ScorecardRate {
+  k: number;
+  n: number;
+  rate: number | null;
+  ci95: [number, number] | null;
+}
+
+export interface ScorecardRollingPoint {
+  /** target time of the newest call in the window (ISO) */
+  t: string;
+  n: number;
+  n_independent: number;
+  hit_rate: number;
+}
+
+export interface ScorecardCalBin {
+  /** P(up) bin edges */
+  lo: number;
+  hi: number;
+  n: number;
+  n_independent: number;
+  /** mean stated P(up) in the bin; null when empty */
+  mean_p: number | null;
+  /** share of those calls where the price went up; null when empty */
+  frac_up: number | null;
+  ci95: [number, number] | null;
+}
+
+export type ScorecardHorizonStatus = 'warming_up' | 'ok' | (string & {});
+
+export interface ScorecardHorizon {
+  status: ScorecardHorizonStatus;
+  /** matured calls of this model version (flat outcomes and no-calls included) */
+  n: number;
+  n_flat: number;
+  /** calls at exactly 50/50: no direction, left out of hit rate */
+  n_no_call?: number;
+  n_primary: number;
+  n_fallback: number;
+  n_independent: number;
+  first_target: string | null;
+  last_target: string | null;
+  // present when status is "ok"
+  hit_rate?: ScorecardRate;
+  band_coverage?: ScorecardRate;
+  brier?: number | null;
+  log_loss?: number | null;
+  baselines?: {
+    naive?: { brier?: number | null; log_loss?: number | null; hit_rate?: ScorecardRate | null } | null;
+    momentum?: { hit_rate?: ScorecardRate | null } | null;
+  } | null;
+  /** 1 - model/naive; >0 means its stated chances beat always-50/50 */
+  skill_vs_naive?: { brier: number | null; log_loss: number | null } | null;
+  rolling?: ScorecardRollingPoint[];
+  calibration?: ScorecardCalBin[];
+}
+
+export type ScorecardStatus = 'pending' | 'warming_up' | 'ok' | (string & {});
+
+export interface ScorecardVersion {
+  model_version: string | null;
+  rows: number;
+  matured: number;
+  first: string;
+  last: string;
+}
+
+export interface Scorecard {
+  as_of: string;
+  days: number;
+  window: number;
+  model_version: string | null;
+  versions: ScorecardVersion[];
+  definitions: Record<string, string>;
+  /** the band's nominal coverage (0.8) */
+  nominal_band_coverage: number;
+  status: ScorecardStatus;
+  /** matured calls a horizon needs before it is scored (absent while pending) */
+  min_matured?: number;
+  /** keyed by horizon; empty while pending */
+  horizons: Partial<Record<Horizon, ScorecardHorizon>>;
 }

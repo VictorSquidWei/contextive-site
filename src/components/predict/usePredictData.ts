@@ -16,6 +16,7 @@ import {
   type NewsItem,
   type Post,
   type PostsResponse,
+  type Scorecard,
 } from './types';
 
 export type DataMode = 'connecting' | 'live' | 'sample';
@@ -66,6 +67,8 @@ export interface PredictData {
   backtestPending: boolean;
   news: NewsItem[] | null;
   backtest: Backtest | null;
+  /** live forward-test scorecard; null until it answers (or when the route isn't deployed) */
+  scorecard: Scorecard | null;
   failed: { bars: boolean; history: boolean; posts: boolean; news: boolean; backtest: boolean };
   /** per-horizon: the last /history request for that horizon failed */
   historyFailed: Partial<Record<Horizon, boolean>>;
@@ -128,6 +131,7 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean;
   const [backtestPending, setBacktestPending] = useState(false);
   const [news, setNews] = useState<NewsItem[] | null>(null);
   const [backtest, setBacktest] = useState<Backtest | null>(null);
+  const [scorecard, setScorecard] = useState<Scorecard | null>(null);
   const [failed, setFailed] = useState({ bars: false, history: false, posts: false, news: false, backtest: false });
   const [historyFailed, setHistoryFailed] = useState<Partial<Record<Horizon, boolean>>>({});
   const everLive = useRef(false);
@@ -215,6 +219,18 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean;
     }
   });
 
+  // Live scorecard. Optional: until it answers (or while the route isn't deployed) it stays
+  // null and the track record is computed from /history; a failed poll keeps the last one.
+  usePoll(isLive, POLL_MS.slow, async (signal) => {
+    try {
+      const sc = await getJson<Scorecard>('/scorecard?days=30&window=48', signal);
+      if (!sc || typeof sc !== 'object' || !sc.status || !sc.horizons || typeof sc.horizons !== 'object' || Array.isArray(sc.horizons)) throw new Error('bad shape');
+      setScorecard(sc);
+    } catch {
+      // keep the last good scorecard
+    }
+  });
+
   if (mode === 'sample' && sample) {
     return {
       mode,
@@ -229,9 +245,10 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean;
       backtestPending: false,
       news: sample.news,
       backtest: sample.backtest,
+      scorecard: sample.scorecard,
       failed: { bars: false, history: false, posts: false, news: false, backtest: false },
       historyFailed: {},
     };
   }
-  return { mode, sampleReason, live, liveStale, liveUpdatedAt, bars, history, posts, postsStatus, backtestPending, news, backtest, failed, historyFailed };
+  return { mode, sampleReason, live, liveStale, liveUpdatedAt, bars, history, posts, postsStatus, backtestPending, news, backtest, scorecard, failed, historyFailed };
 }
