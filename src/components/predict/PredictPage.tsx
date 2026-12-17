@@ -30,7 +30,7 @@ import {
 } from './types';
 
 // ── Small parts ───────────────────────────────────────────────────────────────
-const LABEL = 'small-caps text-[9px] tracking-[0.2em] text-muted';
+const LABEL = 'small-caps text-[10px] tracking-[0.2em] text-muted';
 const PANEL = 'border border-ink/15 bg-canvas';
 
 function Px({ value, sig = 4, className = '' }: { value: number | null | undefined; sig?: number; className?: string }) {
@@ -88,7 +88,7 @@ function PanelHead({ title, right, sample }: { title: string; right?: ReactNode;
 }
 
 function Pending({ children = 'Pending' }: { children?: ReactNode }) {
-  return <div className="small-caps text-[9px] tracking-[0.2em] text-muted border border-dashed border-ink/25 px-3 py-6 text-center">{children}</div>;
+  return <div className="small-caps text-[10px] tracking-[0.2em] text-muted border border-dashed border-ink/25 px-3 py-6 text-center">{children}</div>;
 }
 
 /** True once the element has scrolled up out of view (above the sticky top bars). */
@@ -270,7 +270,7 @@ function TickerTape({ items, reduced, now }: { items: FeedItem[]; reduced: boole
     );
   }
   return (
-    <div className="border-b border-ink/15 overflow-hidden py-2 relative" aria-label="Latest posts and headlines">
+    <div className="border-b border-ink/15 overflow-hidden py-2 relative pd-tape-mask" aria-label="Latest posts and headlines">
       <div className="flex w-max pd-tape" style={{ ['--pd-tape-s' as string]: `${Math.max(60, items.length * 7)}s` }}>
         {row(false)}
         {row(true)}
@@ -288,16 +288,17 @@ function PriceHero({ d, tick, reduced, sample, now, heroRef }: { d: PredictData;
   const backup1 = backupTitleFor(p1, d.live);
   const gap = price != null && p1 ? p1.pred_price / price - 1 : null;
   const lastCall = useMemo(() => {
-    const rows = (d.history?.['1h'] ?? []).filter((r) => r.actual_price != null);
+    // Placeholder rows aren't model calls, so they never stand in as the last resolved call.
+    const rows = (d.history?.['1h'] ?? []).filter((r) => r.actual_price != null && !isPlaceholderCall(r, null));
     return rows.sort((a, b) => Date.parse(b.target_time) - Date.parse(a.target_time))[0] ?? null;
   }, [d.history]);
   const flash = reduced || tick.seq === 0 ? '' : tick.dir > 0 ? 'pd-flash-up' : tick.dir < 0 ? 'pd-flash-down' : '';
 
   return (
-    <section ref={heroRef} className={`${PANEL} lg:col-span-8 lg:order-first`} aria-labelledby="pd-price">
+    <section ref={heroRef} className={`${PANEL} lg:col-span-8 lg:order-first flex flex-col`} aria-labelledby="pd-price">
       <PanelHead title="Price vs model" sample={sample} />
-      <div className="grid sm:grid-cols-2">
-        <div className="p-4 sm:p-5 sm:border-r border-ink/10 min-w-0">
+      <div className="grid sm:grid-cols-2 flex-1">
+        <div className="p-4 sm:p-6 sm:border-r border-ink/10 min-w-0 flex flex-col justify-center">
           <div id="pd-price" className={LABEL}>Actual · last trade</div>
           <div key={tick.seq} className={`mt-2 -mx-1 px-1 ${flash}`}>
             <span className="font-mono font-bold text-[40px] sm:text-[48px] leading-none tracking-tight text-ink">
@@ -310,7 +311,7 @@ function PriceHero({ d, tick, reduced, sample, now, heroRef }: { d: PredictData;
             <span className="text-muted">24h <Delta v={d.live?.price.change_24h} /></span>
           </div>
         </div>
-        <div className="p-4 sm:p-5 border-t sm:border-t-0 border-ink/10 min-w-0">
+        <div className="p-4 sm:p-6 border-t sm:border-t-0 border-ink/10 min-w-0 flex flex-col justify-center">
           <div className="flex flex-wrap items-center gap-2">
             <span className={LABEL}>Model · next hour</span>
             {stub ? <StubTag /> : backup1 && <BackupTag title={backup1} />}
@@ -325,7 +326,7 @@ function PriceHero({ d, tick, reduced, sample, now, heroRef }: { d: PredictData;
           </div>
         </div>
       </div>
-      <div className="px-4 sm:px-5 py-2.5 border-t border-ink/10 font-mono text-[11px] text-muted flex flex-wrap gap-x-4 gap-y-1">
+      <div className="px-4 sm:px-6 py-3 border-t border-ink/10 font-mono text-[11px] text-muted flex flex-wrap items-baseline gap-x-4 gap-y-1">
         <span className={LABEL}>Last resolved 1h call</span>
         {lastCall ? (
           <>
@@ -384,7 +385,7 @@ function SentimentGauge({ d, sample }: { d: PredictData; sample: boolean }) {
         <div className="font-mono font-bold text-[28px] leading-none text-ink tabular-nums">
           {score == null ? '—' : `${score > 0 ? '+' : score < 0 ? '−' : ''}${Math.abs(score).toFixed(2)}`}
         </div>
-        <div className="mt-1 small-caps text-[9px] tracking-[0.2em] text-ink">{s?.label ?? (score == null ? 'No tagged posts yet' : '—')}</div>
+        <div className="mt-1 small-caps text-[10px] tracking-[0.2em] text-ink">{s?.label ?? (score == null ? 'No tagged posts yet' : '—')}</div>
         <div className="mt-1 font-mono text-[11px] text-muted">
           1h <Delta v={s?.change_1h}>{s?.change_1h == null ? '—' : `${s.change_1h > 0 ? '+' : s.change_1h < 0 ? '−' : '±'}${Math.abs(s.change_1h).toFixed(2)}`}</Delta>
         </div>
@@ -396,7 +397,7 @@ function SentimentGauge({ d, sample }: { d: PredictData; sample: boolean }) {
           ['Velocity', s?.mention_velocity_pct == null ? '—' : `${s.mention_velocity_pct > 0 ? '+' : ''}${s.mention_velocity_pct.toFixed(0)}%`],
         ].map(([k, v], i) => (
           <div key={k} className={`py-2.5 px-1 ${i ? 'border-l border-ink/10' : ''}`}>
-            <dt className="small-caps text-[9px] tracking-[0.18em] text-muted">{k}</dt>
+            <dt className="small-caps text-[10px] tracking-[0.18em] text-muted">{k}</dt>
             <dd className="font-mono text-[13px] text-ink tabular-nums mt-1">{v}</dd>
           </div>
         ))}
@@ -852,11 +853,11 @@ function ChartOverlay({
           {stub ? <StubTag /> : selBackup && <BackupTag title={selBackup} />}
           <div className="flex flex-wrap items-center gap-2 ml-auto">
             <span className="inline-flex items-center gap-1.5">
-              <span className="small-caps text-[9px] tracking-[0.18em] text-muted">Call</span>
+              <span className="small-caps text-[10px] tracking-[0.18em] text-muted">Call</span>
               <HorizonToggle value={horizon} onChange={setHorizon} id="pd-full-h" />
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="small-caps text-[9px] tracking-[0.18em] text-muted">Window</span>
+              <span className="small-caps text-[10px] tracking-[0.18em] text-muted">Window</span>
               <RangeToggle value={range} onChange={setRange} />
             </span>
             <button
@@ -996,7 +997,7 @@ function Broadcast({
             <p className="mt-3 font-display text-[18px] sm:text-[20px] leading-snug text-ink text-balance">{cur.text}</p>
             <div className="mt-auto pt-3 flex items-center justify-between gap-3">
               {cur.url ? (
-                <a href={cur.url} target="_blank" rel="noopener noreferrer" className="small-caps text-[9px] tracking-[0.2em] text-ink underline underline-offset-4 py-2 -my-2">
+                <a href={cur.url} target="_blank" rel="noopener noreferrer" className="small-caps text-[10px] tracking-[0.2em] text-ink underline underline-offset-4 py-2 -my-2">
                   {cur.kind === 'x' ? 'View on X ↗' : `Read on ${cur.meta} ↗`}
                 </a>
               ) : (
@@ -1056,7 +1057,7 @@ function HitMark({ hit }: { hit: boolean }) {
 function StatCell({ k, v, sub, first = false }: { k: string; v: ReactNode; sub?: ReactNode; first?: boolean }) {
   return (
     <div className={`px-3 sm:px-4 py-3 min-w-0 ${first ? '' : 'border-l border-ink/10'}`}>
-      <dt className="small-caps text-[9px] sm:text-[10px] tracking-[0.14em] text-muted">{k}</dt>
+      <dt className="small-caps text-[10px] tracking-[0.14em] text-muted">{k}</dt>
       <dd className="font-mono font-bold text-[20px] sm:text-[24px] leading-none text-ink tabular-nums mt-2">{v}</dd>
       {sub && <dd className="mt-1.5 font-mono text-[10px] sm:text-[11px] text-muted leading-snug">{sub}</dd>}
     </div>
@@ -1083,8 +1084,8 @@ function RollingChart({ pts, alwaysUp, heldOut }: { pts: { t: number; rate: numb
         {heldOut != null && ref(heldOut, 'stroke-[rgb(var(--color-ink)/0.3)]', '1 2')}
         <path d={d} fill="none" className="stroke-[rgb(var(--color-ink))]" strokeWidth={1.75} vectorEffect="non-scaling-stroke" />
       </svg>
-      <div className="absolute right-0 top-0 font-mono text-[9px] text-muted">{Math.round(hi * 100)}%</div>
-      <div className="absolute right-0 bottom-0 font-mono text-[9px] text-muted">{Math.round(lo * 100)}%</div>
+      <div className="absolute right-0 top-0 font-mono text-[10px] text-muted">{Math.round(hi * 100)}%</div>
+      <div className="absolute right-0 bottom-0 font-mono text-[10px] text-muted">{Math.round(lo * 100)}%</div>
     </div>
   );
 }
@@ -1149,7 +1150,7 @@ function CallLog({ rows, horizon, now }: { rows: HistoryRow[]; horizon: Horizon;
           <thead>
             <tr className="text-muted text-left">
               {['Made', 'Said', 'Happened', 'Direction', 'Range'].map((h, i) => (
-                <th key={h} scope="col" className={`small-caps text-[9px] tracking-[0.12em] font-medium px-3 sm:px-4 py-2 whitespace-nowrap ${i ? '' : 'sticky left-0 bg-canvas'}`}>{h}</th>
+                <th key={h} scope="col" className={`small-caps text-[10px] tracking-[0.12em] font-medium px-3 sm:px-4 py-2 whitespace-nowrap ${i ? '' : 'sticky left-0 bg-canvas'}`}>{h}</th>
               ))}
             </tr>
           </thead>
@@ -1186,7 +1187,7 @@ function CallLog({ rows, horizon, now }: { rows: HistoryRow[]; horizon: Horizon;
                         {move != null && <Delta v={move} />}
                       </span>
                     ) : (
-                      <span className="text-muted">{due > 0 ? `scores in ${fmtCountdown(due)}` : 'waiting to be scored'}</span>
+                      <span className="text-muted">{stub ? (due > 0 ? `outcome in ${fmtCountdown(due)}` : 'waiting for the price') : due > 0 ? `scores in ${fmtCountdown(due)}` : 'waiting to be scored'}</span>
                     )}
                   </td>
                   <td className="px-3 sm:px-4 py-2">{stub ? <span className="text-muted">not scored</span> : calledDir(r) === 0 ? <span className="text-muted">no direction</span> : r.outcome === 'flat' ? <span className="text-muted" title="The price didn't move, so there was no direction to be right about">flat · not scored</span> : r.hit == null ? <span className="text-muted">—</span> : <HitMark hit={r.hit} />}</td>
@@ -1241,7 +1242,7 @@ function HorizonTrackTable({ history, scorecard, horizon, setHorizon, bt }: { hi
               ['Calibration', 'left'],
               ['Held-out test', 'right'],
             ].map(([h, al], i) => (
-              <th key={h} scope="col" className={`small-caps text-[9px] tracking-[0.12em] font-medium px-3 sm:px-4 py-2 whitespace-nowrap ${al === 'left' ? 'text-left' : 'text-right'} ${i ? '' : 'sticky left-0 bg-canvas'}`}>{h}</th>
+              <th key={h} scope="col" className={`small-caps text-[10px] tracking-[0.12em] font-medium px-3 sm:px-4 py-2 whitespace-nowrap ${al === 'left' ? 'text-left' : 'text-right'} ${i ? '' : 'sticky left-0 bg-canvas'}`}>{h}</th>
             ))}
           </tr>
         </thead>
@@ -1307,25 +1308,25 @@ function TrackRecord({ rows, history, scorecard, horizon, setHorizon, sample, fa
       <PanelHead title={`Track record · ${horizon}`} sample={sample} right={<HorizonToggle value={horizon} onChange={setHorizon} id="pd-track-toggle" />} />
       {warming && (
         <p role="status" className="px-4 py-2 border-b border-dashed border-ink/30 text-[12px] text-muted">
-          <span className="small-caps text-[9px] tracking-[0.2em] text-ink mr-2">Warming up</span>
+          <span className="small-caps text-[10px] tracking-[0.2em] text-ink mr-2">Warming up</span>
           The live scorecard scores a horizon once this model has {fmtNum(need)} matured calls there, so no rate is shown yet. The calls below are listed as they mature.
         </p>
       )}
       {pending && !stub && (
         <p role="status" className="px-4 py-2 border-b border-dashed border-ink/30 text-[12px] text-muted">
-          <span className="small-caps text-[9px] tracking-[0.2em] text-ink mr-2">Scorecard pending</span>
+          <span className="small-caps text-[10px] tracking-[0.2em] text-ink mr-2">Scorecard pending</span>
           The live scorecard starts when the model's first calls mature.
         </p>
       )}
       {stub && (
         <p className="px-4 py-2 border-b border-dashed border-ink/30 text-[12px] text-muted">
-          <span className="small-caps text-[9px] tracking-[0.2em] text-ink mr-2">Model: placeholder</span>
+          <span className="small-caps text-[10px] tracking-[0.2em] text-ink mr-2">Model: placeholder</span>
           Some calls below are placeholder values, not a model's; they are listed but left out of every rate.
         </p>
       )}
       {failed && rows && (
         <p role="status" className="px-4 py-2 border-b border-dashed border-ink/30 text-[12px] text-muted">
-          <span className="small-caps text-[9px] tracking-[0.2em] text-ink mr-2">Delayed</span>
+          <span className="small-caps text-[10px] tracking-[0.2em] text-ink mr-2">Delayed</span>
           The latest {horizon} history refresh failed; showing the last rows that loaded.
         </p>
       )}
@@ -1425,9 +1426,9 @@ function TrackRecord({ rows, history, scorecard, horizon, setHorizon, sample, fa
                   <caption className="sr-only">Calibration buckets: the chance stated, how often those calls hit, and how many calls</caption>
                   <thead>
                     <tr className="text-muted text-right">
-                      <th scope="col" className="small-caps text-[9px] tracking-[0.1em] font-medium text-left py-1">Said</th>
-                      <th scope="col" className="small-caps text-[9px] tracking-[0.1em] font-medium py-1 pl-2">Hit</th>
-                      <th scope="col" className="small-caps text-[9px] tracking-[0.1em] font-medium py-1 pl-2">Calls</th>
+                      <th scope="col" className="small-caps text-[10px] tracking-[0.1em] font-medium text-left py-1">Said</th>
+                      <th scope="col" className="small-caps text-[10px] tracking-[0.1em] font-medium py-1 pl-2">Hit</th>
+                      <th scope="col" className="small-caps text-[10px] tracking-[0.1em] font-medium py-1 pl-2">Calls</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-ink/10">
@@ -1630,7 +1631,7 @@ function ModelQuality({
               {r && (
                 <dl className="mt-3 divide-y divide-ink/10 text-[13px] leading-snug">
                   <div className="py-2">
-                    <dt className="small-caps text-[9px] tracking-[0.16em] text-muted">Direction</dt>
+                    <dt className="small-caps text-[10px] tracking-[0.16em] text-muted">Direction</dt>
                     <dd className="mt-0.5 text-ink">
                       Right {fmtRate(r.model_acc, 1)} of the time
                       <span className="text-muted">{r.price_only_acc != null && !read?.modelIsPriceOnly ? `, price-only ${fmtRate(r.price_only_acc, 1)}` : ''}{r.naive_acc != null ? `, naive ${fmtRate(r.naive_acc, 1)}` : ''}.</span>
@@ -1638,7 +1639,7 @@ function ModelQuality({
                   </div>
                   {read && read.edges.length > 0 && (
                     <div className="py-2">
-                      <dt className="small-caps text-[9px] tracking-[0.16em] text-muted">Margin of error</dt>
+                      <dt className="small-caps text-[10px] tracking-[0.16em] text-muted">Margin of error</dt>
                       {read.edges.map((e) => (
                         <dd key={e.vs} className="mt-0.5 text-ink">{edgeText(e)}</dd>
                       ))}
@@ -1646,7 +1647,7 @@ function ModelQuality({
                   )}
                   {r.band_coverage != null && (
                     <div className="py-2">
-                      <dt className="small-caps text-[9px] tracking-[0.16em] text-muted">Likely range</dt>
+                      <dt className="small-caps text-[10px] tracking-[0.16em] text-muted">Likely range</dt>
                       <dd className="mt-0.5 text-ink">
                         Held the outcome {fmtRate(r.band_coverage, 0)} of the time <span className="text-muted">(it aims for about 80%).</span>
                       </dd>
@@ -1654,18 +1655,18 @@ function ModelQuality({
                   )}
                   {miss && (
                     <div className="py-2">
-                      <dt className="small-caps text-[9px] tracking-[0.16em] text-muted">Typical miss</dt>
+                      <dt className="small-caps text-[10px] tracking-[0.16em] text-muted">Typical miss</dt>
                       <dd className="mt-0.5 text-ink">{miss}</dd>
                     </div>
                   )}
                   {brier && (
                     <div className="py-2">
-                      <dt className="small-caps text-[9px] tracking-[0.16em] text-muted">Its chances</dt>
+                      <dt className="small-caps text-[10px] tracking-[0.16em] text-muted">Its chances</dt>
                       <dd className="mt-0.5 text-ink">{brier}</dd>
                     </div>
                   )}
                   <div className="py-2">
-                    <dt className="small-caps text-[9px] tracking-[0.16em] text-muted">Sample</dt>
+                    <dt className="small-caps text-[10px] tracking-[0.16em] text-muted">Sample</dt>
                     <dd className="mt-0.5 text-ink">
                       {fmtNum(r.test_n)} test calls, {r.n_eff != null ? `${fmtNum(r.n_eff)} independent` : 'independent count unknown'}
                       <span className="text-muted"> (needs {fmtNum(MIN_N_EFF)} for any claim).</span>
@@ -1700,7 +1701,7 @@ function ModelQuality({
                       ['n', 'Test calls', 'Test calls'],
                       ['Indep.', 'Independent (non-overlapping) test windows', 'Independent windows'],
                     ].map(([h, t, sr]) => (
-                      <th key={h} scope="col" title={t} abbr={sr} className="small-caps text-[9px] tracking-[0.1em] font-medium text-right first:text-left first:sticky first:left-0 first:bg-canvas px-2 sm:px-2.5 py-2 whitespace-nowrap">
+                      <th key={h} scope="col" title={t} abbr={sr} className="small-caps text-[10px] tracking-[0.1em] font-medium text-right first:text-left first:sticky first:left-0 first:bg-canvas px-2 sm:px-2.5 py-2 whitespace-nowrap">
                         {sr ? (
                           <>
                             <span aria-hidden>{h}</span>
@@ -1836,7 +1837,7 @@ export default function PredictPage() {
           <StatusBar d={d} tick={tick} now={now} compact={heroOut} sel={sel} stub={stub} />
           {sample && (
             <div className="px-3 sm:px-4 py-2 border-b border-dashed border-ink/30 text-[12px] text-muted bg-ink/[0.03]" role="note">
-              <span className="small-caps text-[9px] tracking-[0.2em] text-ink mr-2">Sample data</span>
+              <span className="small-caps text-[10px] tracking-[0.2em] text-ink mr-2">Sample data</span>
               {d.sampleReason === 'forced'
                 ? 'Mock mode is on (?mock in the URL). Every number below is generated for layout review, not measured.'
                 : 'The prediction API is not answering yet, so every number below is generated sample data, not a measurement.'}
@@ -1844,7 +1845,7 @@ export default function PredictPage() {
           )}
           {anyStub && (
             <div className="pd-stub px-3 sm:px-4 py-2 border-b border-dashed border-ink/30 text-[12px] text-muted" role="note">
-              <span className="small-caps text-[9px] tracking-[0.2em] text-ink mr-2">Placeholder{d.live?.model_status === 'stub' ? ' model' : ''}</span>
+              <span className="small-caps text-[10px] tracking-[0.2em] text-ink mr-2">Placeholder{d.live?.model_status === 'stub' ? ' model' : ''}</span>
               {d.live?.model_status === 'stub'
                 ? 'The service is running a stand-in, not the trained model. Its calls are not forecasts; read them as layout only.'
                 : allStub
@@ -1919,11 +1920,11 @@ export default function PredictPage() {
           )}
           <footer className="border-t border-ink/15 px-3 sm:px-4 py-4 grid gap-4 md:grid-cols-2 text-[12px] leading-relaxed text-muted">
             <p>
-              <span className="small-caps text-[9px] tracking-[0.2em] text-ink block mb-1">Not financial advice</span>
+              <span className="small-caps text-[10px] tracking-[0.2em] text-ink block mb-1">Not financial advice</span>
               Experimental research model. Predictions can be wrong, and a past hit rate does not promise a future one.
             </p>
             <p>
-              <span className="small-caps text-[9px] tracking-[0.2em] text-ink block mb-1">Methodology</span>
+              <span className="small-caps text-[10px] tracking-[0.2em] text-ink block mb-1">Methodology</span>
               {features
                 ? `${features.text} The feature set for each horizon was frozen before the test.${features.sentiment ? ' Sentiment uses only posts first seen before the bar being predicted.' : ''}`
                 : 'The model can draw on X mention volume, X post sentiment and price history; X data uses only posts first seen before the bar being predicted.'}{' '}

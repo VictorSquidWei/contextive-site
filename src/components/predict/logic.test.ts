@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { maturedCalls, calledDir, independentCi, rollingScale, topBaseline, beatsText, calFromScorecard, scorecardRow, trackStats, wilson, alwaysUpRate, calibrationBins, calibrationVerdict, inBandOf, rollingHitRate, scoredCalls, trackSummary, chanceOf, forecastHeadline, pickMarkLabels, stripScale, stripY, drawnHorizons, forecastSuffix, pastPlaceholderAt, isPlaceholderCall, PLACEHOLDER_TITLE, acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, segmentHorizon, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus, qualityVerdict, typicalMissText, brierText, qualityCallNote, featureSentence, edgeText, extrasFor, heldOutRead } from './logic';
+import { maturedCalls, calledDir, independentCi, rollingScale, topBaseline, beatsText, calFromScorecard, scorecardRow, trackStats, wilson, alwaysUpRate, calibrationBins, calibrationVerdict, inBandOf, rollingHitRate, scoredCalls, trackSummary, chanceOf, forecastHeadline, pickMarkLabels, stripScale, stripY, drawnHorizons, forecastSuffix, pastPlaceholderAt, isPlaceholderCall, PLACEHOLDER_TITLE, acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, segmentHorizon, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus, qualityVerdict, typicalMissText, brierText, qualityCallNote, featureSentence, edgeText, extrasFor, heldOutRead, padLogicalRight } from './logic';
 import { fmtPrice, fmtPriceRange, priceParts } from './format';
 import { buildFixtures } from './fixtures';
 import type { Backtest, BacktestHorizon, HistoryRow, Horizon, Prediction, Scorecard, ScorecardCalBin, ScorecardHorizon } from './types';
@@ -366,6 +366,16 @@ describe('unscoredStatus / emptyTrackText', () => {
   it('counts down to the first call, then falls back to nothing logged', () => {
     expect(emptyTrackText([later], now, '6h', false)).toBe('No 6h call scored yet · first scores in 2:00:00');
     expect(emptyTrackText([], now, '6h', false)).toBe('No 6h calls logged yet');
+  });
+  it('skips placeholder calls: they never score, so they are not the next to score', () => {
+    // Real prod at 02:17Z: a 02:30 placeholder 1h call, then the first model call at 03:00.
+    const t = Date.parse('2026-12-17T02:17:12Z');
+    const stub = { target_time: '2026-12-17T02:30:00Z', actual_price: null, is_stub: true };
+    const model = { target_time: '2026-12-17T03:00:00Z', actual_price: null, is_stub: false };
+    const stubDue = { target_time: '2026-12-17T02:00:00Z', actual_price: null, is_stub: true };
+    expect(emptyTrackText([stubDue, stub, model], t, '1h', false)).toBe('No 1h call scored yet · first scores in 42:48');
+    expect(unscoredStatus([stubDue, stub, model], t).due).toBe(0);
+    expect(emptyTrackText([stub], t, '1h', false)).toBe('Only placeholder 1h calls so far · they are never scored');
   });
   it('separates loading from failed history', () => {
     expect(emptyTrackText(null, now, '1h', false)).toBe('Loading history');
@@ -1008,5 +1018,18 @@ describe('featureSentence', () => {
   it('flags sentiment and handles a single set or none', () => {
     expect(featureSentence({ '1h': { feature_set: 'price_attn_sent' } }, H)).toEqual({ text: 'The model uses price history, X mention volume and X post sentiment at 1h.', sentiment: true });
     expect(featureSentence(null, H)).toBeNull();
+  });
+});
+
+describe('padLogicalRight', () => {
+  it('leaves padPx between the last bar and the plot edge', () => {
+    const r = padLogicalRight({ from: 0, to: 100 }, 700, 28);
+    const spacing = 700 / (r.to - r.from);
+    expect((r.to - 100) * spacing).toBeCloseTo(28, 6);
+    expect(r.from).toBe(0);
+  });
+  it('is a no-op for empty ranges or a plot narrower than the pad', () => {
+    expect(padLogicalRight({ from: 5, to: 5 }, 700, 28)).toEqual({ from: 5, to: 5 });
+    expect(padLogicalRight({ from: 0, to: 10 }, 20, 28)).toEqual({ from: 0, to: 10 });
   });
 });

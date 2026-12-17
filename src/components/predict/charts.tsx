@@ -23,7 +23,7 @@ import {
 } from 'lightweight-charts';
 import { fmtPrice, toSec } from './format';
 import { type Bar, type Horizon, type HistoryRow, type Prediction } from './types';
-import { ascUnique, bandAt, isPlaceholderCall, pastPlaceholderAt, bandExtent, buildForwardPath, forwardTime, initialFit, interpAt, pastCalls, isUserRangeChange, nextFit, rangeFrom, pickMarkLabels, readoutKind, segmentHorizon, STEP, type ChartRange, type FitState, type LogicalRange, type Readout } from './logic';
+import { ascUnique, bandAt, isPlaceholderCall, pastPlaceholderAt, bandExtent, buildForwardPath, forwardTime, initialFit, interpAt, pastCalls, isUserRangeChange, nextFit, rangeFrom, padLogicalRight, pickMarkLabels, readoutKind, segmentHorizon, STEP, type ChartRange, type FitState, type LogicalRange, type Readout } from './logic';
 
 type CanvasRenderingTarget2D = Parameters<IPrimitivePaneRenderer['draw']>[0];
 
@@ -127,6 +127,9 @@ class BandPrimitive implements ISeriesPrimitive<Time> {
   }
 }
 
+// Room for the last time-axis label (about half a "08:00" label plus a margin).
+const AXIS_RIGHT_PAD = 28;
+
 function baseChart(el: HTMLElement): IChartApi {
   const chart = createChart(el, {
     autoSize: true,
@@ -139,7 +142,7 @@ function baseChart(el: HTMLElement): IChartApi {
     },
     grid: { vertLines: { color: C.grid }, horzLines: { color: C.grid } },
     rightPriceScale: { borderColor: C.grid, scaleMargins: { top: 0.12, bottom: 0.08 } },
-    timeScale: { borderColor: C.grid, timeVisible: true, secondsVisible: false, rightOffset: 2 },
+    timeScale: { borderColor: C.grid, timeVisible: true, secondsVisible: false, rightOffset: 2, rightOffsetPixels: AXIS_RIGHT_PAD },
     crosshair: {
       mode: CrosshairMode.Normal,
       vertLine: { color: C.faint, labelBackgroundColor: '#2A2A28' },
@@ -287,7 +290,15 @@ export function MainChart({
     if (!a || !src) return;
     const wide = (el.current?.clientWidth ?? 0) >= 640;
     const fromT = rangeFrom(range, src.t0, src.anchorT, wide);
-    vp.programmatic(() => a.chart.timeScale().setVisibleRange({ from: fromT as UTCTimestamp, to: src.endT as UTCTimestamp }));
+    vp.programmatic(() => {
+      const ts = a.chart.timeScale();
+      // Bar indices for the requested window, computed here rather than read back after
+      // setVisibleRange (which applies later), then widened so the last axis label fits.
+      const fi = ts.timeToIndex(fromT as UTCTimestamp, true);
+      const ti = ts.timeToIndex(src.endT as UTCTimestamp, true);
+      if (fi == null || ti == null) ts.setVisibleRange({ from: fromT as UTCTimestamp, to: src.endT as UTCTimestamp });
+      else ts.setVisibleLogicalRange(padLogicalRight({ from: fi, to: ti }, ts.width(), AXIS_RIGHT_PAD));
+    });
   };
   const markSrc = useRef<{ preds: Prediction[]; anchorT: number; horizon: Horizon } | null>(null);
   // Labels drawn last time, so a pan or zoom only rewrites the markers when they change.
@@ -584,6 +595,7 @@ export function TrackRecordChart({ rows, resetKey }: { rows: HistoryRow[]; reset
     const f = nextFit(fit.current, `${gen}|${resetKey ?? ''}`, done.length > 0);
     fit.current = f.state;
     vp.sync(); // range shifts caused by new data are ours, not the user's
+    // fitContent keeps rightOffsetPixels, so the last axis label has room.
     if (f.fit) vp.programmatic(() => a.chart.timeScale().fitContent());
   }, [rows, gen, resetKey]);
 
