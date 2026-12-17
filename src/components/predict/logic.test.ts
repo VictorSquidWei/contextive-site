@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calledDir, independentCi, rollingScale, topBaseline, beatsText, calFromScorecard, scorecardRow, trackStats, wilson, alwaysUpRate, calibrationBins, calibrationVerdict, inBandOf, rollingHitRate, scoredCalls, trackSummary, chanceOf, forecastHeadline, pickMarkLabels, stripScale, stripY, drawnHorizons, forecastSuffix, pastPlaceholderAt, isPlaceholderCall, PLACEHOLDER_TITLE, acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, segmentHorizon, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus } from './logic';
+import { maturedCalls, calledDir, independentCi, rollingScale, topBaseline, beatsText, calFromScorecard, scorecardRow, trackStats, wilson, alwaysUpRate, calibrationBins, calibrationVerdict, inBandOf, rollingHitRate, scoredCalls, trackSummary, chanceOf, forecastHeadline, pickMarkLabels, stripScale, stripY, drawnHorizons, forecastSuffix, pastPlaceholderAt, isPlaceholderCall, PLACEHOLDER_TITLE, acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, segmentHorizon, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus } from './logic';
 import { fmtPrice, fmtPriceRange, priceParts } from './format';
 import { buildFixtures } from './fixtures';
 import type { BacktestHorizon, HistoryRow, Horizon, Prediction, Scorecard, ScorecardCalBin, ScorecardHorizon } from './types';
@@ -896,5 +896,21 @@ describe('scorecard adapter', () => {
     expect(lo).toBeGreaterThan(0.45);
     expect(hi).toBeLessThan(0.66);
     expect(wilson(0, 0)).toBeNull();
+  });
+});
+
+describe('band coverage in the history fallback', () => {
+  const base = { target_time: '2026-12-16T00:00:00Z', band_lo: 0.9, band_hi: 1.1, base_price: 1 };
+  it('counts flat outcomes and 50/50 calls, as the scorecard does', () => {
+    const rows = [
+      { ...base, p_up: 0.6, hit: true, outcome: 'up' as const, actual_price: 1.05 },
+      { ...base, p_up: 0.6, hit: null, outcome: 'flat' as const, actual_price: 1 },
+      { ...base, p_up: 0.5, hit: null, called: null, outcome: 'down' as const, actual_price: 1.2 },
+      { ...base, p_up: 0.6, hit: null, matured: false, actual_price: null },
+    ];
+    expect(maturedCalls(rows)).toHaveLength(3);
+    const s = trackSummary(rows);
+    expect(s.n).toBe(1);
+    expect(s.inBand).toBeCloseTo(2 / 3, 9);
   });
 });

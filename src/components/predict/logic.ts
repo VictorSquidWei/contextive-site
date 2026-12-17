@@ -553,6 +553,7 @@ type Scorable = Provenance & {
   hit: boolean | null;
   called?: 'up' | 'down' | null;
   outcome?: 'up' | 'down' | 'flat' | null;
+  matured?: boolean | null;
   actual_price: number | null;
   base_price?: number | null;
   band_lo: number;
@@ -587,6 +588,14 @@ export function scoredCalls<T extends Scorable>(rows: T[] | null | undefined): T
   return (rows ?? [])
     .filter((r) => r.hit != null && !isPlaceholderCall(r, null) && calledDir(r) !== 0 && r.outcome !== 'flat')
     .sort((a, b) => Date.parse(a.target_time) - Date.parse(b.target_time));
+}
+
+/** Matured model calls, flat outcomes and 50/50 calls included: the set the scorecard's
+ *  band coverage counts (a range can hold the outcome whether or not the call had a side). */
+export function maturedCalls<T extends Scorable>(rows: T[] | null | undefined): T[] {
+  return (rows ?? []).filter(
+    (r) => (r.matured === true || r.hit != null || r.outcome != null || (r.actual_price != null && Number.isFinite(r.actual_price))) && r.matured !== false && !isPlaceholderCall(r, null),
+  );
 }
 
 /** Hit rate over the last `window` scored calls at each call, once at least `minN` exist. */
@@ -672,7 +681,8 @@ export function calibrationVerdict(bins: CalBin[], tol = 0.03): { kind: 'few' | 
 /** One horizon's forward-test summary: hit rate, inside-band rate and the live baselines. */
 export function trackSummary(rows: Scorable[] | null | undefined): { n: number; hitRate: number | null; inBand: number | null; alwaysUp: number | null } {
   const s = scoredCalls(rows ?? []);
-  const band = s.map(inBandOf).filter((v): v is boolean => v != null);
+  // Band coverage counts every matured call, as the scorecard does; the hit rate only scored ones.
+  const band = maturedCalls(rows).map(inBandOf).filter((v): v is boolean => v != null);
   return {
     n: s.length,
     hitRate: s.length ? s.filter((r) => r.hit).length / s.length : null,
