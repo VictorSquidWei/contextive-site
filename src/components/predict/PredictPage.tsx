@@ -1364,7 +1364,7 @@ function TrackRecord({
   const rows = isReplay ? rp.history[horizon] ?? null : liveRows;
   const history = isReplay ? rp.history : liveHistory;
   const scorecard = isReplay ? rp.scorecard : liveSc;
-  const failed = isReplay ? rp.failed.history : liveFailed;
+  const failed = isReplay ? !!rp.failed.history[horizon] : liveFailed;
   const spanIso = isReplay ? recordSpan(rp.scorecard) : null;
   const span = spanIso ? fmtSpan(spanIso[0], spanIso[1]) : null;
   const liveWaiting = liveSc?.status === 'pending' || liveSc?.status === 'warming_up';

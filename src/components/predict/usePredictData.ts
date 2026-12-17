@@ -80,10 +80,11 @@ export interface ReplayData {
   scorecard: Scorecard | null;
   /** cached per horizon: each replayed history is ~0.8 MB, so only the selected one is fetched */
   history: Partial<Record<Horizon, HistoryRow[]>>;
-  failed: { scorecard: boolean; history: boolean };
+  /** history failures are per horizon, like the cache, so one horizon's error never marks another */
+  failed: { scorecard: boolean; history: Partial<Record<Horizon, boolean>> };
 }
 
-const NO_REPLAY: ReplayData = { scorecard: null, history: {}, failed: { scorecard: false, history: false } };
+const NO_REPLAY: ReplayData = { scorecard: null, history: {}, failed: { scorecard: false, history: {} } };
 
 function usePoll(enabled: boolean, ms: number, run: (signal: AbortSignal) => Promise<void>, key: string = '') {
   const ref = useRef(run);
@@ -148,7 +149,7 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean;
   const [historyFailed, setHistoryFailed] = useState<Partial<Record<Horizon, boolean>>>({});
   const [replaySc, setReplaySc] = useState<Scorecard | null>(null);
   const [replayHist, setReplayHist] = useState<Partial<Record<Horizon, HistoryRow[]>>>({});
-  const [replayFailed, setReplayFailed] = useState({ scorecard: false, history: false });
+  const [replayFailed, setReplayFailed] = useState<ReplayData['failed']>({ scorecard: false, history: {} });
   const everLive = useRef(false);
   const fail = (k: keyof typeof failed, v: boolean) => setFailed((f) => (f[k] === v ? f : { ...f, [k]: v }));
 
@@ -270,9 +271,9 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean;
         const rows = acceptHistoryRows(asList<HistoryRow>(await getJson(`/history?source=replay&horizon=${replayH}&days=${REPLAY_DAYS}`, signal)), 'replay');
         if (!rows) throw new Error('not replayed rows');
         setReplayHist((prev) => ({ ...prev, [replayH]: rows }));
-        setReplayFailed((f) => (f.history ? { ...f, history: false } : f));
+        setReplayFailed((f) => (f.history[replayH] ? { ...f, history: { ...f.history, [replayH]: false } } : f));
       } catch {
-        if (!signal.aborted) setReplayFailed((f) => (f.history ? f : { ...f, history: true }));
+        if (!signal.aborted) setReplayFailed((f) => (f.history[replayH] ? f : { ...f, history: { ...f.history, [replayH]: true } }));
       }
     },
     replayH ?? '',
@@ -318,6 +319,6 @@ function sampleReplay(sample: NonNullable<ReturnType<typeof buildFixtures>>): Re
   return {
     scorecard: sample.scorecard ? { ...sample.scorecard, source: 'replay' } : null,
     history,
-    failed: { scorecard: false, history: false },
+    failed: { scorecard: false, history: {} },
   };
 }
