@@ -144,12 +144,34 @@ export interface BacktestHorizon {
   test_end: string;
 }
 
+/** A skill score with a bootstrap 95% interval (by test day). */
+export interface BacktestSkill {
+  point: number;
+  ci95: [number, number] | null;
+  n_days?: number;
+  n_boot?: number;
+}
+
+/** Per-horizon extras in backtest.json (GBM window): the frozen feature set and log-loss skill
+ *  with intervals. feature_set "price" means the model IS the price-only model there. */
+export interface BacktestExtras {
+  feature_set?: string | null;
+  logloss_model?: number | null;
+  logloss_climatology?: number | null;
+  /** vs climatology (the base rate; AUC 0.5): >0 = better than a coin flip */
+  logloss_skill_vs_climatology?: BacktestSkill | null;
+  /** vs the price-only model; null when the model is the price-only model */
+  logloss_skill_vs_price_only?: BacktestSkill | null;
+}
+
 export interface Backtest {
   generated_at: string;
   variants_tried: number | null;
   fee_bps: number | null;
   windows: BacktestWindow[];
   horizons: BacktestHorizon[];
+  extras?: Partial<Record<Horizon, BacktestExtras>> | null;
+  notes?: string | null;
 }
 
 export interface Bar {

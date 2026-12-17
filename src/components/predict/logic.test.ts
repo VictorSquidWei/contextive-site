@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { maturedCalls, calledDir, independentCi, rollingScale, topBaseline, beatsText, calFromScorecard, scorecardRow, trackStats, wilson, alwaysUpRate, calibrationBins, calibrationVerdict, inBandOf, rollingHitRate, scoredCalls, trackSummary, chanceOf, forecastHeadline, pickMarkLabels, stripScale, stripY, drawnHorizons, forecastSuffix, pastPlaceholderAt, isPlaceholderCall, PLACEHOLDER_TITLE, acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, segmentHorizon, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus } from './logic';
+import { maturedCalls, calledDir, independentCi, rollingScale, topBaseline, beatsText, calFromScorecard, scorecardRow, trackStats, wilson, alwaysUpRate, calibrationBins, calibrationVerdict, inBandOf, rollingHitRate, scoredCalls, trackSummary, chanceOf, forecastHeadline, pickMarkLabels, stripScale, stripY, drawnHorizons, forecastSuffix, pastPlaceholderAt, isPlaceholderCall, PLACEHOLDER_TITLE, acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, segmentHorizon, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus, qualityVerdict, typicalMissText, brierText, qualityCallNote, featureSentence, edgeText, extrasFor, heldOutRead, padLogicalRight } from './logic';
 import { fmtPrice, fmtPriceRange, priceParts } from './format';
 import { buildFixtures } from './fixtures';
-import type { BacktestHorizon, HistoryRow, Horizon, Prediction, Scorecard, ScorecardCalBin, ScorecardHorizon } from './types';
+import type { Backtest, BacktestHorizon, HistoryRow, Horizon, Prediction, Scorecard, ScorecardCalBin, ScorecardHorizon } from './types';
 import prodPending from './__fixtures__/scorecard.prod-pending.json';
 import apiOk from './__fixtures__/scorecard.api-ok.json';
 import apiMixed from './__fixtures__/scorecard.api-mixed.json';
+import prodBacktest from './__fixtures__/backtest.prod.json';
 
 const iso = (s: number) => new Date(s * 1000).toISOString();
 
@@ -365,6 +366,16 @@ describe('unscoredStatus / emptyTrackText', () => {
   it('counts down to the first call, then falls back to nothing logged', () => {
     expect(emptyTrackText([later], now, '6h', false)).toBe('No 6h call scored yet · first scores in 2:00:00');
     expect(emptyTrackText([], now, '6h', false)).toBe('No 6h calls logged yet');
+  });
+  it('skips placeholder calls: they never score, so they are not the next to score', () => {
+    // Real prod at 02:17Z: a 02:30 placeholder 1h call, then the first model call at 03:00.
+    const t = Date.parse('2026-12-17T02:17:12Z');
+    const stub = { target_time: '2026-12-17T02:30:00Z', actual_price: null, is_stub: true };
+    const model = { target_time: '2026-12-17T03:00:00Z', actual_price: null, is_stub: false };
+    const stubDue = { target_time: '2026-12-17T02:00:00Z', actual_price: null, is_stub: true };
+    expect(emptyTrackText([stubDue, stub, model], t, '1h', false)).toBe('No 1h call scored yet · first scores in 42:48');
+    expect(unscoredStatus([stubDue, stub, model], t).due).toBe(0);
+    expect(emptyTrackText([stub], t, '1h', false)).toBe('Only placeholder 1h calls so far · they are never scored');
   });
   it('separates loading from failed history', () => {
     expect(emptyTrackText(null, now, '1h', false)).toBe('Loading history');
@@ -912,5 +923,113 @@ describe('band coverage in the history fallback', () => {
     const s = trackSummary(rows);
     expect(s.n).toBe(1);
     expect(s.inBand).toBeCloseTo(2 / 3, 9);
+  });
+});
+
+describe('how good is this', () => {
+  const r = (o: Partial<BacktestHorizon> = {}): BacktestHorizon => ({ horizon: '6h', window: 'w', test_n: 1000, n_eff: 156, model_acc: 0.54, model_auc: 0.556, price_only_acc: 0.52, price_only_auc: 0.531, naive_acc: 0.51, naive_auc: 0.5, baseline_acc: null, baseline_auc: null, brier_skill: 0.017, direction_hit_rate: null, band_coverage: 0.8, mae_pct: 0.0158, naive_mae_pct: 0.0169, ret_after_fees: null, ret_buy_hold: null, test_start: '', test_end: '', ...o });
+  it('qualityVerdict uses the badge gate', () => {
+    expect(qualityVerdict(r()).kind).toBe('beats');
+    expect(qualityVerdict(r({ n_eff: 99 })).kind).toBe('few');
+    expect(qualityVerdict(r({ n_eff: null })).kind).toBe('few');
+    expect(qualityVerdict(r({ model_auc: 0.52 })).kind).toBe('mixed');
+    expect(qualityVerdict(r({ model_auc: 0.52 })).text).toMatch(/naive baseline but not the price-only/);
+    expect(qualityVerdict(r({ model_auc: 0.49 })).kind).toBe('none');
+    expect(qualityVerdict(r({ naive_auc: null })).kind).toBe('unknown');
+    expect(qualityVerdict(null).kind).toBe('unknown');
+    expect(qualityVerdict(r({ model_auc: null })).text).toMatch(/no skill score for the model/);
+    expect(qualityVerdict(r({ naive_auc: null })).text).toMatch(/missing a baseline/);
+    expect(qualityVerdict(r()).text).toMatch(/skill score \(AUC\)/);
+  });
+
+  it('qualityCallNote names every horizon not served by the tested model', () => {
+    const m = (horizon: string, source: 'model' | 'placeholder' | 'backup') => ({ horizon, source });
+    expect(qualityCallNote('1h', [m('1h', 'model'), m('3h', 'model')])).toBeNull();
+    expect(qualityCallNote('1h', [m('1h', 'model')], true)).toMatch(/placeholder values/);
+    expect(qualityCallNote('1h', [m('1h', 'backup')])).toMatch(/^The 1h call showing now comes from the backup/);
+    expect(qualityCallNote('1h', [m('1h', 'backup'), m('3h', 'backup')])).toBe('Every call showing now comes from the backup (price-only) model, not the model tested here.');
+    expect(qualityCallNote('1h', [m('1h', 'backup'), m('3h', 'placeholder')])).toMatch(/^The 1h call showing now comes/);
+    const t = qualityCallNote('1h', [m('1h', 'model'), m('3h', 'backup'), m('6h', 'backup'), m('24h', 'placeholder')]);
+    expect(t).toMatch(/3h and 6h calls showing now come from the backup/);
+    expect(t).toMatch(/24h call showing now is a placeholder/);
+    expect(t).not.toMatch(/1h/);
+  });
+  it('typicalMissText compares with the naive guess', () => {
+    expect(typicalMissText(0.0158, 0.0169)).toMatch(/1\.58%.*7% closer than the naive guess \(1\.69%\)/);
+    expect(typicalMissText(0.02, 0.0199)).toMatch(/about the same as/);
+    expect(typicalMissText(0.022, 0.02)).toMatch(/10% further off/);
+    expect(typicalMissText(null, 0.02)).toBeNull();
+  });
+  it('brierText reads the sign', () => {
+    expect(brierText(0.017)).toMatch(/slightly better.*\+0\.017/);
+    expect(brierText(-0.011)).toMatch(/worse.*−0\.011/);
+    expect(brierText(0.002)).toMatch(/about as good/);
+    expect(brierText(null)).toBeNull();
+  });
+});
+
+describe('held-out gate on the real backtest.json', () => {
+  // captured from prod: curl https://api.contextive.info/v1/predict/pepe/backtest
+  const bt = prodBacktest as unknown as Backtest;
+  const verdict = (h: Horizon) => {
+    const r = bt.horizons.find((x) => x.horizon === h)!;
+    return qualityVerdict(r, extrasFor(r, bt.extras, bt.windows)).kind;
+  };
+  it('only 1h and 3h beat both baselines outside the margin of error', () => {
+    expect(['1h', '3h', '6h', '12h', '24h'].map((h) => verdict(h as Horizon))).toEqual(['beats', 'beats', 'noise', 'noise', 'noise']);
+  });
+  it('Most accurate follows the intervals: 1h, never 24h', () => {
+    expect(bestHorizon(bt.horizons, bt.extras, bt.windows)).toBe('1h');
+    // without the intervals the old AUC-only gate would have picked 24h
+    expect(bestHorizon(bt.horizons.filter((x) => x.horizon === '24h'), bt.extras, bt.windows)).toBeNull();
+  });
+  it('a price-only feature set is compared with a coin flip, not with itself', () => {
+    const r = bt.horizons.find((x) => x.horizon === '3h')!;
+    const h = heldOutRead(r, extrasFor(r, bt.extras, bt.windows));
+    expect(h).toMatchObject({ modelIsPriceOnly: true, second: 'coin_flip', secondAuc: 0.5, beatsNaive: true, beatsSecond: true, clear: true });
+    const r24 = bt.horizons.find((x) => x.horizon === '24h')!;
+    const h24 = heldOutRead(r24, extrasFor(r24, bt.extras, bt.windows));
+    expect(h24.modelIsPriceOnly).toBe(false);
+    expect(h24.edges.map((e) => e.vs)).toEqual(['a coin flip', 'the price-only model']);
+    expect(h24.clear).toBe(false);
+  });
+  it('equal AUCs without extras are read as the price-only model', () => {
+    const r = bt.horizons.find((x) => x.horizon === '1h')!;
+    expect(heldOutRead(r, null)).toMatchObject({ modelIsPriceOnly: true, clear: null });
+  });
+  it('extras are ignored for a non-GBM window', () => {
+    const r = { ...bt.horizons[0], window: 'llm_post_release' };
+    const windows = [...bt.windows, { id: 'llm_post_release', label: 'LLM', start: '', end: '', model: 'llm' }];
+    expect(extrasFor(r, bt.extras, windows)).toBeNull();
+    expect(extrasFor(bt.horizons[0], bt.extras, windows)).not.toBeNull();
+  });
+  it('edgeText states the interval and whether it includes zero', () => {
+    expect(edgeText({ vs: 'a coin flip', point: 0.0064, ci: [0.0045, 0.008], days: 349 })).toBe('+0.64% log-loss skill vs a coin flip (95% interval +0.45% to +0.80%, 349 test days).');
+    expect(edgeText({ vs: 'a coin flip', point: 0.0006, ci: [-0.0014, 0.0027], days: null })).toMatch(/−0.14% to \+0.27%\), which includes zero\.$/);
+  });
+});
+
+describe('featureSentence', () => {
+  const H = ['1h', '3h', '6h', '12h', '24h'] as const;
+  it('reads the real frozen feature sets', () => {
+    const f = featureSentence((prodBacktest as unknown as Backtest).extras, H);
+    expect(f).toEqual({ text: 'The model uses price history only at 1h, 3h, 6h and 12h, and price history and X mention volume at 24h.', sentiment: false });
+  });
+  it('flags sentiment and handles a single set or none', () => {
+    expect(featureSentence({ '1h': { feature_set: 'price_attn_sent' } }, H)).toEqual({ text: 'The model uses price history, X mention volume and X post sentiment at 1h.', sentiment: true });
+    expect(featureSentence(null, H)).toBeNull();
+  });
+});
+
+describe('padLogicalRight', () => {
+  it('leaves padPx between the last bar and the plot edge', () => {
+    const r = padLogicalRight({ from: 0, to: 100 }, 700, 28);
+    const spacing = 700 / (r.to - r.from);
+    expect((r.to - 100) * spacing).toBeCloseTo(28, 6);
+    expect(r.from).toBe(0);
+  });
+  it('is a no-op for empty ranges or a plot narrower than the pad', () => {
+    expect(padLogicalRight({ from: 5, to: 5 }, 700, 28)).toEqual({ from: 5, to: 5 });
+    expect(padLogicalRight({ from: 0, to: 10 }, 20, 28)).toEqual({ from: 0, to: 10 });
   });
 });
