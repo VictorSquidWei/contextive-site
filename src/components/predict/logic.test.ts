@@ -936,9 +936,11 @@ describe('how good is this', () => {
     expect(qualityCallNote('1h', [m('1h', 'model'), m('3h', 'model')])).toBeNull();
     expect(qualityCallNote('1h', [m('1h', 'model')], true)).toMatch(/placeholder values/);
     expect(qualityCallNote('1h', [m('1h', 'backup')])).toMatch(/^The 1h call showing now comes from the backup/);
+    expect(qualityCallNote('1h', [m('1h', 'backup'), m('3h', 'backup')])).toBe('Every call showing now comes from the backup (price-only) model, not the model tested here.');
+    expect(qualityCallNote('1h', [m('1h', 'backup'), m('3h', 'placeholder')])).toMatch(/^The 1h call showing now comes/);
     const t = qualityCallNote('1h', [m('1h', 'model'), m('3h', 'backup'), m('6h', 'backup'), m('24h', 'placeholder')]);
-    expect(t).toMatch(/3h and 6h calls come from the backup/);
-    expect(t).toMatch(/24h call is a placeholder/);
+    expect(t).toMatch(/3h and 6h calls showing now come from the backup/);
+    expect(t).toMatch(/24h call showing now is a placeholder/);
     expect(t).not.toMatch(/1h/);
   });
   it('typicalMissText compares with the naive guess', () => {

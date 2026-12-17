@@ -929,14 +929,22 @@ export type CallSource = 'model' | 'placeholder' | 'backup';
 export function qualityCallNote(selected: string, calls: { horizon: string; source: CallSource }[], allPlaceholder = false): string | null {
   if (allPlaceholder) return 'The calls showing now are placeholder values, not this model. These results are for the model, not the placeholder.';
   const list = (hs: string[]) => (hs.length < 2 ? hs.join('') : `${hs.slice(0, -1).join(', ')} and ${hs[hs.length - 1]}`);
-  const sel = calls.find((c) => c.horizon === selected)?.source ?? 'model';
+  const of = (src: CallSource) => calls.filter((c) => c.source === src).map((c) => c.horizon);
   const parts: string[] = [];
-  if (sel === 'placeholder') parts.push(`The ${selected} call showing now is a placeholder value, not this model.`);
-  else if (sel === 'backup') parts.push(`The ${selected} call showing now comes from the backup (price-only) model, not the model tested here.`);
-  const others = (s: CallSource) => calls.filter((c) => c.horizon !== selected && c.source === s).map((c) => c.horizon);
-  const ph = others('placeholder');
-  const bk = others('backup');
-  if (ph.length) parts.push(`The ${list(ph)} ${ph.length > 1 ? 'calls are placeholders' : 'call is a placeholder'}, not this model.`);
-  if (bk.length) parts.push(`The ${list(bk)} ${bk.length > 1 ? 'calls come' : 'call comes'} from the backup (price-only) model, not the model tested here.`);
+  const ph = of('placeholder');
+  const bk = of('backup');
+  const every = (hs: string[]) => calls.length > 1 && hs.length === calls.length;
+  if (ph.length)
+    parts.push(every(ph) ? 'Every call showing now is a placeholder value, not this model.' : `The ${list(ph)} ${ph.length > 1 ? 'calls showing now are placeholders' : 'call showing now is a placeholder value'}, not this model.`);
+  if (bk.length)
+    parts.push(
+      every(bk)
+        ? 'Every call showing now comes from the backup (price-only) model, not the model tested here.'
+        : `The ${list(bk)} ${bk.length > 1 ? 'calls showing now come' : 'call showing now comes'} from the backup (price-only) model, not the model tested here.`,
+    );
+  // Lead with the selected horizon's note so the detail on the right is never misread.
+  const selSrc = calls.find((c) => c.horizon === selected)?.source;
+  if (selSrc === 'placeholder' && bk.length) parts.unshift(...parts.splice(0, 1));
+  if (selSrc === 'backup' && ph.length) parts.unshift(...parts.splice(1, 1));
   return parts.length ? parts.join(' ') : null;
 }
