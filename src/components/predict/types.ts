@@ -74,6 +74,13 @@ export interface HistoryRow extends ModelProvenance {
   actual_price: number | null;
   hit: boolean | null;
   in_band?: boolean | null;
+  /** target time passed and the realized price is known */
+  matured?: boolean;
+  /** direction the call pointed (from p_up); null = exactly 50/50, no call */
+  called?: 'up' | 'down' | null;
+  /** what happened; "flat" is left out of hit rate and calibration */
+  outcome?: 'up' | 'down' | 'flat' | null;
+  realized_return?: number | null;
   model?: string;
   is_stub?: boolean;
 }
@@ -157,68 +164,92 @@ export interface Bar {
   closed?: boolean;
 }
 
-// ── Live scorecard (GET /scorecard?days=30&window=48) ───────────────────────
-// The live forward-test track record, scored server-side. backtest.json stays the source
-// for held-out numbers. Fields beyond the core few are optional so an older or partial
-// payload still renders (the page falls back to computing from /history).
+// ── Live scorecard (GET /scorecard?days=30&window=48&model_version=) ────────
+// The live forward-test record for one model version, scored server-side from matured,
+// non-placeholder calls (contextive-api app/predict/scorecard.py). backtest.json stays the
+// source for held-out numbers. Shape mirrors the API exactly; optional fields are the ones
+// a warming-up horizon or a pending scorecard leaves out.
 
-export interface ScorecardBaseline {
-  hit_rate?: number | null;
-  brier?: number | null;
-  log_loss?: number | null;
+/** k of n, with a 95% Wilson interval computed on n (the server does not adjust for overlap) */
+export interface ScorecardRate {
+  k: number;
+  n: number;
+  rate: number | null;
+  ci95: [number, number] | null;
 }
 
 export interface ScorecardRollingPoint {
-  /** ISO time or unix seconds */
-  t: string | number;
+  /** target time of the newest call in the window (ISO) */
+  t: string;
   n: number;
-  hit_rate: number | null;
-  n_independent?: number | null;
+  n_independent: number;
+  hit_rate: number;
 }
 
 export interface ScorecardCalBin {
+  /** P(up) bin edges */
+  lo: number;
+  hi: number;
   n: number;
-  /** mean stated P(up) in the bin */
-  mean_p: number;
-  /** share of those calls where the price went up */
-  frac_up: number;
-  /** [lo, hi] interval on frac_up */
-  ci?: [number, number] | null;
-  n_independent?: number | null;
+  n_independent: number;
+  /** mean stated P(up) in the bin; null when empty */
+  mean_p: number | null;
+  /** share of those calls where the price went up; null when empty */
+  frac_up: number | null;
+  ci95: [number, number] | null;
 }
 
+export type ScorecardHorizonStatus = 'warming_up' | 'ok' | (string & {});
+
 export interface ScorecardHorizon {
-  horizon: Horizon;
+  status: ScorecardHorizonStatus;
+  /** matured calls of this model version (flat outcomes and no-calls included) */
   n: number;
-  n_flat?: number | null;
-  n_primary?: number | null;
-  n_fallback?: number | null;
-  n_independent?: number | null;
-  hit_rate: number | null;
-  /** Wilson interval on hit_rate */
-  hit_rate_ci?: [number, number] | null;
-  band_coverage?: number | null;
-  /** the band's nominal coverage (0.8) */
-  band_nominal?: number | null;
+  n_flat: number;
+  /** calls at exactly 50/50: no direction, left out of hit rate */
+  n_no_call?: number;
+  n_primary: number;
+  n_fallback: number;
+  n_independent: number;
+  first_target: string | null;
+  last_target: string | null;
+  // present when status is "ok"
+  hit_rate?: ScorecardRate;
+  band_coverage?: ScorecardRate;
   brier?: number | null;
   log_loss?: number | null;
-  baselines?: { naive?: ScorecardBaseline | null; momentum?: ScorecardBaseline | null } | null;
-  /** skill vs each baseline (e.g. Brier skill), >0 = better than the baseline */
-  skill?: { naive?: number | null; momentum?: number | null } | null;
-  rolling?: ScorecardRollingPoint[] | null;
-  calibration?: ScorecardCalBin[] | null;
+  baselines?: {
+    naive?: { brier?: number | null; log_loss?: number | null; hit_rate?: ScorecardRate | null } | null;
+    momentum?: { hit_rate?: ScorecardRate | null } | null;
+  } | null;
+  /** 1 - model/naive; >0 means its stated chances beat always-50/50 */
+  skill_vs_naive?: { brier: number | null; log_loss: number | null } | null;
+  rolling?: ScorecardRollingPoint[];
+  calibration?: ScorecardCalBin[];
 }
 
 export type ScorecardStatus = 'pending' | 'warming_up' | 'ok' | (string & {});
 
+export interface ScorecardVersion {
+  model_version: string | null;
+  rows: number;
+  matured: number;
+  first: string;
+  last: string;
+}
+
 export interface Scorecard {
+  as_of: string;
+  days: number;
+  window: number;
+  model_version: string | null;
+  versions: ScorecardVersion[];
+  definitions: Record<string, string>;
+  /** the band's nominal coverage (0.8) */
+  nominal_band_coverage: number;
   status: ScorecardStatus;
-  generated_at?: string | null;
-  days?: number | null;
-  window?: number | null;
-  model_version?: string | null;
-  versions?: unknown;
-  definitions?: Record<string, string> | null;
-  /** array, or keyed by horizon */
-  horizons: ScorecardHorizon[] | Partial<Record<Horizon, ScorecardHorizon>>;
+  /** matured calls a horizon needs before it is scored (absent while pending) */
+  min_matured?: number;
+  /** keyed by horizon; empty while pending */
+  horizons: Partial<Record<Horizon, ScorecardHorizon>>;
 }
