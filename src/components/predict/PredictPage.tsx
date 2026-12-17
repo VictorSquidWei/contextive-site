@@ -14,7 +14,7 @@ import { LIVE_HISTORY_DAYS, mockFallback, mockForced, mockGbmError, mockStub, mo
 import { usePredictData, type PredictData, type ReplayData } from './usePredictData';
 import { useLivePrice, useNow, usePrefersReducedMotion, type LiveTick } from './useLivePrice';
 import { MainChart, TrackRecordChart } from './charts';
-import { featureSentence, edgeText, extrasFor, heldOutRead, calledDir, rollingScale, type TrackStats, topBaseline, beatsText, calibrationVerdict, inBandOf, MIN_CAL_N, trackStats, type CalBin, bestHorizon, callLean, callSummary, chanceOf, forecastHeadline, stripScale, stripY, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout, qualityVerdict, typicalMissText, brierText, type QualityKind, qualityCallNote, defaultTrackSource, recordSpan, REPLAY_LABEL } from './logic';
+import { featureSentence, edgeText, extrasFor, heldOutRead, calledDir, rollingScale, type TrackStats, topBaseline, beatsText, calibrationVerdict, inBandOf, MIN_CAL_N, trackStats, type CalBin, bestHorizon, callLean, callSummary, chanceOf, forecastHeadline, stripScale, stripY, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout, qualityVerdict, typicalMissText, brierText, type QualityKind, qualityCallNote, defaultTrackSource, recordSpan, REPLAY_LABEL, warmingCell, warmingLead, warmingRule } from './logic';
 import { fmtAgo, fmtClock, fmtCountdown, fmtDay, fmtNum, fmtPct, fmtPriceRange, fmtRate, fmtSpan, priceParts } from './format';
 import {
   HORIZONS,
@@ -1268,7 +1268,7 @@ function HorizonTrackTable({ history, scorecard, horizon, setHorizon, bt, replay
                 </th>
                 <td className="text-right px-3 sm:px-4 py-1.5 text-muted">{fmtNum(s.n)}{mark(s, 'rates') && <sup aria-label={replay ? 'from the replayed calls' : `from the last ${LIVE_HISTORY_DAYS} days`}>†</sup>}</td>
                 {s.status === 'warming_up' ? (
-                  <td colSpan={2} className="text-right px-3 sm:px-4 py-1.5 text-muted whitespace-nowrap">warming up · {fmtNum(s.n)}/{fmtNum(s.minMatured ?? 20)} matured</td>
+                  <td colSpan={2} className="text-right px-3 sm:px-4 py-1.5 text-muted whitespace-nowrap">{warmingCell(s)}</td>
                 ) : (
                   <>
                     <td className={`text-right px-3 sm:px-4 py-1.5 ${s.hitRate != null && s.hitRate > top.rate ? 'text-ink font-bold' : 'text-ink'}`}>{fmtRate(s.hitRate, 0)}</td>
@@ -1387,8 +1387,7 @@ function TrackRecord({
       : isReplay
         ? `Replayed: right on direction ${fmtRate(t.hitRate, 0)} of the time over ${fmtNum(t.nScored)} scored ${horizon} calls, ${span ?? `last ${days} days`}`
         : `Right on direction ${fmtRate(t.hitRate, 0)} of the time over ${fmtNum(t.nScored)} scored ${horizon} calls in the last ${days} days`;
-  const need = t.minMatured ?? 20;
-  const warmLead = warming ? `Warming up: ${fmtNum(t.n)} of ${fmtNum(need)} matured ${horizon} calls so far` : null;
+  const warmLead = warming ? warmingLead(t, horizon) : null;
   const pending = !isReplay && liveSc?.status === 'pending';
   // The chart already draws the coin-flip line; this adds the strongest live baseline above it.
   const topLive = topBaseline(t);
@@ -1424,7 +1423,7 @@ function TrackRecord({
       {warming && (
         <p role="status" className="px-4 py-2 border-b border-dashed border-ink/30 text-[12px] text-muted">
           <span className="small-caps text-[10px] tracking-[0.2em] text-ink mr-2">Warming up</span>
-          The live scorecard scores a horizon once this model has {fmtNum(need)} matured calls there, so no rate is shown yet. The calls below are listed as they mature.
+          {warmingRule(t)}, so no rate is shown yet. The calls below are listed as they mature.
         </p>
       )}
       {pending && !stub && (

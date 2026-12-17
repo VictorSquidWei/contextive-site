@@ -280,6 +280,8 @@ export interface Scorecard {
   status: ScorecardStatus;
   /** matured calls a horizon needs before it is scored (absent while pending) */
   min_matured?: number;
+  /** independent (non-overlapping) windows a horizon also needs; older APIs omit it (10) */
+  min_independent?: number;
   /** keyed by horizon; empty while pending */
   horizons: Partial<Record<Horizon, ScorecardHorizon>>;
 }
