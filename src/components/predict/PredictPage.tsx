@@ -14,7 +14,7 @@ import { mockFallback, mockForced, mockGbmError, mockStub, mockXPaused } from '.
 import { usePredictData, type PredictData } from './usePredictData';
 import { useLivePrice, useNow, usePrefersReducedMotion, type LiveTick } from './useLivePrice';
 import { MainChart, TrackRecordChart } from './charts';
-import { bestHorizon, callLean, callSummary, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, leanBar, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout } from './logic';
+import { bestHorizon, callLean, callSummary, chanceOf, forecastHeadline, stripScale, stripY, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout } from './logic';
 import { fmtAgo, fmtClock, fmtCountdown, fmtDay, fmtNum, fmtPct, fmtPriceRange, fmtRate, priceParts } from './format';
 import {
   HORIZONS,
@@ -293,7 +293,7 @@ function PriceHero({ d, tick, reduced, sample, now, heroRef }: { d: PredictData;
   const flash = reduced || tick.seq === 0 ? '' : tick.dir > 0 ? 'pd-flash-up' : tick.dir < 0 ? 'pd-flash-down' : '';
 
   return (
-    <section ref={heroRef} className={`${PANEL} lg:col-span-8`} aria-labelledby="pd-price">
+    <section ref={heroRef} className={`${PANEL} lg:col-span-8 lg:order-first`} aria-labelledby="pd-price">
       <PanelHead title="Price vs model" sample={sample} />
       <div className="grid sm:grid-cols-2">
         <div className="p-4 sm:p-5 sm:border-r border-ink/10 min-w-0">
@@ -353,7 +353,7 @@ function SentimentGauge({ d, sample }: { d: PredictData; sample: boolean }) {
   const pt = (a: number, r: number) => [cx + r * Math.cos(a), cy - r * Math.sin(a)] as const;
   const ticks = [-1, -0.5, 0, 0.5, 1];
   return (
-    <section className={`${PANEL} lg:col-span-4`} aria-labelledby="pd-sent">
+    <section className={`${PANEL} lg:col-span-4 lg:order-first`} aria-labelledby="pd-sent">
       <PanelHead title="X sentiment" sample={sample} />
       <div className="p-4 flex flex-col items-center">
         <svg viewBox="0 0 180 100" className="w-full max-w-[240px]" role="img" aria-labelledby="pd-sent">
@@ -404,23 +404,15 @@ function SentimentGauge({ d, sample }: { d: PredictData; sample: boolean }) {
   );
 }
 
-// ── Horizon cards ────────────────────────────────────────────────────────────
-/** P(up) as a bar that grows from the 50% centre: right and green-tinted for up, left and
- *  red-tinted for down, nothing for a 50/50 call. */
-function LeanBar({ pUp, stub }: { pUp: number | null | undefined; stub: boolean }) {
-  const b = leanBar(stub ? 0.5 : pUp);
-  const dir = callLean(pUp).dir;
-  return (
-    <div className="h-1 bg-ink/10 relative" aria-hidden>
-      <div className={`absolute inset-y-0 ${dir < 0 ? 'pd-bg-down' : 'pd-bg-up'}`} style={{ left: `${b.left}%`, width: `${b.width}%` }} />
-      <div className="absolute -top-0.5 -bottom-0.5 left-1/2 w-px bg-ink/60" />
-    </div>
-  );
-}
+// ── Forecast strip ───────────────────────────────────────────────────────────
+// One row across 1h → 24h, read like an hourly weather strip: each column leads with the
+// chance (Polymarket/Kalshi style), then draws the likely range as a pill on a scale shared
+// by every horizon (so a wider range really is wider), with the call as a dot and "now" as
+// the dashed zero line. Choosing a column drives the chart and the detail line below.
 
 function StubTag() {
   return (
-    <span className="small-caps text-[9px] tracking-[0.16em] px-1.5 py-0.5 border border-dashed border-ink/60 text-ink whitespace-nowrap" title={PLACEHOLDER_TITLE}>
+    <span className="small-caps text-[9px] tracking-[0.12em] px-1 py-0.5 border border-dashed border-ink/60 text-ink whitespace-nowrap" title={PLACEHOLDER_TITLE}>
       Placeholder
     </span>
   );
@@ -433,107 +425,189 @@ function LeanText({ pUp, stub, short = false, className = '' }: { pUp: number | 
   return <span className={`${dir > 0 ? 'pd-up' : dir < 0 ? 'pd-down' : 'text-muted'} ${className}`}>{text}</span>;
 }
 
-/** What the Test acc cell is waiting for when there's no backtest row. */
-const testAccEmpty = (d: PredictData) => (d.backtestPending ? 'not run yet' : d.failed.backtest ? 'unavailable' : !d.backtest ? 'loading' : '—');
+/** Fixed heights so the range tracks line up across columns and with the axis gutter. */
+const STRIP_HEAD = 'h-[78px] sm:h-[84px]';
+const STRIP_TRACK = 'h-[92px] sm:h-[120px]';
 
-interface HorizonProps {
+interface StripCall {
   h: Horizon;
   p: Prediction | undefined;
-  bt: BacktestHorizon | undefined;
-  best: boolean;
-  now: number;
-  selected: boolean;
-  onSelect: () => void;
-  livePrice: number | null;
   stub: boolean;
-  accEmpty: string;
-  /** Tooltip text when this call came from the backup model; null for the main model. */
   backup: string | null;
+  /** fractional change vs the live price */
+  mid: number | null;
+  lo: number | null;
+  hi: number | null;
 }
 
-function HorizonCard({ h, p, bt, best, now, selected, onSelect, livePrice, stub, accEmpty, backup }: HorizonProps) {
-  const vsNow = p && livePrice ? p.pred_price / livePrice - 1 : null;
-  const left = p ? Date.parse(p.target_time) - now : NaN;
+function StripColumn({ c, max, best, selected, onSelect, now }: { c: StripCall; max: number; best: boolean; selected: boolean; onSelect: () => void; now: number }) {
+  const ch = c.stub ? null : chanceOf(c.p?.p_up);
+  const tone = !ch || ch.dir === 0 ? 'text-ink' : ch.dir > 0 ? 'pd-up' : 'pd-down';
+  const fill = c.stub || !ch || ch.dir === 0 ? 'bg-ink/15 border-ink/40' : ch.dir > 0 ? 'pd-pill-up' : 'pd-pill-down';
+  const left = c.p ? Date.parse(c.p.target_time) - now : NaN;
+  const label = c.stub
+    ? `${c.h}: placeholder value, not a forecast`
+    : ch
+      ? `${c.h}: ${ch.dir === 0 ? '50/50, no lean' : `${ch.pct}% chance ${ch.dir > 0 ? 'up' : 'down'}`}, call ${fmtPct(c.mid)} vs now${c.backup ? ', backup model' : ''}`
+      : `${c.h}: no call yet`;
   return (
     <button
       type="button"
       onClick={onSelect}
       aria-pressed={selected}
-      className={`text-left p-3 sm:p-4 border transition-colors min-w-0 ${stub ? 'pd-stub border-dashed' : ''} ${
-        selected ? 'border-ink bg-ink/[0.06]' : 'border-ink/15 hover:border-ink/50 bg-canvas'
+      aria-label={label}
+      className={`group relative min-w-0 text-left border-l border-ink/10 first:border-l-0 transition-colors duration-200 ${c.stub ? 'pd-stub' : ''} ${
+        selected ? 'bg-ink/[0.07] shadow-[inset_0_0_0_1px_rgb(var(--color-ink))]' : 'hover:bg-ink/[0.035]'
       }`}
     >
-      <div className="flex items-center justify-between gap-2 min-h-[18px]">
-        <span className="font-display font-bold text-[20px] leading-none text-ink">{h}</span>
-        {stub ? (
-          <StubTag />
-        ) : backup ? (
-          <BackupTag title={backup} />
-        ) : (
-          best && (
-            <span className="small-caps text-[9px] tracking-[0.16em] px-1.5 py-0.5 bg-ink text-paper whitespace-nowrap" title="Most accurate on the held-out test">
-              <span className="xl:hidden">Best</span>
-              <span className="hidden xl:inline">Most accurate</span>
-            </span>
-          )
+      <div className={`${STRIP_HEAD} px-2 sm:px-3 pt-2.5 flex flex-col`}>
+        <div className="flex items-center justify-between gap-1 min-h-[18px]">
+          <span className="font-display font-bold text-[16px] sm:text-[18px] leading-none text-ink">{c.h}</span>
+          <span className="hidden sm:inline-flex">
+            {c.stub ? <StubTag /> : c.backup ? <BackupTag title={c.backup} /> : best ? <BestTag /> : null}
+          </span>
+        </div>
+        <div className={`mt-2 font-mono font-bold tabular-nums leading-none text-[18px] sm:text-[24px] ${c.stub ? 'text-ink/50' : tone}`}>
+          {ch ? (ch.dir === 0 ? '50/50' : `${ch.pct}%`) : '—'}
+          {ch && ch.dir !== 0 && <span className="block sm:inline mt-1 sm:mt-0 sm:ml-1 font-sans font-medium text-[11px] sm:text-[13px]">{ch.dir > 0 ? 'up' : 'down'}</span>}
+        </div>
+        <div className="mt-1.5 font-mono text-[10px] sm:text-[11px] leading-tight truncate">
+          {c.stub ? (
+            <span className="text-muted sm:hidden">Placeholder</span>
+          ) : null}
+          <span className={c.stub || ch ? 'hidden sm:inline' : ''}><LeanText pUp={c.p?.p_up} stub={c.stub} short /></span>
+        </div>
+      </div>
+      <div className={`${STRIP_TRACK} relative mx-2 sm:mx-3`} aria-hidden>
+        <div className="absolute inset-x-0 top-1/2 border-t border-dashed border-ink/35" />
+        {/* A placeholder's numbers are not a forecast: draw no range or call for it. */}
+        {c.stub && c.p && (
+          <span className="absolute inset-x-0 top-1/2 -translate-y-1/2 text-center font-mono text-[9px] sm:text-[10px] text-muted bg-canvas/0">
+            <span className="px-1 bg-canvas">no call</span>
+          </span>
+        )}
+        {!c.stub && c.lo != null && c.hi != null && (
+          <div
+            className={`absolute left-1/2 -translate-x-1/2 w-3 sm:w-4 rounded-full border motion-safe:transition-[top,bottom] motion-safe:duration-200 ${fill}`}
+            style={{ top: `${stripY(c.hi, max)}%`, bottom: `${100 - stripY(c.lo, max)}%`, minHeight: 3 }}
+          />
+        )}
+        {!c.stub && c.mid != null && (
+          <div
+            className="absolute left-1/2 w-2 h-2 -ml-1 -mt-1 rounded-full bg-ink motion-safe:transition-[top] motion-safe:duration-200"
+            style={{ top: `${stripY(c.mid, max)}%` }}
+          />
         )}
       </div>
-      <div className={`mt-3 font-mono font-bold text-[22px] leading-none ${stub ? 'text-ink/60' : 'text-ink'}`}>
-        <Px value={p?.pred_price} />
-      </div>
-      <div className="mt-1.5 font-mono text-[11px] text-muted whitespace-nowrap"><Delta v={vsNow} plain={stub} /> vs now</div>
-      <div className="mt-1 font-mono text-[10px] text-muted tabular-nums leading-snug" title="Band: likely range at the target time">
-        {fmtPriceRange(p?.band_lo, p?.band_hi)}
-      </div>
-      <div className="mt-3"><LeanBar pUp={p?.p_up} stub={stub} /></div>
-      <div className="mt-1.5 flex justify-between gap-2 font-mono text-[10px]">
-        <LeanText pUp={p?.p_up} stub={stub} short className="truncate" />
-        <span className="text-muted tabular-nums shrink-0">P(up) <span className="text-ink">{fmtRate(p?.p_up, 0)}</span></span>
-      </div>
-      <div className="mt-2.5 pt-2.5 border-t border-ink/10 grid grid-cols-2 gap-2">
-        <div className="min-w-0">
-          <div className="small-caps text-[9px] tracking-[0.14em] text-muted whitespace-nowrap">Ends in</div>
-          <div className="font-mono text-[12px] text-ink tabular-nums mt-0.5">{p ? fmtCountdown(left) : '—'}</div>
-        </div>
-        <div className="min-w-0">
-          <div className="small-caps text-[9px] tracking-[0.14em] text-muted whitespace-nowrap">Test acc</div>
-          <div className={`font-mono text-[12px] tabular-nums mt-0.5 ${bt ? 'text-ink' : 'text-muted'}`}>{bt ? fmtRate(bt.model_acc) : accEmpty}</div>
-        </div>
+      <div className="px-2 sm:px-3 pt-2 pb-2.5 font-mono tabular-nums">
+        <div className={`text-[11px] sm:text-[12px] ${c.stub ? 'text-muted' : 'text-ink'}`}>{c.stub ? '—' : fmtPct(c.mid, c.mid != null && Math.abs(c.mid) >= 0.1 ? 0 : 2)}</div>
+        <div className="hidden sm:block mt-0.5 text-[11px] text-muted">{c.stub ? '' : <Px value={c.p?.pred_price} />}</div>
+        <div className="hidden sm:block mt-0.5 text-[10px] text-muted">{c.p ? `ends ${fmtCountdown(left)}` : '—'}</div>
       </div>
     </button>
   );
 }
 
-/** Phones: one tight row per horizon instead of five tall cards, so the chart is on screen sooner. */
-function HorizonRow({ h, p, best, now, selected, onSelect, livePrice, stub, backup }: HorizonProps) {
-  const vsNow = p && livePrice ? p.pred_price / livePrice - 1 : null;
-  const left = p ? Date.parse(p.target_time) - now : NaN;
+function BestTag() {
   return (
-    <button
-      type="button"
-      onClick={onSelect}
-      aria-pressed={selected}
-      className={`w-full text-left grid grid-cols-[40px_1fr_auto] items-center gap-x-3 px-3 py-2.5 min-h-[56px] border-l-2 transition-colors ${
-        selected ? 'border-l-ink bg-ink/[0.06]' : 'border-l-transparent'
-      } ${stub ? 'pd-stub' : ''}`}
-    >
-      <span className="font-display font-bold text-[18px] leading-none text-ink">{h}</span>
-      <span className="min-w-0">
-        <span className={`block font-mono font-bold text-[17px] leading-none ${stub ? 'text-ink/60' : 'text-ink'}`}>
-          <Px value={p?.pred_price} />
-        </span>
-        <span className="mt-1 flex items-center gap-2 font-mono text-[11px] text-muted">
-          <Delta v={vsNow} plain={stub} />
-          <LeanText pUp={p?.p_up} stub={stub} short className="truncate" />
-          {!stub && backup && <BackupTag title={backup} />}
-          {best && !stub && !backup && <span className="small-caps text-[9px] px-1 bg-ink text-paper">Best</span>}
-        </span>
-      </span>
-      <span className="text-right font-mono tabular-nums">
-        <span className="block text-[12px] text-ink"><span className="text-muted text-[10px]">P(up) </span>{fmtRate(p?.p_up, 0)}</span>
-        <span className="block mt-1 text-[11px] text-muted">{p ? fmtCountdown(left) : '—'}</span>
-      </span>
-    </button>
+    <span className="small-caps text-[9px] tracking-[0.12em] px-1 py-0.5 bg-ink text-paper whitespace-nowrap" title={`Most accurate on the held-out test: beats both baselines with at least ${MIN_N_EFF} independent test windows`}>
+      <span className="xl:hidden">Best</span>
+      <span className="hidden xl:inline">Most accurate</span>
+    </span>
+  );
+}
+
+function ForecastStrip({ d, horizon, setHorizon, price, best, now, sample }: { d: PredictData; horizon: Horizon; setHorizon: (h: Horizon) => void; price: number | null; best: Horizon | null; now: number; sample: boolean }) {
+  const preds = d.live?.predictions ?? [];
+  const calls: StripCall[] = HORIZONS.map((h) => {
+    const p = preds.find((x) => x.horizon === h);
+    const rel = (v: number | null | undefined) => (p && price && v != null && Number.isFinite(v) ? v / price - 1 : null);
+    const [lo, hi] = p ? [Math.min(p.band_lo, p.band_hi), Math.max(p.band_lo, p.band_hi)] : [null, null];
+    return { h, p, stub: isPlaceholderCall(p, d.live), backup: backupTitleFor(p, d.live), mid: rel(p?.pred_price), lo: rel(lo), hi: rel(hi) };
+  });
+  // Placeholders draw nothing, so they don't set the scale either.
+  const max = stripScale(calls.filter((c) => !c.stub));
+  const headline = forecastHeadline(calls.filter((c) => c.p).map((c) => ({ pUp: c.p?.p_up, stub: c.stub })));
+  const allStub = d.live?.model_status === 'stub' || (calls.some((c) => c.p) && calls.every((c) => !c.p || c.stub));
+  const anyBackup = calls.some((c) => c.backup && !c.stub);
+  const hasReal = calls.some((c) => c.p && !c.stub);
+  const sel = calls.find((c) => c.h === horizon);
+  const axis = (v: number) => fmtPct(v, max >= 0.02 ? 0 : 1);
+  return (
+    <section className={`${PANEL} lg:col-span-12 min-w-0`} aria-labelledby="pd-horizons">
+      <PanelHead
+        title="Forecast · next 24 hours"
+        sample={sample}
+        right={
+          <span className="hidden md:inline-flex items-center gap-3 font-mono text-[10px] text-muted">
+            <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-2 h-4 rounded-full border border-ink/40 bg-ink/15" />Likely range</span>
+            <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-2 h-2 rounded-full bg-ink" />Model's call</span>
+            <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-4 border-t border-dashed border-ink/50" />Now</span>
+          </span>
+        }
+      />
+      <div className="px-3 sm:px-4 pt-3 pb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h2 id="pd-horizons" className="font-display font-bold text-[20px] sm:text-[24px] leading-tight text-ink text-balance">
+          {allStub ? 'No real forecast right now' : headline ?? (d.live ? 'No calls yet' : 'Loading calls')}
+        </h2>
+        <p className="text-[12px] text-muted">
+          {allStub
+            ? 'Every call below is a placeholder value while the model is unavailable.'
+            : anyBackup
+              ? 'Some calls come from the backup (price-only) model. Choose a horizon to chart it.'
+              : 'Change vs the live price. Choose a horizon to chart it.'}
+        </p>
+      </div>
+      <div className="grid grid-cols-5 sm:grid-cols-[52px_repeat(5,minmax(0,1fr))] border-t border-ink/10">
+        <div className="hidden sm:block border-r border-ink/10" aria-hidden>
+          <div className={STRIP_HEAD} />
+          <div className={`${STRIP_TRACK} relative font-mono text-[10px] text-muted tabular-nums`}>
+            {hasReal && <span className="absolute right-2 top-0 -translate-y-1/2">{axis(max)}</span>}
+            <span className="absolute right-2 top-1/2 -translate-y-1/2 text-ink">now</span>
+            {hasReal && <span className="absolute right-2 bottom-0 translate-y-1/2">{axis(-max)}</span>}
+          </div>
+        </div>
+        {calls.map((c) => (
+          <StripColumn key={c.h} c={c} max={max} best={best === c.h && !c.stub && !c.backup} selected={horizon === c.h} onSelect={() => setHorizon(c.h)} now={now} />
+        ))}
+      </div>
+      <StripDetail c={sel} now={now} best={best === horizon} />
+    </section>
+  );
+}
+
+/** The selected horizon in one or two plain sentences: what it says, by when, and the range. */
+function StripDetail({ c, now, best }: { c: StripCall | undefined; now: number; best: boolean }) {
+  const p = c?.p;
+  const ch = c && !c.stub ? chanceOf(p?.p_up) : null;
+  return (
+    <div className="px-3 sm:px-4 py-3 border-t border-ink/10 text-[13px] leading-relaxed text-muted" aria-live="polite">
+      {!c || !p ? (
+        <span>No {c?.h ?? ''} call yet.</span>
+      ) : (
+        <>
+          <span className="font-display font-bold text-ink mr-2">{c.h} call</span>
+          {c.stub && <span className="mr-2 align-middle"><StubTag /></span>}
+          {!c.stub && c.backup && <span className="mr-2 align-middle"><BackupTag title={c.backup} /></span>}
+          {!c.stub && !c.backup && best && <span className="mr-2 align-middle"><BestTag /></span>}
+          <span>
+            made {fmtClock(p.made_at)}, scored at {fmtClock(p.target_time)}
+            <span className="tabular-nums"> (in {fmtCountdown(Date.parse(p.target_time) - now)})</span>.{' '}
+          </span>
+          {c.stub ? (
+            <span>This is a placeholder value, not a forecast.</span>
+          ) : (
+            <span>
+              {ch && ch.dir !== 0
+                ? <>The model gives a <span className={`font-mono ${ch.dir > 0 ? 'pd-up' : 'pd-down'}`}>{ch.pct}% chance</span> the price is {ch.dir > 0 ? 'higher' : 'lower'} then than when it made the call.{' '}</>
+                : <>The model sees it as a coin flip.{' '}</>}
+              Its call is <Px value={p.pred_price} className="text-ink font-mono" /> <span className="font-mono">({fmtPct(c.mid)} vs now)</span>, likely between{' '}
+              <span className="font-mono text-ink">{fmtPriceRange(p.band_lo, p.band_hi)}</span>.
+            </span>
+          )}
+        </>
+      )}
+    </div>
   );
 }
 
@@ -1191,7 +1265,6 @@ export default function PredictPage() {
   // The inline forward path draws every call up to the selected horizon.
   const drawn = drawnHorizons(predictions, horizon);
   const drawnBackup = drawn.map((h) => backupTitleFor(predictions.find((p) => p.horizon === h), d.live)).find((t) => t != null) ?? null;
-  const accEmpty = testAccEmpty(d);
   const heroRef = useRef<HTMLElement>(null);
   const heroOut = useOutOfView(heroRef);
   const [hover, setHover] = useState<Readout | null>(null);
@@ -1262,41 +1335,10 @@ export default function PredictPage() {
           <TickerTape items={feed} reduced={reduced} now={now} />
 
           <div className="p-2 sm:p-3 grid gap-2 sm:gap-3 lg:grid-cols-12">
+            {/* Phones read price → forecast → sentiment; from lg the gauge sits beside the price. */}
             <PriceHero d={d} tick={tick} reduced={reduced} sample={sample} now={now} heroRef={heroRef} />
+            <ForecastStrip d={d} horizon={horizon} setHorizon={setHorizon} price={price} best={best} now={now} sample={sample} />
             <SentimentGauge d={d} sample={sample} />
-
-            <section className="lg:col-span-12" aria-labelledby="pd-horizons">
-              <h2 id="pd-horizons" className="sr-only">Predictions by horizon</h2>
-              {(() => {
-                const props = (h: Horizon): HorizonProps => ({
-                  h,
-                  p: predictions.find((p) => p.horizon === h),
-                  bt: btRows.find((b) => b.horizon === h),
-                  best: best === h,
-                  now,
-                  selected: horizon === h,
-                  onSelect: () => setHorizon(h),
-                  livePrice: price,
-                  stub: stubOf(predictions.find((p) => p.horizon === h)),
-                  accEmpty,
-                  backup: backupTitleFor(predictions.find((p) => p.horizon === h), d.live),
-                });
-                return (
-                  <>
-                    <div className={`sm:hidden ${PANEL} divide-y divide-ink/10`}>
-                      <div className="flex items-center justify-between px-3 py-2 small-caps text-[9px] tracking-[0.2em] text-muted">
-                        <span>Calls · tap to chart</span>
-                        <span className="flex items-center gap-2">{anyStub && <StubTag />}<SampleTag on={sample} /></span>
-                      </div>
-                      {HORIZONS.map((h) => <HorizonRow key={h} {...props(h)} />)}
-                    </div>
-                    <div className="hidden sm:grid sm:grid-cols-3 lg:grid-cols-5 gap-2 sm:gap-3">
-                      {HORIZONS.map((h) => <HorizonCard key={h} {...props(h)} />)}
-                    </div>
-                  </>
-                );
-              })()}
-            </section>
 
             <section className={`${PANEL} lg:col-span-8 min-w-0`} aria-labelledby="pd-chart">
               <PanelHead

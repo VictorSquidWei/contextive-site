@@ -335,6 +335,9 @@
 .pd-down { color: rgb(var(--pd-down)); }
 .pd-bg-up { background-color: rgb(var(--pd-up)); }
 .pd-bg-down { background-color: rgb(var(--pd-down)); }
+/* Forecast-strip range pills: a tinted fill with a full-strength edge. */
+.pd-pill-up { background-color: rgb(var(--pd-up) / 0.28); border-color: rgb(var(--pd-up) / 0.9); }
+.pd-pill-down { background-color: rgb(var(--pd-down) / 0.28); border-color: rgb(var(--pd-down) / 0.9); }
 /* Placeholder (stub) calls: a faint diagonal hatch, so 50% numbers never read as a real call. */
 .pd-stub {
   background-image: repeating-linear-gradient(
