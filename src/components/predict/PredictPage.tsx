@@ -502,7 +502,14 @@ function StripColumn({ c, max, best, selected, onSelect, now }: { c: StripCall; 
       <div className="px-2 sm:px-3 pt-2 pb-2.5 font-mono tabular-nums">
         <div className={`text-[11px] sm:text-[12px] ${c.stub ? 'text-muted' : 'text-ink'}`}>{c.stub ? '—' : fmtPct(c.mid, c.mid != null && Math.abs(c.mid) >= 0.1 ? 0 : 2)}</div>
         {/* Phones: the header row is too narrow for tags, so backup / best sit here. */}
-        {!c.stub && (c.backup || best) && <div className="sm:hidden mt-1">{c.backup ? <BackupTag title={c.backup} /> : <BestTag />}</div>}
+        {/* Plain mono (not small-caps, which grows on phones) so it fits a fifth of the screen. */}
+        {!c.stub && (c.backup || best) && (
+          <div className="sm:hidden mt-1 max-w-full">
+            <span className={`inline-block max-w-full font-mono text-[9px] leading-none px-1 py-0.5 ${c.backup ? 'border border-dotted border-ink/60 text-ink' : 'bg-ink text-paper'}`} title={c.backup ?? undefined}>
+              {c.backup ? 'backup' : 'best'}
+            </span>
+          </div>
+        )}
         <div className="hidden sm:block mt-0.5 text-[11px] text-muted">{c.stub ? '' : <Px value={c.p?.pred_price} />}</div>
         <div className="hidden sm:block mt-0.5 text-[10px] text-muted">{c.p ? (left > 0 ? `ends in ${fmtCountdown(left)}` : fmtCountdown(left)) : '—'}</div>
       </div>
