@@ -684,6 +684,9 @@ describe('forecastHeadline', () => {
     expect(forecastHeadline([c(0.9, true), c(0.9, true)])).toBeNull();
     expect(forecastHeadline([c(0.9, true), c(0.4)])).toBe('Leans down at the one horizon called');
   });
+  it('does not claim every horizon when some are placeholder or missing', () => {
+    expect(forecastHeadline([c(0.6), c(0.57), c(0.9, true), { pUp: null, stub: false }])).toBe('Leans up at all 2 horizons with a call');
+  });
 });
 
 describe('stripScale / stripY', () => {

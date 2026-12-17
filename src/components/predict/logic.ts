@@ -515,13 +515,17 @@ export function chanceOf(pUp: number | null | undefined): { pct: number; dir: 1 
 
 /** One sentence for the whole strip, from the calls that are real (placeholders excluded):
  *  "Leans up at every horizon", "Leans up at 4 of 5 horizons", "Mixed: up at 2, down at 2". */
+/** Pass every horizon, placeholder or missing ones too (pUp null), so "every" stays true. */
 export function forecastHeadline(calls: { pUp: number | null | undefined; stub: boolean }[]): string | null {
   const real = calls.filter((c) => !c.stub && c.pUp != null && Number.isFinite(c.pUp));
   if (!real.length) return null;
   const up = real.filter((c) => callLean(c.pUp).dir > 0).length;
   const down = real.filter((c) => callLean(c.pUp).dir < 0).length;
   const n = real.length;
-  const of = (k: number) => (k === n ? (n === 1 ? 'at the one horizon called' : 'at every horizon') : `at ${k} of ${n} horizons`);
+  // "every horizon" only when every horizon passed in has a real call; placeholder or
+  // missing horizons make it "all N with a call".
+  const of = (k: number) =>
+    k === n ? (n === 1 ? 'at the one horizon called' : n === calls.length ? 'at every horizon' : `at all ${n} horizons with a call`) : `at ${k} of ${n} horizons`;
   if (!up && !down) return 'No lean: every call is close to 50/50';
   if (up > down && up * 2 > n) return `Leans up ${of(up)}`;
   if (down > up && down * 2 > n) return `Leans down ${of(down)}`;
