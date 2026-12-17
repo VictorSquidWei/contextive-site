@@ -14,7 +14,7 @@ import { mockFallback, mockForced, mockGbmError, mockStub, mockXPaused } from '.
 import { usePredictData, type PredictData } from './usePredictData';
 import { useLivePrice, useNow, usePrefersReducedMotion, type LiveTick } from './useLivePrice';
 import { MainChart, TrackRecordChart } from './charts';
-import { calledDir, rollingScale, type TrackStats, topBaseline, beatsText, calibrationVerdict, inBandOf, MIN_CAL_N, trackStats, type CalBin, bestHorizon, callLean, callSummary, chanceOf, forecastHeadline, stripScale, stripY, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout, qualityVerdict, typicalMissText, brierText, type QualityKind } from './logic';
+import { calledDir, rollingScale, type TrackStats, topBaseline, beatsText, calibrationVerdict, inBandOf, MIN_CAL_N, trackStats, type CalBin, bestHorizon, callLean, callSummary, chanceOf, forecastHeadline, stripScale, stripY, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout, qualityVerdict, typicalMissText, brierText, type QualityKind, qualityCallNote } from './logic';
 import { fmtAgo, fmtClock, fmtCountdown, fmtDay, fmtNum, fmtPct, fmtPriceRange, fmtRate, priceParts } from './format';
 import {
   HORIZONS,
@@ -1579,7 +1579,7 @@ function ModelQuality({
                         type="button"
                         onClick={() => setHorizon(x.horizon)}
                         aria-pressed={on}
-                        aria-label={`${x.horizon}: ${xv.short}. Model AUC ${fmtAuc(x.model_auc)}, price-only ${fmtAuc(x.price_only_auc)}, naive ${fmtAuc(x.naive_auc)}`}
+                        aria-label={`${x.horizon}: ${xv.short}${best === x.horizon ? ', most accurate' : ''}. Model AUC ${fmtAuc(x.model_auc)}, price-only ${fmtAuc(x.price_only_auc)}, naive ${fmtAuc(x.naive_auc)}`}
                         className={`w-full grid grid-cols-[40px_minmax(0,1fr)] sm:grid-cols-[44px_minmax(0,1fr)_172px] xl:grid-cols-[44px_minmax(0,1fr)_200px] items-center gap-3 px-3 sm:px-4 py-2 text-left transition-colors duration-200 ${on ? 'bg-ink/[0.07]' : 'hover:bg-ink/[0.035]'}`}
                       >
                         <span className={`font-display font-bold text-[14px] ${on ? 'text-ink underline underline-offset-4' : 'text-ink'}`}>{x.horizon}</span>
@@ -1671,18 +1671,25 @@ function ModelQuality({
                       ['AUC', 'Model skill score; 0.5 = coin flip'],
                       ['Price AUC', 'Price-only baseline skill score'],
                       ['Naive AUC', 'Naive baseline skill score'],
-                      ['Acc', 'Model direction accuracy'],
-                      ['Price', 'Price-only direction accuracy'],
-                      ['Naive', 'Naive direction accuracy'],
+                      ['Acc', 'Model direction accuracy', 'Model accuracy'],
+                      ['Price', 'Price-only direction accuracy', 'Price-only accuracy'],
+                      ['Naive', 'Naive direction accuracy', 'Naive accuracy'],
                       ['Range', 'Share of outcomes inside the likely range'],
                       ['Brier skill', 'Brier skill vs baseline; 0 = no better'],
                       ['Test strategy*', 'Simulated strategy return after fees in the test period; not a promise'],
                       ['Hold*', 'Buy-and-hold return in the test period'],
-                      ['n', 'Test calls'],
-                      ['Indep.', 'Independent (non-overlapping) test windows'],
-                    ].map(([h, t]) => (
-                      <th key={h} scope="col" title={t} className="small-caps text-[9px] tracking-[0.1em] font-medium text-right first:text-left first:sticky first:left-0 first:bg-canvas px-2 sm:px-2.5 py-2 whitespace-nowrap">
-                        {h}
+                      ['n', 'Test calls', 'Test calls'],
+                      ['Indep.', 'Independent (non-overlapping) test windows', 'Independent windows'],
+                    ].map(([h, t, sr]) => (
+                      <th key={h} scope="col" title={t} abbr={sr} className="small-caps text-[9px] tracking-[0.1em] font-medium text-right first:text-left first:sticky first:left-0 first:bg-canvas px-2 sm:px-2.5 py-2 whitespace-nowrap">
+                        {sr ? (
+                          <>
+                            <span aria-hidden>{h}</span>
+                            <span className="sr-only">{sr}</span>
+                          </>
+                        ) : (
+                          h
+                        )}
                       </th>
                     ))}
                   </tr>
@@ -1879,15 +1886,11 @@ export default function PredictPage() {
               sample={sample}
               horizon={horizon}
               setHorizon={setHorizon}
-              callNote={
-                allStub
-                  ? 'The calls showing now are placeholder values, not this model. These results are for the model, not the placeholder.'
-                  : stub
-                    ? `The ${horizon} call showing now is a placeholder value, not this model.`
-                    : backupTitleFor(sel, d.live)
-                      ? `The ${horizon} call showing now comes from the backup (price-only) model, not the model tested here.`
-                      : null
-              }
+              callNote={qualityCallNote(
+                horizon,
+                predictions.map((p) => ({ horizon: p.horizon, source: stubOf(p) ? 'placeholder' : backupTitleFor(p, d.live) ? 'backup' : 'model' })),
+                allStub,
+              )}
             />
           </div>
 
