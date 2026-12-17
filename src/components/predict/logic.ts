@@ -2,7 +2,7 @@
 // unit-tested (see logic.test.ts).
 
 import { HORIZON_HOURS, type Backtest, type BacktestExtras, type BacktestHorizon, type HistoryRow, type Horizon, type Prediction, type Scorecard, type ScorecardCalBin, type ScorecardHorizon, type ScorecardHorizonStatus, type TrackSource } from './types';
-import { fmtCountdown, toSec } from './format';
+import { fmtCountdown, fmtNum, toSec } from './format';
 
 export const STEP = 1800; // 30m grid, seconds
 
@@ -811,6 +811,8 @@ export interface TrackStats {
   nNoCall: number | null;
   /** matured calls needed before the scorecard scores a horizon */
   minMatured: number | null;
+  /** independent windows needed too (scorecard `min_independent`, else null) */
+  minIndependent: number | null;
   hitRate: number | null;
   /** 95% interval, sized on independent calls */
   hitCi: [number, number] | null;
@@ -848,6 +850,7 @@ export function trackStats(sc: Scorecard | null | undefined, h: Horizon, rows: H
       nFlat: r.n_flat ?? null,
       nNoCall: r.n_no_call ?? null,
       minMatured: sc?.min_matured ?? null,
+      minIndependent: sc?.min_independent ?? null,
       bandNominal: nominal,
     };
     if (r.status !== 'ok')
@@ -887,6 +890,7 @@ export function trackStats(sc: Scorecard | null | undefined, h: Horizon, rows: H
     nFlat: null,
     nNoCall: null,
     minMatured: null,
+    minIndependent: null,
     hitRate: s.hitRate,
     hitCi: null,
     inBand: s.inBand,
@@ -1097,4 +1101,35 @@ export function recordSpan(sc: Pick<Scorecard, 'versions'> | null | undefined): 
   const first = v.map((x) => x.first).sort()[0];
   const last = v.map((x) => x.last).sort().slice(-1)[0];
   return [first, last];
+}
+
+// ── Warming-up floors ────────────────────────────────────────────────────────
+/** Floors a horizon must clear before the live scorecard rates it. */
+export const DEFAULT_MIN_MATURED = 20;
+export const DEFAULT_MIN_INDEPENDENT = 10;
+
+const floorOf = (v: unknown, dflt: number) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(v) : dflt);
+
+/** Both floors from the payload, with the defaults when absent (APIs before `min_independent`). */
+export function warmingFloors(t: Pick<TrackStats, 'minMatured' | 'minIndependent'>): { matured: number; independent: number } {
+  return { matured: floorOf(t.minMatured, DEFAULT_MIN_MATURED), independent: floorOf(t.minIndependent, DEFAULT_MIN_INDEPENDENT) };
+}
+
+/** "Warming up: 22 of 20 matured 6h calls, 2 of 10 independent windows" */
+export function warmingLead(t: Pick<TrackStats, 'n' | 'nIndependent' | 'minMatured' | 'minIndependent'>, h: string): string {
+  const f = warmingFloors(t);
+  const ind = t.nIndependent != null ? `${fmtNum(t.nIndependent)} of ${fmtNum(f.independent)} independent windows` : `needs ${fmtNum(f.independent)} independent windows`;
+  return `Warming up: ${fmtNum(t.n)} of ${fmtNum(f.matured)} matured ${h} calls, ${ind}`;
+}
+
+/** Compact table cell: "warming up · 22/20 matured · 2/10 independent" */
+export function warmingCell(t: Pick<TrackStats, 'n' | 'nIndependent' | 'minMatured' | 'minIndependent'>): string {
+  const f = warmingFloors(t);
+  return `warming up · ${fmtNum(t.n)}/${fmtNum(f.matured)} matured · ${t.nIndependent != null ? fmtNum(t.nIndependent) : '—'}/${fmtNum(f.independent)} independent`;
+}
+
+/** The banner's rule: both floors, named once. */
+export function warmingRule(t: Pick<TrackStats, 'minMatured' | 'minIndependent'>): string {
+  const f = warmingFloors(t);
+  return `The live scorecard scores a horizon once this model has at least ${fmtNum(f.matured)} matured calls and ${fmtNum(f.independent)} independent (non-overlapping) windows there`;
 }

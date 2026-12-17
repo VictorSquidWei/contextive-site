@@ -357,7 +357,7 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stu
     nominal_band_coverage: 0.8,
     ...(stub
       ? { status: 'pending', horizons: {} }
-      : { status: Object.values(scHorizons).some((x) => x?.status === 'ok') ? 'ok' : 'warming_up', min_matured: MIN_MATURED, horizons: scHorizons }),
+      : { status: Object.values(scHorizons).some((x) => x?.status === 'ok') ? 'ok' : 'warming_up', min_matured: MIN_MATURED, min_independent: 10, horizons: scHorizons }),
   };
 
   // The bars endpoint serves 72h; the extra days only feed the sample history.
