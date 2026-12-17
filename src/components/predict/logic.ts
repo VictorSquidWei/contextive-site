@@ -256,12 +256,16 @@ export function leanBar(pUp: number | null | undefined): { left: number; width: 
   return p >= 50 ? { left: 50, width: p - 50 } : { left: p, width: 50 - p };
 }
 
+/** A logged call waiting on its outcome; provenance marks placeholders, which never score. */
+type PendingRow = Provenance & { target_time: string; actual_price: number | null };
+
 /** Milliseconds until the next unresolved call's target time (the next row that will be
  *  scored), or null when none is pending. Used to say what an empty track record waits on. */
-export function nextResolutionIn(rows: { target_time: string; actual_price: number | null }[] | null | undefined, now: number): number | null {
+export function nextResolutionIn(rows: PendingRow[] | null | undefined, now: number): number | null {
   let best: number | null = null;
   for (const r of rows ?? []) {
-    if (r.actual_price != null) continue;
+    // Placeholder calls are never scored, so they can't be the next one to score.
+    if (r.actual_price != null || isPlaceholderCall(r, null)) continue;
     const t = Date.parse(r.target_time);
     if (!Number.isFinite(t)) continue;
     const ms = t - now;
@@ -272,10 +276,10 @@ export function nextResolutionIn(rows: { target_time: string; actual_price: numb
 
 /** Unscored calls: how many are already due (target time passed, waiting to be scored) and
  *  how long until the next one comes due. */
-export function unscoredStatus(rows: { target_time: string; actual_price: number | null }[] | null | undefined, now: number): { due: number; nextMs: number | null } {
+export function unscoredStatus(rows: PendingRow[] | null | undefined, now: number): { due: number; nextMs: number | null } {
   let due = 0;
   for (const r of rows ?? []) {
-    if (r.actual_price != null) continue;
+    if (r.actual_price != null || isPlaceholderCall(r, null)) continue;
     const t = Date.parse(r.target_time);
     if (Number.isFinite(t) && t <= now) due += 1;
   }
@@ -284,7 +288,7 @@ export function unscoredStatus(rows: { target_time: string; actual_price: number
 
 /** What a horizon's empty track record is waiting for, in one line. */
 export function emptyTrackText(
-  rows: { target_time: string; actual_price: number | null }[] | null | undefined,
+  rows: PendingRow[] | null | undefined,
   now: number,
   h: string,
   failed: boolean
@@ -293,6 +297,7 @@ export function emptyTrackText(
   const { due, nextMs } = unscoredStatus(rows, now);
   if (due > 0) return `${due} ${h} call${due === 1 ? '' : 's'} due · waiting to be scored`;
   if (nextMs != null) return `No ${h} call scored yet · first scores in ${fmtCountdown(nextMs)}`;
+  if (rows.some((r) => isPlaceholderCall(r, null))) return `Only placeholder ${h} calls so far · they are never scored`;
   return `No ${h} calls logged yet`;
 }
 

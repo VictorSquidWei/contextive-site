@@ -367,6 +367,16 @@ describe('unscoredStatus / emptyTrackText', () => {
     expect(emptyTrackText([later], now, '6h', false)).toBe('No 6h call scored yet · first scores in 2:00:00');
     expect(emptyTrackText([], now, '6h', false)).toBe('No 6h calls logged yet');
   });
+  it('skips placeholder calls: they never score, so they are not the next to score', () => {
+    // Real prod at 02:17Z: a 02:30 placeholder 1h call, then the first model call at 03:00.
+    const t = Date.parse('2026-12-17T02:17:12Z');
+    const stub = { target_time: '2026-12-17T02:30:00Z', actual_price: null, is_stub: true };
+    const model = { target_time: '2026-12-17T03:00:00Z', actual_price: null, is_stub: false };
+    const stubDue = { target_time: '2026-12-17T02:00:00Z', actual_price: null, is_stub: true };
+    expect(emptyTrackText([stubDue, stub, model], t, '1h', false)).toBe('No 1h call scored yet · first scores in 42:48');
+    expect(unscoredStatus([stubDue, stub, model], t).due).toBe(0);
+    expect(emptyTrackText([stub], t, '1h', false)).toBe('Only placeholder 1h calls so far · they are never scored');
+  });
   it('separates loading from failed history', () => {
     expect(emptyTrackText(null, now, '1h', false)).toBe('Loading history');
     expect(emptyTrackText(null, now, '1h', true)).toBe('History unavailable · retrying');
