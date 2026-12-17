@@ -23,7 +23,7 @@ import {
 } from 'lightweight-charts';
 import { fmtPrice, toSec } from './format';
 import { type Bar, type Horizon, type HistoryRow, type Prediction } from './types';
-import { ascUnique, bandAt, pastPlaceholderAt, bandExtent, buildForwardPath, forwardTime, initialFit, interpAt, pastCalls, isUserRangeChange, nextFit, rangeFrom, pickMarkLabels, readoutKind, segmentHorizon, STEP, type ChartRange, type FitState, type LogicalRange, type Readout } from './logic';
+import { ascUnique, bandAt, isPlaceholderCall, pastPlaceholderAt, bandExtent, buildForwardPath, forwardTime, initialFit, interpAt, pastCalls, isUserRangeChange, nextFit, rangeFrom, pickMarkLabels, readoutKind, segmentHorizon, STEP, type ChartRange, type FitState, type LogicalRange, type Readout } from './logic';
 
 type CanvasRenderingTarget2D = Parameters<IPrimitivePaneRenderer['draw']>[0];
 
@@ -559,12 +559,15 @@ export function TrackRecordChart({ rows, resetKey }: { rows: HistoryRow[]; reset
       .map((r) => ({ ...r, ts: toSec(r.target_time) }))
       .sort((x, y) => x.ts - y.ts);
     a.actual.setData(ascUnique(done.map((r) => ({ time: r.ts as UTCTimestamp, value: r.actual_price as number }))));
-    a.pred.setData(ascUnique(done.map((r) => ({ time: r.ts as UTCTimestamp, value: r.pred_price }))));
-    a.band.setData(done.map((r) => ({ time: r.ts, lo: r.band_lo, hi: r.band_hi })));
+    // Placeholder rows (is_stub / gbm_error) aren't model calls: plot what happened, but no
+    // predicted line, band or hit/miss marker for them.
+    const real = done.filter((r) => !isPlaceholderCall(r, null));
+    a.pred.setData(ascUnique(real.map((r) => ({ time: r.ts as UTCTimestamp, value: r.pred_price }))));
+    a.band.setData(real.map((r) => ({ time: r.ts, lo: r.band_lo, hi: r.band_hi })));
     // Thin the markers on long series so the line stays readable.
-    const every = Math.max(1, Math.ceil(done.length / 40));
+    const every = Math.max(1, Math.ceil(real.length / 40));
     a.marks.setMarkers(
-      done
+      real
         .filter((r, i) => r.hit != null && i % every === 0)
         .map(
           (r): SeriesMarker<Time> => ({
