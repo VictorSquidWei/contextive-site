@@ -72,7 +72,7 @@ function useNavHeight() {
 // ── Status bar ────────────────────────────────────────────────────────────────
 /** Sticks under the site nav. Once the price panel scrolls away it carries a compact
  *  price + selected call, so the number you came for is always on screen. */
-function StatusBar({ d, tick, now, compact, sel, stub }: { d: PredictData; tick: LiveTick; now: number; compact: boolean; sel: Prediction | undefined; stub: boolean }) {
+function StatusBar({ d, tick, now, compact, sel, stub, soon }: { d: PredictData; tick: LiveTick; now: number; compact: boolean; sel: Prediction | undefined; stub: boolean; soon: boolean }) {
   const navH = useNavHeight();
   const bar = useRef<HTMLDivElement>(null);
   // Keyboard focus and in-page jumps land below the nav + this bar, not under them.
@@ -86,7 +86,7 @@ function StatusBar({ d, tick, now, compact, sel, stub }: { d: PredictData; tick:
   }, [navH, compact]);
   const coin = useCoin();
   const price = tick.price ?? d.live?.price.last ?? null;
-  const hasChip = modelChip(effectiveModelStatus(d.live?.model_status, d.live?.predictions, d.live?.fallback_reason)) != null;
+  const hasChip = !soon && modelChip(effectiveModelStatus(d.live?.model_status, d.live?.predictions, d.live?.fallback_reason)) != null;
   const selBackup = backupTitleFor(sel, d.live);
   let badge: ReactNode;
   if (d.mode === 'sample') {
@@ -96,7 +96,7 @@ function StatusBar({ d, tick, now, compact, sel, stub }: { d: PredictData; tick:
         Sample data
       </span>
     );
-  } else if (d.mode === 'soon') {
+  } else if (soon) {
     badge = <span className="inline-flex items-center gap-2 px-2 py-1 border border-dashed border-ink/50 text-ink">Model coming soon</span>;
   } else if (d.mode === 'connecting') {
     badge = <span className="inline-flex items-center gap-2 px-2 py-1 border border-ink/30 text-muted">Connecting</span>;
@@ -134,8 +134,8 @@ function StatusBar({ d, tick, now, compact, sel, stub }: { d: PredictData; tick:
         </span>
       )}
       <span className={compact ? 'hidden lg:inline' : 'hidden sm:inline'}>{src}</span>
-      <span className={compact ? "hidden sm:inline" : ""}><ModelChip live={d.live} /></span>
-      {d.liveUpdatedAt != null && <span className={`tabular-nums ${compact ? 'hidden xl:inline' : 'hidden sm:inline'}`}>Model {fmtAgo(new Date(d.liveUpdatedAt).toISOString(), now)}</span>}
+      {!soon && <span className={compact ? "hidden sm:inline" : ""}><ModelChip live={d.live} /></span>}
+      {!soon && d.liveUpdatedAt != null && <span className={`tabular-nums ${compact ? 'hidden xl:inline' : 'hidden sm:inline'}`}>Model {fmtAgo(new Date(d.liveUpdatedAt).toISOString(), now)}</span>}
       <span className="ml-auto tabular-nums hidden sm:inline">
         {new Date(now).toLocaleTimeString('en-US', { hour12: false, timeZoneName: 'short' })}
       </span>
@@ -2029,7 +2029,7 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
       <div className="max-w-screen-xl mx-auto px-3 sm:px-6 lg:px-12">
         {/* The terminal always renders on the dark tokens, whatever the site theme. */}
         <div className="dark bg-paper text-ink border border-ink/20 dossier-shadow-deep">
-          <StatusBar d={d} tick={tick} now={now} compact={heroOut} sel={sel} stub={stub} />
+          <StatusBar d={d} tick={tick} now={now} compact={heroOut} sel={sel} stub={stub} soon={soon} />
           <LiquidityNote coin={coin} />
           {sample && (
             <div className="px-3 sm:px-4 py-2 border-b border-dashed border-ink/30 text-[12px] text-muted bg-ink/[0.03]" role="note">

@@ -76,6 +76,11 @@ describe('API 404: model coming soon', () => {
     expect(liveFailureMode({ everLive: false, status: null })).toBe('sample');
     expect(liveFailureMode({ everLive: true, status: 404 })).toBe('stale');
   });
+  it('coming soon survives a later transient error instead of flipping to sample data', () => {
+    expect(liveFailureMode({ everLive: false, soon: true, status: 503 })).toBe('soon');
+    expect(liveFailureMode({ everLive: false, soon: true, status: null })).toBe('soon');
+    expect(liveFailureMode({ everLive: true, soon: true, status: 503 })).toBe('stale');
+  });
 });
 
 describe('per-coin sample data', () => {
@@ -101,6 +106,9 @@ describe('index rows', () => {
     expect(coinRowStatus({ live: live({ model_status: 'none', predictions: [] }), notFound: false, failed: false })).toBe('soon');
     expect(coinRowStatus({ live: live({ model_status: 'warming_up', predictions: [] }), notFound: false, failed: false })).toBe('warming');
     expect(coinRowStatus({ live: live({}), notFound: false, failed: false })).toBe('live');
+    // A failed poll after a good one keeps the last reading, but never as Live.
+    expect(coinRowStatus({ live: live({}), notFound: false, failed: true })).toBe('stale');
+    expect(coinRowStatus({ live: live({ model_status: 'none', predictions: [] }), notFound: false, failed: true })).toBe('soon');
     const stub = buildFixtures(Date.UTC(2026, 11, 19), { stub: true }).live;
     expect(coinRowStatus({ live: stub, notFound: false, failed: false })).toBe('placeholder');
     const fb = buildFixtures(Date.UTC(2026, 11, 19), { fallback: true }).live;

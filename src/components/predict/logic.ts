@@ -1139,7 +1139,7 @@ export function warmingRule(t: Pick<TrackStats, 'minMatured' | 'minIndependent'>
 
 // ── /predict index ───────────────────────────────────────────────────────────
 /** One coin's row on the index, from that coin's /live (and the 404 when it has no routes). */
-export type CoinRowStatus = 'loading' | 'live' | 'backup' | 'placeholder' | 'warming' | 'soon' | 'unavailable';
+export type CoinRowStatus = 'loading' | 'live' | 'backup' | 'placeholder' | 'warming' | 'soon' | 'stale' | 'unavailable';
 
 export const COIN_STATUS_LABEL: Record<CoinRowStatus, string> = {
   loading: 'Loading',
@@ -1148,6 +1148,7 @@ export const COIN_STATUS_LABEL: Record<CoinRowStatus, string> = {
   placeholder: 'Placeholder',
   warming: 'Warming up',
   soon: 'Coming soon',
+  stale: 'Delayed',
   unavailable: 'Unavailable',
 };
 
@@ -1156,6 +1157,8 @@ export function coinRowStatus(s: { live: LiveSnapshot | null; notFound: boolean;
   if (!s.live) return s.failed ? 'unavailable' : 'loading';
   const ms = s.live.model_status ?? '';
   if (ms === 'none') return 'soon';
+  // The latest poll failed: the row still shows its last reading, but never as Live.
+  if (s.failed) return 'stale';
   if (ms === 'warming_up' || ms === 'warming') return 'warming';
   const preds = Array.isArray(s.live.predictions) ? s.live.predictions : [];
   if (!preds.length) return 'warming';
@@ -1197,10 +1200,12 @@ export function heldOutHeadline(bt: Backtest | null | undefined): string | null 
   return `Beats both baselines at ${listOf(beats)}`;
 }
 
-/** What a failed /live poll means. Once the API has answered, keep the last reading (stale).
- *  Before that, a 404 means this coin has no predict routes yet ("Model coming soon",
- *  never sample data); any other failure falls back to labelled sample data. */
-export function liveFailureMode(s: { everLive: boolean; status: number | null }): 'stale' | 'soon' | 'sample' {
+/** What a failed /live poll means. Once the API has answered, keep the last reading (stale),
+ *  even on a later 404. Before that, a 404 means this coin has no predict routes yet ("Model
+ *  coming soon", never sample data), and a coin already coming soon stays so through a
+ *  transient error. Any other failure falls back to labelled sample data. */
+export function liveFailureMode(s: { everLive: boolean; soon?: boolean; status: number | null }): 'stale' | 'soon' | 'sample' {
   if (s.everLive) return 'stale';
-  return s.status === 404 ? 'soon' : 'sample';
+  if (s.soon || s.status === 404) return 'soon';
+  return 'sample';
 }

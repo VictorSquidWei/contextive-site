@@ -170,6 +170,8 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean;
   const [replayHist, setReplayHist] = useState<Partial<Record<Horizon, HistoryRow[]>>>({});
   const [replayFailed, setReplayFailed] = useState<ReplayData['failed']>({ scorecard: false, history: {} });
   const everLive = useRef(false);
+  // Set once a /live 404 has put this coin in "coming soon"; cleared by any successful /live.
+  const soonRef = useRef(false);
   const fail = (k: keyof typeof failed, v: boolean) => setFailed((f) => (f[k] === v ? f : { ...f, [k]: v }));
 
   // /live drives the mode. Keep trying even in fallback so the page goes live on its own.
@@ -178,6 +180,7 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean;
       const snap = await getJson<LiveSnapshot>('/live', signal);
       if (!snap || !snap.price || !Array.isArray(snap.predictions)) throw new Error('bad shape');
       everLive.current = true;
+      soonRef.current = false;
       setLive(snap);
       setLiveStale(false);
       setLiveUpdatedAt(Date.now());
@@ -185,10 +188,11 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean;
       setSampleReason(null);
     } catch (e) {
       if (signal.aborted) return;
-      const next = liveFailureMode({ everLive: everLive.current, status: e instanceof HttpError ? e.status : null });
+      const next = liveFailureMode({ everLive: everLive.current, soon: soonRef.current, status: e instanceof HttpError ? e.status : null });
       if (next === 'stale') setLiveStale(true);
       else if (next === 'soon') {
         // No predict routes for this coin yet: say so, never fill the page with sample data.
+        soonRef.current = true;
         setMode('soon');
         setSampleReason(null);
       } else {
