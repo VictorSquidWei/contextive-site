@@ -58,7 +58,7 @@ export interface Fixtures {
   scorecard: Scorecard;
 }
 
-export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stub?: boolean; fallback?: boolean; gbmError?: boolean; coin?: CoinConfig } = {}): Fixtures {
+export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stub?: boolean; fallback?: boolean; gbmError?: boolean; coin?: CoinConfig; horizons?: readonly Horizon[] } = {}): Fixtures {
   // Per coin only the price scale, symbol and version names change; the walk is the same.
   const coin = opts.coin ?? COINS.pepe;
   const BASE_PRICE = coin.samplePrice;
@@ -107,16 +107,19 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stu
   const last = bars[bars.length - 1].c;
   // Calls are made from the latest closed 30m bar (the forming bar is excluded).
   const lastClosed = bars[bars.length - 2].c;
-  const predictions: Prediction[] = HORIZONS.map((h, k) => {
+  // Calls and history for every horizon the coin lists (from /coins); the hour horizons come
+  // first in the same order as before, so their sample values don't change.
+  const hs: Horizon[] = [...HORIZONS, ...(opts.horizons ?? []).filter((h) => !HORIZONS.includes(h))];
+  const predictions: Prediction[] = hs.map((h, k) => {
     const hrs = horizonHours(h);
     const sd = VOL * Math.sqrt(hrs * 2);
-    const mu = flat ? 0 : [0.0018, 0.004, 0.0062, -0.0031, 0.0081][k];
+    const mu = flat ? 0 : [0.0018, 0.004, 0.0062, -0.0031, 0.0081][k] ?? (k % 2 ? -0.012 : 0.015);
     const pred = lastClosed * (1 + mu);
     return {
       horizon: h,
       made_at: iso(lastT),
       target_time: iso(lastT + hrs * 3600),
-      p_up: flat ? 0.5 : [0.54, 0.57, 0.6, 0.46, 0.58][k],
+      p_up: flat ? 0.5 : [0.54, 0.57, 0.6, 0.46, 0.58][k] ?? (k % 2 ? 0.45 : 0.56),
       pred_price: pred,
       band_lo: pred * Math.exp(-1.28 * sd),
       band_hi: pred * Math.exp(1.28 * sd),
@@ -128,7 +131,7 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stu
   });
 
   const history: Record<string, HistoryRow[]> = {};
-  for (const h of HORIZONS) {
+  for (const h of hs) {
     const hrs = horizonHours(h);
     const every = hrs <= 1 ? STEP : 3600; // 1h every 30m, longer horizons hourly
     const rows: HistoryRow[] = [];
@@ -139,7 +142,7 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stu
       const actual = tgt <= lastT ? closeAt(tgt) : null;
       const sd = VOL * Math.sqrt(hrs * 2);
       const realUp = actual != null ? actual > p0 : r() < 0.5;
-      const callUp = r() < SAMPLE_Q[h] ? realUp : !realUp;
+      const callUp = r() < (SAMPLE_Q[h] ?? 0.53) ? realUp : !realUp;
       const mag = sd * (0.25 + r() * 0.15);
       const pred = p0 * (1 + (callUp ? mag : -mag));
       rows.push({

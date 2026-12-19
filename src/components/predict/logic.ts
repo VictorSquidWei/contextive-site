@@ -3,7 +3,7 @@
 
 import { HORIZONS, type Backtest, type BacktestExtras, type BacktestHorizon, type BacktestSkill, type HistoryRow, type Horizon, type LiveSnapshot, type Prediction, type Scorecard, type ScorecardCalBin, type ScorecardHorizon, type ScorecardHorizonStatus, type TrackSource } from './types';
 import { fmtCountdown, fmtDateTimeUtc, fmtNum, toSec } from './format';
-import { POLL_MS } from './config';
+import { LIVE_HISTORY_DAYS, POLL_MS } from './config';
 import type { CoinStatus } from './coins';
 import { horizonHours } from './horizons';
 
@@ -95,6 +95,13 @@ export function bestHorizon(rows: BacktestHorizon[] | undefined, extras?: Backte
   });
   if (!beats.length) return null;
   return [...beats].sort((a, b) => (b.model_auc ?? 0) - (a.model_auc ?? 0))[0].horizon;
+}
+
+/** Days of /history to ask for: LIVE_HISTORY_DAYS of calls, plus the horizon itself past a
+ *  day, so a 7d or 10d call made a week ago is still in the window once it matures. */
+export function liveHistoryDays(h: string, base: number = LIVE_HISTORY_DAYS): number {
+  const hrs = horizonHours(h);
+  return Number.isFinite(hrs) && hrs > 24 ? base + Math.ceil(hrs / 24) : base;
 }
 
 /** The test windows with at least one row for these horizons (days have their own read-once

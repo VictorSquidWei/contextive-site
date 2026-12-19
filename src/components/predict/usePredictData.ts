@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { LIVE_HISTORY_DAYS, POLL_MS, PREDICT_API_BASE, PREDICT_API_KEY, REPLAY_DAYS } from './config';
 import { COINS, coinApiPath, parseCoinsApi, type CoinId, type CoinsMeta } from './coins';
 import { buildFixtures } from './fixtures';
-import { acceptHistoryRows, acceptScorecard, liveFailureMode, mergeHistory } from './logic';
+import { acceptHistoryRows, acceptScorecard, liveFailureMode, liveHistoryDays, mergeHistory } from './logic';
 import {
   HORIZONS,
   type Horizon,
@@ -184,10 +184,11 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean;
   // The coin's horizons (from GET /v1/predict/coins once it answers); history is fetched for each.
   const horizons = opts.horizons ?? coinCfg.horizons;
   const hKey = horizons.join(',');
+  const fixtureHs = useMemo(() => (hKey ? (hKey.split(',') as Horizon[]) : []), [hKey]);
   // Every request below goes to this coin's routes only. The page is keyed by coin, so a
   // coin switch remounts this hook and no cached row can carry over to another coin.
   const getJson = <T,>(path: string, signal?: AbortSignal) => fetchPredict<T>(coin, path, signal);
-  const fixtures = useMemo(() => (forcedSample ? buildFixtures(Date.now(), { xPaused, stub, fallback, gbmError, coin: coinCfg }) : null), [forcedSample, xPaused, stub, fallback, gbmError, coinCfg]);
+  const fixtures = useMemo(() => (forcedSample ? buildFixtures(Date.now(), { xPaused, stub, fallback, gbmError, coin: coinCfg, horizons: fixtureHs }) : null), [forcedSample, xPaused, stub, fallback, gbmError, coinCfg, hKey]);
   const [mode, setMode] = useState<DataMode>(forcedSample ? 'sample' : 'connecting');
   const [sampleReason, setSampleReason] = useState<SampleReason>(forcedSample ? 'forced' : null);
   const [sample, setSample] = useState(fixtures);
@@ -236,7 +237,7 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean;
         setMode('soon');
         setSampleReason(null);
       } else {
-        setSample((s) => s ?? buildFixtures(Date.now(), { xPaused, stub, fallback, gbmError, coin: coinCfg }));
+        setSample((s) => s ?? buildFixtures(Date.now(), { xPaused, stub, fallback, gbmError, coin: coinCfg, horizons: fixtureHs }));
         setMode('sample');
         setSampleReason('api-unavailable');
       }
@@ -272,7 +273,7 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean;
   });
   usePoll(isLive, POLL_MS.slow, async (signal) => {
     const hs = hKey ? (hKey.split(',') as Horizon[]) : [];
-    const res = await Promise.allSettled(hs.map((h) => getJson(`/history?source=live&horizon=${h}&days=${LIVE_HISTORY_DAYS}`, signal)));
+    const res = await Promise.allSettled(hs.map((h) => getJson(`/history?source=live&horizon=${h}&days=${liveHistoryDays(h)}`, signal)));
     if (signal.aborted) return;
     const fresh: Partial<Record<string, HistoryRow[]>> = {};
     const bad: Partial<Record<Horizon, boolean>> = {};
@@ -381,7 +382,7 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean;
 
 function sampleReplay(sample: NonNullable<ReturnType<typeof buildFixtures>>): ReplayData {
   const history: Partial<Record<Horizon, HistoryRow[]>> = {};
-  for (const h of HORIZONS) {
+  for (const h of Object.keys(sample.history ?? {}) as Horizon[]) {
     const rows = sample.history?.[h];
     if (rows) history[h] = rows.map((r) => ({ ...r, source: 'replay' as const }));
   }

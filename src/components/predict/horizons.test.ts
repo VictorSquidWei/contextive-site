@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { caveatFor, daysFootnote, defaultHorizon, groupHorizons, horizonGroup, horizonHours, horizonLabel, horizonSpanText, isBaseRateModel, isHorizon, sortHorizons } from './horizons';
 import { parseCoinsApi, resolveCoin, COINS } from './coins';
-import { bestHorizon, emptyTrackText, extrasFor, windowsForHorizons, holmNote, HOLM_NOTE, qualityVerdict } from './logic';
+import { bestHorizon, emptyTrackText, liveHistoryDays, extrasFor, windowsForHorizons, holmNote, HOLM_NOTE, qualityVerdict } from './logic';
 import doge from './__fixtures__/backtest-doge.json';
 import solLong from './__fixtures__/backtest-sol-long.json';
 import pepeBt from './__fixtures__/backtest.prod.json';
 import { fmtLeft } from './format';
+import { buildFixtures } from './fixtures';
 import { HORIZONS, type Backtest, type HistoryRow } from './types';
 
 const LONG = ['1h', '3h', '6h', '12h', '24h', '2d', '3d', '7d', '10d'];
@@ -177,5 +178,26 @@ describe('held-out window per group (prod SOL backtest, Dec 19 2026)', () => {
     const p = pepeBt as unknown as Backtest;
     expect(windowsForHorizons(p, HORIZONS)).toEqual(p.windows ?? []);
     expect(windowsForHorizons(null, HORIZONS)).toEqual([]);
+  });
+});
+
+describe('long-horizon history and sample data', () => {
+  it('asks for enough history that a days call made a week ago is still in the window', () => {
+    for (const h of HORIZONS) expect(liveHistoryDays(h)).toBe(7);
+    expect(liveHistoryDays('30m')).toBe(7);
+    expect(liveHistoryDays('2d')).toBe(9);
+    expect(liveHistoryDays('10d')).toBe(17);
+    expect(liveHistoryDays('nope')).toBe(7);
+  });
+
+  it('sample mode builds calls and history for every listed horizon, PEPE unchanged', () => {
+    const t = Date.parse('2026-12-14T12:00:00Z');
+    const base = buildFixtures(t);
+    const withLong = buildFixtures(t, { horizons: LONG as never });
+    expect(Object.keys(withLong.history).sort()).toEqual([...LONG].sort());
+    expect(withLong.live.predictions.map((p) => p.horizon)).toEqual(LONG);
+    for (const h of LONG) expect(withLong.history[h as '1h']?.length ?? 0).toBeGreaterThan(0);
+    // The hour horizons come first, so their sample values match the PEPE-only build.
+    expect(withLong.live.predictions.slice(0, 5)).toEqual(base.live.predictions);
   });
 });
