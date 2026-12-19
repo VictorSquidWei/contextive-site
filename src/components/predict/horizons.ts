@@ -95,23 +95,11 @@ export function caveatFor(
 ): string | null {
   // /coins horizon_meta is the only source once it covers this horizon (null there = none).
   const m = metaOf(meta, h);
-  if (m) return m.caveat ?? familyBadgeCaveat(m, meta);
+  if (m) return m.caveat;
   const clean = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
   const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' ? (v as Record<string, unknown>) : null);
   const ex = obj(extras);
   return clean(p?.caveat) ?? clean(row?.caveat) ?? clean(obj(ex?.[h])?.caveat) ?? clean(obj(ex?.caveat_by_h)?.[h]);
-}
-
-/** A badged Family S horizon whose own caveat is missing borrows the one caveat its family's
- *  other badged horizons share in horizon_meta (an S badge always carries it). Several
- *  different caveats, or none, leave it null: nothing is made up. Other families: null. */
-function familyBadgeCaveat(m: HorizonMeta, meta: HorizonMetaMap | null | undefined): string | null {
-  if (m.family !== 'short' || m.badge !== true || !meta) return null;
-  const seen = new Set<string>();
-  for (const x of Object.values(meta)) {
-    if (x && x.family === m.family && x.badge === true && typeof x.caveat === 'string' && x.caveat.trim()) seen.add(x.caveat.trim());
-  }
-  return seen.size === 1 ? [...seen][0] : null;
 }
 
 /** Holm footnote for the days group, with the corrected count. */
