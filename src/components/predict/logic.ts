@@ -1,10 +1,11 @@
 // Pure helpers for /predict, kept free of React and the chart library so they can be
 // unit-tested (see logic.test.ts).
 
-import { HORIZONS, HORIZON_HOURS, type Backtest, type BacktestExtras, type BacktestHorizon, type BacktestSkill, type HistoryRow, type Horizon, type LiveSnapshot, type Prediction, type Scorecard, type ScorecardCalBin, type ScorecardHorizon, type ScorecardHorizonStatus, type TrackSource } from './types';
-import { fmtCountdown, fmtNum, toSec } from './format';
-import { POLL_MS } from './config';
+import { HORIZONS, type Backtest, type BacktestExtras, type BacktestHorizon, type BacktestSkill, type HistoryRow, type Horizon, type LiveSnapshot, type Prediction, type Scorecard, type ScorecardCalBin, type ScorecardHorizon, type ScorecardHorizonStatus, type TrackSource } from './types';
+import { fmtCountdown, fmtDateTimeUtc, fmtNum, toSec } from './format';
+import { LIVE_HISTORY_DAYS, POLL_MS } from './config';
 import type { CoinStatus } from './coins';
+import { horizonHours } from './horizons';
 
 export const STEP = 1800; // 30m grid, seconds
 
@@ -46,10 +47,10 @@ export function buildForwardPath(
   anchorT: number,
   anchorP: number | null | undefined
 ): { points: ForwardPoint[]; band: ForwardBand[]; preds: Prediction[] } {
-  const maxH = HORIZON_HOURS[horizon];
+  const maxH = horizonHours(horizon);
   const preds = predictions
-    .filter((p) => HORIZON_HOURS[p.horizon] <= maxH)
-    .sort((x, y) => HORIZON_HOURS[x.horizon] - HORIZON_HOURS[y.horizon]);
+    .filter((p) => horizonHours(p.horizon) <= maxH)
+    .sort((x, y) => horizonHours(x.horizon) - horizonHours(y.horizon));
   const points: ForwardPoint[] = [];
   const band: ForwardBand[] = [];
   const p0 = anchorP ?? preds[0]?.pred_price;
@@ -96,6 +97,22 @@ export function bestHorizon(rows: BacktestHorizon[] | undefined, extras?: Backte
   return [...beats].sort((a, b) => (b.model_auc ?? 0) - (a.model_auc ?? 0))[0].horizon;
 }
 
+/** Days of /history to ask for: LIVE_HISTORY_DAYS of calls, plus the horizon itself past a
+ *  day, so a 7d or 10d call made a week ago is still in the window once it matures. */
+export function liveHistoryDays(h: string, base: number = LIVE_HISTORY_DAYS): number {
+  const hrs = horizonHours(h);
+  return Number.isFinite(hrs) && hrs > 24 ? base + Math.ceil(hrs / 24) : base;
+}
+
+/** The test windows with at least one row for these horizons (days have their own read-once
+ *  window). When none match (older payloads without window ids), every window. */
+export function windowsForHorizons(bt: Backtest | null | undefined, hs: readonly Horizon[]): Backtest['windows'] {
+  const windows = bt?.windows ?? [];
+  const rows = bt?.horizons ?? [];
+  const hit = windows.filter((w) => rows.some((r) => r.window === w.id && hs.includes(r.horizon)));
+  return hit.length ? hit : windows;
+}
+
 /** backtest.json's extras describe the GBM window; rows of any other window get none. */
 export function extrasFor(r: BacktestHorizon, extras?: Backtest['extras'], windows?: Backtest['windows']): BacktestExtras | null {
   const ex = extras?.[r.horizon];
@@ -123,13 +140,20 @@ export interface HeldOutRead {
   holm: boolean | null;
 }
 
+const PRICE_ONLY_SETS = new Set(['price', 'price_long']);
+/** 'price' and its variants ('price_long' for the days models) use price history only;
+ *  'price_attn' and the like add X data, so they still face the price-only baseline. */
+export function isPriceOnlyFeatureSet(fs: string | null | undefined): boolean {
+  return fs != null && PRICE_ONLY_SETS.has(fs);
+}
+
 /** How one held-out horizon compares with its two baselines, using backtest.json's intervals
  *  when it has them. Where the frozen feature set is price only, the "price-only baseline" is
  *  the model itself, so the bar it must clear is a coin flip (AUC 0.5, log-loss skill > 0). */
 export function heldOutRead(r: BacktestHorizon, ex?: BacktestExtras | null): HeldOutRead {
   const fin = (v: number | null | undefined): v is number => v != null && Number.isFinite(v);
   const modelIsPriceOnly =
-    ex?.feature_set != null ? ex.feature_set === 'price' : fin(r.model_auc) && r.model_auc === r.price_only_auc && r.model_acc === r.price_only_acc;
+    ex?.feature_set != null ? isPriceOnlyFeatureSet(ex.feature_set) : fin(r.model_auc) && r.model_auc === r.price_only_auc && r.model_acc === r.price_only_acc;
   const second = modelIsPriceOnly ? 'coin_flip' : 'price_only';
   const secondAuc = modelIsPriceOnly ? (fin(r.baseline_auc) ? r.baseline_auc : 0.5) : fin(r.price_only_auc) ? r.price_only_auc : null;
   const edges: HeldOutRead['edges'] = [];
@@ -323,12 +347,18 @@ export function emptyTrackText(
   rows: PendingRow[] | null | undefined,
   now: number,
   h: string,
-  failed: boolean
+  failed: boolean,
+  /** target time of the live call for this horizon: the first result when nothing is logged yet */
+  firstAt?: string | null
 ): string {
   if (!rows) return failed ? 'History unavailable · retrying' : 'Loading history';
   const { due, nextMs } = unscoredStatus(rows, now);
   if (due > 0) return `${due} ${h} call${due === 1 ? '' : 's'} due · waiting to be scored`;
-  if (nextMs != null) return `No ${h} call scored yet · first scores in ${fmtCountdown(nextMs)}`;
+  // Days-long horizons: a countdown in hours reads badly, so name the date instead.
+  const firstIn = (ms: number) => (ms > 24 * 3600_000 ? `first results on ${fmtDateTimeUtc(now + ms)}` : `first scores in ${fmtCountdown(ms)}`);
+  if (nextMs != null) return `No ${h} call scored yet · ${firstIn(nextMs)}`;
+  const t = firstAt ? Date.parse(firstAt) : NaN;
+  if (!rows.length && Number.isFinite(t) && t > now) return `No ${h} call scored yet · ${firstIn(t - now)}`;
   if (rows.some((r) => isPlaceholderCall(r, null))) return `Only placeholder ${h} calls so far · they are never scored`;
   return `No ${h} calls logged yet`;
 }
@@ -559,10 +589,10 @@ export function forecastSuffix(drawn: { stub: boolean; backup: boolean }[]): str
 /** Horizons whose calls the forward path draws: each one present, up to `upTo`, in order
  *  (the same set buildForwardPath uses). */
 export function drawnHorizons(predictions: Prediction[], upTo: Horizon): Horizon[] {
-  const maxH = HORIZON_HOURS[upTo];
+  const maxH = horizonHours(upTo);
   return predictions
-    .filter((p) => HORIZON_HOURS[p.horizon] <= maxH)
-    .sort((x, y) => HORIZON_HOURS[x.horizon] - HORIZON_HOURS[y.horizon])
+    .filter((p) => horizonHours(p.horizon) <= maxH)
+    .sort((x, y) => horizonHours(x.horizon) - horizonHours(y.horizon))
     .map((p) => p.horizon);
 }
 
@@ -593,6 +623,8 @@ export function chanceOf(pUp: number | null | undefined): { pct: number; dir: 1 
 /** One sentence for the whole strip, from the calls that are real (placeholders excluded):
  *  "Leans up at every horizon", "Leans up at 4 of 5 horizons", "Mixed: up at 2, down at 2". */
 /** Pass every horizon, placeholder or missing ones too (pUp null), so "every" stays true. */
+export const FLAT_HEADLINE = 'No lean: every call is close to 50/50';
+
 export function forecastHeadline(calls: { pUp: number | null | undefined; stub: boolean }[]): string | null {
   const real = calls.filter((c) => !c.stub && c.pUp != null && Number.isFinite(c.pUp));
   if (!real.length) return null;
@@ -603,7 +635,7 @@ export function forecastHeadline(calls: { pUp: number | null | undefined; stub: 
   // missing horizons make it "all N with a call".
   const of = (k: number) =>
     k === n ? (n === 1 ? 'at the one horizon called' : n === calls.length ? 'at every horizon' : `at all ${n} horizons with a call`) : `at ${k} of ${n} horizons`;
-  if (!up && !down) return 'No lean: every call is close to 50/50';
+  if (!up && !down) return FLAT_HEADLINE;
   if (up > down && up * 2 > n) return `Leans up ${of(up)}`;
   if (down > up && down * 2 > n) return `Leans down ${of(down)}`;
   return `Mixed: up at ${up}, down at ${down}${n - up - down ? `, 50/50 at ${n - up - down}` : ''}`;
@@ -969,9 +1001,11 @@ export type QualityKind = 'few' | 'beats' | 'noise' | 'mixed' | 'none' | 'unknow
 /** One held-out horizon in plain words; also the Most-accurate gate. "Beats both" needs at
  *  least MIN_N_EFF independent test windows, an AUC above both baselines, and, where
  *  backtest.json publishes intervals, every interval on its edge above zero. */
-export const HOLM_NOTE = `not significant after correcting for ${HORIZONS.length} horizons`;
+/** `n`: how many horizons the correction covers (the test window's horizons; 5 for 1h–24h). */
+export const holmNote = (n: number = HORIZONS.length) => `not significant after correcting for ${n} horizon${n === 1 ? '' : 's'}`;
+export const HOLM_NOTE = holmNote();
 
-export function qualityVerdict(r: BacktestHorizon | null | undefined, ex?: BacktestExtras | null): { kind: QualityKind; short: string; text: string; holmFail?: boolean } {
+export function qualityVerdict(r: BacktestHorizon | null | undefined, ex?: BacktestExtras | null, holmN: number = HORIZONS.length): { kind: QualityKind; short: string; text: string; holmFail?: boolean } {
   if (!r) return { kind: 'unknown', short: 'No result', text: 'No held-out result for this horizon.' };
   const n = typeof r.n_eff === 'number' && Number.isFinite(r.n_eff) ? r.n_eff : null;
   const ok = (v: number | null | undefined): v is number => v != null && Number.isFinite(v);
@@ -997,13 +1031,13 @@ export function qualityVerdict(r: BacktestHorizon | null | undefined, ex?: Backt
         kind: 'beats',
         short: 'Beats both*',
         holmFail: true,
-        text: `${po}Its log-loss edge over the naive baseline and a coin flip is above zero even at the low end of its 95% interval, but it is ${HOLM_NOTE} (Holm), so it is not marked most accurate.${tail}`,
+        text: `${po}Its log-loss edge over the naive baseline and a coin flip is above zero even at the low end of its 95% interval, but it is ${holmNote(holmN)} (Holm), so it is not marked most accurate.${tail}`,
       };
     if (h.ciGate)
       return {
         kind: 'beats',
         short: 'Beats both',
-        text: `${po}Its log-loss edge over the naive baseline and a coin flip is above zero even at the low end of its 95% interval${h.holm === true ? `, and it stays significant after correcting for ${HORIZONS.length} horizons` : ''}.${tail}`,
+        text: `${po}Its log-loss edge over the naive baseline and a coin flip is above zero even at the low end of its 95% interval${h.holm === true ? `, and it stays significant after correcting for ${holmN} horizon${holmN === 1 ? '' : 's'}` : ''}.${tail}`,
       };
     return {
       kind: 'beats',
@@ -1077,6 +1111,7 @@ const FEATURE_WORDS: Record<string, string> = {
   price: 'price history only',
   price_attn: 'price history and X mention volume',
   price_attn_sent: 'price history, X mention volume and X post sentiment',
+  price_long: 'longer-range price history',
 };
 
 /** What the model reads, per horizon, from backtest.json's frozen feature sets, e.g. "The model uses
@@ -1263,4 +1298,18 @@ export function liveFailureMode(s: { everLive: boolean; soon?: boolean; status: 
   if (s.everLive) return 'stale';
   if (s.soon || s.status === 404) return 'soon';
   return 'sample';
+}
+
+/** True when the open group has model calls (not placeholder, not base rate) but none of them
+ *  is the "most accurate" horizon, so the strip's lean gets "· no proven edge yet". Never
+ *  before the backtest has loaded (a badge may still come), and never on the flat headline,
+ *  which claims no lean to qualify. */
+export function leanUnproven(
+  calls: readonly { horizon: string; called: boolean; baseRate: boolean }[],
+  best: string | null | undefined,
+  opts: { backtestLoaded?: boolean; headline?: string | null } = {},
+): boolean {
+  if (opts.backtestLoaded === false || opts.headline === FLAT_HEADLINE) return false;
+  const model = calls.filter((c) => c.called && !c.baseRate);
+  return model.length > 0 && !model.some((c) => c.horizon === best);
 }

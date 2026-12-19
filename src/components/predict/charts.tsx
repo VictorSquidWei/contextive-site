@@ -248,8 +248,11 @@ export function MainChart({
   reducedMotion,
   range = 'auto',
   allPaths = false,
+  pathsTo = '24h',
   onHover,
 }: {
+  /** where "all horizons" ends: the active group's longest horizon */
+  pathsTo?: Horizon;
   bars: Bar[];
   history: HistoryRow[] | null;
   predictions: Prediction[];
@@ -467,7 +470,7 @@ export function MainChart({
     a.pastBand.setData(bandPoints(hist));
 
     // Forward path: from the last bar through each horizon up to the selected one.
-    const { points, band, preds } = buildForwardPath(predictions, allPaths ? '24h' : horizon, anchorT, lastBar.current?.value);
+    const { points, band, preds } = buildForwardPath(predictions, allPaths ? pathsTo : horizon, anchorT, lastBar.current?.value);
     a.fwd.setData(points.map((p) => (p.value == null ? { time: p.time as UTCTimestamp } : { time: p.time as UTCTimestamp, value: p.value })) as (LineData<Time> | WhitespaceData<Time>)[]);
     a.fwdBand.setData(band);
     markSrc.current = { preds, anchorT, horizon };
@@ -475,7 +478,7 @@ export function MainChart({
     applyLive(); // setData dropped the live tick drawn over the polled bars; restore it
     refreshHover();
     vp.sync(); // range shifts caused by new data are ours, not the user's
-    const f = nextFit(fit.current, `${gen}|${horizon}|${range}|${allPaths}`, line.length > 0);
+    const f = nextFit(fit.current, `${gen}|${horizon}|${range}|${allPaths}|${pathsTo}`, line.length > 0);
     fit.current = f.state;
     fitSrc.current = { t0, anchorT, endT: band.length ? band[band.length - 1].time + STEP * 2 : anchorT + STEP * 2 };
     if (f.fit) applyFit();

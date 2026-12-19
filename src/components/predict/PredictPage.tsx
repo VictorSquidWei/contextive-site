@@ -7,7 +7,7 @@
 //     page says "Sample data" in the status bar, a banner, and on each panel;
 //   * posts show a paraphrase and a "view on X" link only; never a username.
 
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type Ref, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Delta, LABEL, PANEL, PanelHead, Px, SampleTag } from './atoms';
@@ -16,8 +16,9 @@ import { LIVE_HISTORY_DAYS, mockFallback, mockForced, mockGbmError, mockStub, mo
 import { useCoinsMeta, usePredictData, type PredictData, type ReplayData } from './usePredictData';
 import { useLivePrice, useNow, usePrefersReducedMotion, type LiveTick } from './useLivePrice';
 import { MainChart, TrackRecordChart } from './charts';
-import { featureSentence, edgeText, extrasFor, heldOutRead, calledDir, rollingScale, type TrackStats, topBaseline, beatsText, calibrationVerdict, inBandOf, MIN_CAL_N, trackStats, type CalBin, bestHorizon, callLean, callSummary, chanceOf, forecastHeadline, stripScale, stripY, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout, qualityVerdict, typicalMissText, brierText, type QualityKind, qualityCallNote, HOLM_NOTE, xTracked, defaultTrackSource, recordSpan, REPLAY_LABEL, warmingCell, warmingLead, warmingRule } from './logic';
-import { fmtAgo, fmtClock, fmtCountdown, fmtDay, fmtNum, fmtPct, fmtPriceRange, fmtRate, fmtSpan, priceParts } from './format';
+import { featureSentence, edgeText, extrasFor, leanUnproven, liveHistoryDays, windowsForHorizons, heldOutRead, calledDir, rollingScale, type TrackStats, topBaseline, beatsText, calibrationVerdict, inBandOf, MIN_CAL_N, trackStats, type CalBin, bestHorizon, callLean, callSummary, chanceOf, forecastHeadline, stripScale, stripY, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout, qualityVerdict, typicalMissText, brierText, type QualityKind, qualityCallNote, holmNote, xTracked, defaultTrackSource, recordSpan, REPLAY_LABEL, warmingCell, warmingLead, warmingRule } from './logic';
+import { caveatFor, daysFootnote, defaultHorizon, groupHorizons, horizonGroup, horizonHours, horizonLabel, horizonSpanText, isBaseRateModel, type HorizonGroup, type HorizonGroupView } from './horizons';
+import { fmtAgo, fmtClock, fmtCountdown, fmtDay, fmtLeft, fmtNum, fmtPct, fmtPriceRange, fmtRate, fmtSpan, priceParts } from './format';
 import {
   HORIZONS,
   type Backtest,
@@ -36,6 +37,51 @@ import {
 /** The coin this page is for. Everything coin-specific reads it; the page is keyed by coin. */
 const CoinCtx = createContext<CoinConfig>(COINS.pepe);
 const useCoin = () => useContext(CoinCtx);
+
+/** The coin's horizon groups (Minutes · Hours · Days, from GET /coins) and the active one.
+ *  Without a provider: the five hour horizons in one group, as before groups existed. */
+interface HorizonNav {
+  groups: HorizonGroupView[];
+  /** the group of the selected horizon */
+  group: HorizonGroupView;
+  selectGroup: (g: HorizonGroup) => void;
+}
+const ONE_GROUP: HorizonGroupView = { group: 'hours', label: 'Hours', horizons: HORIZONS };
+const HorizonNavCtx = createContext<HorizonNav>({ groups: [ONE_GROUP], group: ONE_GROUP, selectGroup: () => {} });
+const useHorizonNav = () => useContext(HorizonNavCtx);
+/** Whether the live call at a horizon is the climatology base rate (for chart readouts). */
+const BaseRateCtx = createContext<(h: Horizon) => boolean>(() => false);
+/** Full labels ("2 days") only where a coin has more than one group; single-group pages keep keys. */
+const useFullLabels = () => useHorizonNav().groups.length > 1;
+
+/** Minutes · Hours · Days. Renders nothing for a coin with one group, so those pages are unchanged. */
+function GroupTabs({ className = '' }: { className?: string }) {
+  const nav = useHorizonNav();
+  if (nav.groups.length < 2) return null;
+  const span = (g: HorizonGroupView) => (g.horizons.length > 1 ? `${g.horizons[0]}–${g.horizons[g.horizons.length - 1]}` : g.horizons[0]);
+  return (
+    <div role="group" aria-label="Horizon range" className={`inline-flex border border-ink/25 ${className}`}>
+      {nav.groups.map((g, i) => {
+        const on = g.group === nav.group.group;
+        return (
+          <button
+            key={g.group}
+            type="button"
+            aria-pressed={on}
+            onClick={() => nav.selectGroup(g.group)}
+            title={`${g.label}: ${g.horizons.map(horizonLabel).join(', ')}`}
+            className={`inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[30px] px-2 sm:px-2.5 transition-colors ${i ? 'border-l border-ink/25' : ''} ${
+              on ? 'bg-ink/[0.12] text-ink shadow-[inset_0_-2px_0_rgb(var(--color-ink))]' : 'text-muted hover:text-ink'
+            }`}
+          >
+            <span className="small-caps text-[10px] tracking-[0.16em] leading-none">{g.label}</span>
+            <span className="hidden sm:inline font-mono text-[10px] leading-none tabular-nums opacity-70">{span(g)}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 function Pending({ children = 'Pending' }: { children?: ReactNode }) {
   return <div className="small-caps text-[10px] tracking-[0.2em] text-muted border border-dashed border-ink/25 px-3 py-6 text-center">{children}</div>;
@@ -130,7 +176,7 @@ function StatusBar({ d, tick, now, compact, sel, stub, noModel }: { d: PredictDa
           <span className="hidden sm:inline text-[11px]"><Delta v={d.live?.price.change_1h} /></span>
           {sel && (
             <span className={`hidden md:inline text-[11px] ${stub ? 'text-muted' : ''}`}>
-              {sel.horizon} → <Px value={sel.pred_price} /> {stub ? '· placeholder' : `${selBackup ? '· backup ' : ''}· P(up) ${fmtRate(sel.p_up, 0)}`}
+              {sel.horizon} → <Px value={sel.pred_price} /> {stub ? '· placeholder' : `${isBaseRateModel(sel.model) ? '· base rate ' : selBackup ? '· backup ' : ''}· P(up) ${fmtRate(sel.p_up, 0)}`}
             </span>
           )}
         </span>
@@ -395,18 +441,27 @@ interface StripCall {
   mid: number | null;
   lo: number | null;
   hi: number | null;
+  /** served by the climatology fallback: the base rate, no edge, never badged */
+  baseRate: boolean;
+  caveat: string | null;
 }
 
 function StripColumn({ c, max, best, selected, onSelect, now }: { c: StripCall; max: number; best: boolean; selected: boolean; onSelect: () => void; now: number }) {
+  const full = useFullLabels();
   const ch = c.stub ? null : chanceOf(c.p?.p_up);
-  const tone = !ch || ch.dir === 0 ? 'text-ink' : ch.dir > 0 ? 'pd-up' : 'pd-down';
-  const fill = c.stub || !ch || ch.dir === 0 ? 'bg-ink/15 border-ink/40' : ch.dir > 0 ? 'pd-pill-up' : 'pd-pill-down';
+  // A base-rate call is muted: no up/down colour, since it carries no edge.
+  const base = c.baseRate && !c.stub;
+  const tone = base || !ch || ch.dir === 0 ? (base ? 'text-muted' : 'text-ink') : ch.dir > 0 ? 'pd-up' : 'pd-down';
+  const fill = c.stub || base || !ch || ch.dir === 0 ? 'bg-ink/15 border-ink/40' : ch.dir > 0 ? 'pd-pill-up' : 'pd-pill-down';
   const left = c.p ? Date.parse(c.p.target_time) - now : NaN;
+  const name = full ? horizonLabel(c.h) : c.h;
   const label = c.stub
-    ? `${c.h}: placeholder value, not a forecast`
-    : ch
-      ? `${c.h}: ${ch.dir === 0 ? '50/50, no lean' : `${ch.pct}% chance ${ch.dir > 0 ? 'up' : 'down'}`}, call ${fmtPct(c.mid)} vs now${c.backup ? ', backup model' : ''}`
-      : `${c.h}: no call yet`;
+    ? `${name}: placeholder value, not a forecast`
+    : base
+      ? `${name}: no edge, base rate ${ch ? `${ch.pct}% ${ch.dir > 0 ? 'up' : ch.dir < 0 ? 'down' : ''}`.trim() : ''}`
+      : ch
+        ? `${name}: ${ch.dir === 0 ? '50/50, no lean' : `${ch.pct}% chance ${ch.dir > 0 ? 'up' : 'down'}`}, call ${fmtPct(c.mid)} vs now${c.backup ? ', backup model' : ''}${best && c.caveat ? `, most accurate (${c.caveat})` : ''}`
+        : `${name}: no call yet`;
   return (
     <button
       type="button"
@@ -419,20 +474,37 @@ function StripColumn({ c, max, best, selected, onSelect, now }: { c: StripCall; 
     >
       <div className={`${STRIP_HEAD} px-2 sm:px-3 pt-2.5 flex flex-col`}>
         <div className="flex items-center justify-between gap-1 min-h-[18px]">
-          <span className="font-display font-bold text-[16px] sm:text-[18px] leading-none text-ink">{c.h}</span>
+          <span className="font-display font-bold text-[16px] sm:text-[18px] leading-none text-ink whitespace-nowrap">
+            {full ? (
+              <>
+                <span className="sm:hidden">{c.h}</span>
+                <span className="hidden sm:inline">{name}</span>
+              </>
+            ) : (
+              c.h
+            )}
+          </span>
           <span className="hidden sm:inline-flex">
-            {c.stub ? <StubTag /> : c.backup ? <BackupTag title={c.backup} /> : best ? <BestTag /> : null}
+            {c.stub ? <StubTag /> : base ? null : c.backup ? <BackupTag title={c.backup} /> : best ? <BestTag caveat={c.caveat} /> : null}
           </span>
         </div>
         <div className={`mt-2 font-mono font-bold tabular-nums leading-none text-[18px] sm:text-[24px] ${c.stub ? 'text-ink/50' : tone}`}>
           {ch ? (ch.dir === 0 ? '50/50' : `${ch.pct}%`) : '—'}
-          {ch && ch.dir !== 0 && <span className="block sm:inline mt-1 sm:mt-0 sm:ml-1 font-sans font-medium text-[11px] sm:text-[13px]">{ch.dir > 0 ? 'up' : 'down'}</span>}
+          {/* Phones: a base-rate column has room for "base rate" only, so its direction is left to the detail line. */}
+          {ch && ch.dir !== 0 && <span className={`${base ? 'hidden' : 'block'} sm:inline mt-1 sm:mt-0 sm:ml-1 font-sans font-medium text-[11px] sm:text-[13px]`}>{ch.dir > 0 ? 'up' : 'down'}</span>}
         </div>
         <div className="mt-1.5 font-mono text-[10px] sm:text-[11px] leading-tight truncate">
           {c.stub ? (
             <span className="text-muted sm:hidden">Placeholder</span>
           ) : null}
-          <span className={c.stub || ch ? 'hidden sm:inline' : ''}><LeanText pUp={c.p?.p_up} stub={c.stub} short /></span>
+          {base ? (
+            <span className="text-muted" title="The model showed no edge here on its test, so this is the historical base rate, not a forecast edge">
+              <span className="sm:hidden">base rate</span>
+              <span className="hidden sm:inline">No edge · base rate</span>
+            </span>
+          ) : (
+            <span className={c.stub || ch ? 'hidden sm:inline' : ''}><LeanText pUp={c.p?.p_up} stub={c.stub} short /></span>
+          )}
         </div>
       </div>
       <div className={`${STRIP_TRACK} relative mx-2 sm:mx-3`} aria-hidden>
@@ -460,23 +532,31 @@ function StripColumn({ c, max, best, selected, onSelect, now }: { c: StripCall; 
         <div className={`text-[11px] sm:text-[12px] ${c.stub ? 'text-muted' : 'text-ink'}`}>{c.stub ? '—' : fmtPct(c.mid, c.mid != null && Math.abs(c.mid) >= 0.1 ? 0 : 2)}</div>
         {/* Phones: the header row is too narrow for tags, so backup / best sit here. */}
         {/* Plain mono (not small-caps, which grows on phones) so it fits a fifth of the screen. */}
-        {!c.stub && (c.backup || best) && (
+        {!c.stub && !base && (c.backup || best) && (
           <div className="sm:hidden mt-1 max-w-full">
-            <span className={`inline-block max-w-full font-mono text-[9px] leading-none px-1 py-0.5 ${c.backup ? 'border border-dotted border-ink/60 text-ink' : 'bg-ink text-paper'}`} title={c.backup ?? undefined}>
+            <span className={`inline-block max-w-full font-mono text-[9px] leading-none px-1 py-0.5 ${c.backup ? 'border border-dotted border-ink/60 text-ink' : 'bg-ink text-paper'}`} title={c.backup ?? c.caveat ?? undefined}>
               {c.backup ? 'backup' : 'best'}
             </span>
           </div>
         )}
         <div className="hidden sm:block mt-0.5 text-[11px] text-muted">{c.stub ? '' : <Px value={c.p?.pred_price} />}</div>
-        <div className="hidden sm:block mt-0.5 text-[10px] text-muted">{c.p ? (left > 0 ? `ends in ${fmtCountdown(left)}` : fmtCountdown(left)) : '—'}</div>
+        <div className="hidden sm:block mt-0.5 text-[10px] text-muted">{c.p ? (left > 0 ? `ends in ${fmtLeft(left)}` : fmtCountdown(left)) : '—'}</div>
       </div>
     </button>
   );
 }
 
-function BestTag() {
+function BaseRateTag() {
   return (
-    <span className="small-caps text-[9px] tracking-[0.12em] px-1 py-0.5 bg-ink text-paper whitespace-nowrap" title={`Most accurate on the held-out test: beats both baselines with at least ${MIN_N_EFF} independent test windows`}>
+    <span className="small-caps text-[9px] tracking-[0.12em] px-1 py-0.5 border border-ink/25 text-muted whitespace-nowrap" title="The model showed no edge here on its test, so the call is the historical base rate">
+      No edge · base rate
+    </span>
+  );
+}
+
+function BestTag({ caveat = null }: { caveat?: string | null }) {
+  return (
+    <span className="small-caps text-[9px] tracking-[0.12em] px-1 py-0.5 bg-ink text-paper whitespace-nowrap" title={`Most accurate on the held-out test: beats both baselines with at least ${MIN_N_EFF} independent test windows${caveat ? `. Caveat: ${caveat}` : ''}`}>
       <span className="xl:hidden">Best</span>
       <span className="hidden xl:inline">Most accurate</span>
     </span>
@@ -485,25 +565,37 @@ function BestTag() {
 
 function ForecastStrip({ d, horizon, setHorizon, price, best, now, sample }: { d: PredictData; horizon: Horizon; setHorizon: (h: Horizon) => void; price: number | null; best: Horizon | null; now: number; sample: boolean }) {
   const preds = d.live?.predictions ?? [];
-  const calls: StripCall[] = HORIZONS.map((h) => {
+  const nav = useHorizonNav();
+  const list = nav.group.horizons;
+  const calls: StripCall[] = list.map((h) => {
     const p = preds.find((x) => x.horizon === h);
     const rel = (v: number | null | undefined) => (p && price && v != null && Number.isFinite(v) ? v / price - 1 : null);
     const [lo, hi] = p ? [Math.min(p.band_lo, p.band_hi), Math.max(p.band_lo, p.band_hi)] : [null, null];
-    return { h, p, stub: isPlaceholderCall(p, d.live), backup: backupTitleFor(p, d.live), mid: rel(p?.pred_price), lo: rel(lo), hi: rel(hi) };
+    const btRow = d.backtest?.horizons?.find((r) => r.horizon === h) ?? null;
+    return { h, p, stub: isPlaceholderCall(p, d.live), backup: backupTitleFor(p, d.live), mid: rel(p?.pred_price), lo: rel(lo), hi: rel(hi), baseRate: !!p && isBaseRateModel(p.model), caveat: caveatFor(h, p, d.backtest?.extras, btRow) };
   });
   // Placeholders draw nothing, so they don't set the scale either.
   const max = stripScale(calls.filter((c) => !c.stub));
-  const headline = forecastHeadline(calls.map((c) => ({ pUp: c.p?.p_up, stub: c.stub })));
+  // Base-rate calls carry no edge, so they don't count as a lean.
+  // A base-rate column is not a call, so "every horizon" never counts it.
+  const headline = forecastHeadline(calls.map((c) => ({ pUp: c.p?.p_up, stub: c.stub || c.baseRate })));
   const allStub = d.live?.model_status === 'stub' || (calls.some((c) => c.p) && calls.every((c) => !c.p || c.stub));
-  const anyBackup = calls.some((c) => c.backup && !c.stub);
+  const anyBackup = calls.some((c) => c.backup && !c.stub && !c.baseRate);
   const hasReal = calls.some((c) => c.p && !c.stub);
   const allBackup = hasReal && calls.every((c) => !c.p || c.stub || c.backup);
+  const withCall = calls.filter((c) => c.p && !c.stub);
+  const allBase = withCall.length > 0 && withCall.every((c) => c.baseRate);
+  const anyBase = withCall.some((c) => c.baseRate);
+  // A lean with no "most accurate" horizon behind it reads stronger than the evidence: qualify it.
+  const unproven = !allStub && !allBase && !!headline && leanUnproven(calls.map((c) => ({ horizon: c.h, called: !!c.p && !c.stub, baseRate: c.baseRate })), best, { backtestLoaded: d.backtest != null, headline });
   const sel = calls.find((c) => c.h === horizon);
   const axis = (v: number) => fmtPct(v, Math.abs(max * 100 - Math.round(max * 100)) < 1e-9 ? 0 : 1);
+  const last = list[list.length - 1];
+  const nDaysTested = (d.backtest?.horizons ?? []).filter((r) => horizonGroup(r.horizon) === 'days' && list.includes(r.horizon)).length || list.length;
   return (
     <section className={`${PANEL} lg:col-span-12 min-w-0`} aria-labelledby="pd-horizons">
       <PanelHead
-        title="Forecast · next 24 hours"
+        title={`Forecast · next ${last ? horizonLabel(last) : '24 hours'}`}
         sample={sample}
         right={
           <span className="hidden md:inline-flex items-center gap-3 font-mono text-[10px] text-muted">
@@ -513,21 +605,34 @@ function ForecastStrip({ d, horizon, setHorizon, price, best, now, sample }: { d
           </span>
         }
       />
+      {nav.groups.length > 1 && (
+        <div className="px-3 sm:px-4 pt-3">
+          <GroupTabs />
+        </div>
+      )}
       <div className="px-3 sm:px-4 pt-3 pb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h2 id="pd-horizons" className="font-display font-bold text-[20px] sm:text-[24px] leading-tight text-ink text-balance">
-          {allStub ? 'No real forecast right now' : headline ?? (d.live ? 'No calls yet' : 'Loading calls')}
+          {allStub ? 'No real forecast right now' : allBase ? 'No edge at these horizons' : headline ?? (d.live ? 'No calls yet' : 'Loading calls')}
+          {unproven && <span className="font-sans font-normal text-[13px] sm:text-[14px] text-muted whitespace-nowrap"> · no proven edge yet</span>}
         </h2>
         <p className="text-[12px] text-muted">
           {allStub
             ? 'Every call below is a placeholder value while the model is unavailable.'
-            : allBackup
+            : allBase
+              ? 'The model did not beat simple baselines here on its test, so each column shows the historical base rate, not a forecast edge.'
+              : anyBase
+                ? `${withCall.filter((c) => c.baseRate).length === 1 ? 'The muted column shows' : 'Muted columns show'} the historical base rate, not a forecast edge. Choose a horizon to chart it.`
+                : allBackup
               ? 'Every call comes from the backup (price-only) model. Choose a horizon to chart it.'
               : anyBackup
               ? 'Some calls come from the backup (price-only) model. Choose a horizon to chart it.'
               : 'Change vs the live price. Choose a horizon to chart it.'}
         </p>
       </div>
-      <div className="grid grid-cols-5 sm:grid-cols-[52px_repeat(5,minmax(0,1fr))] border-t border-ink/10">
+      <div
+        className="grid grid-cols-[repeat(var(--pd-cols),minmax(0,1fr))] sm:grid-cols-[52px_repeat(var(--pd-cols),minmax(0,1fr))] border-t border-ink/10"
+        style={{ '--pd-cols': Math.max(1, calls.length) } as CSSProperties}
+      >
         <div className="hidden sm:block border-r border-ink/10" aria-hidden>
           <div className={STRIP_HEAD} />
           <div className={`${STRIP_TRACK} relative font-mono text-[10px] text-muted tabular-nums`}>
@@ -537,10 +642,13 @@ function ForecastStrip({ d, horizon, setHorizon, price, best, now, sample }: { d
           </div>
         </div>
         {calls.map((c) => (
-          <StripColumn key={c.h} c={c} max={max} best={best === c.h && !c.stub && !c.backup} selected={horizon === c.h} onSelect={() => setHorizon(c.h)} now={now} />
+          <StripColumn key={c.h} c={c} max={max} best={best === c.h && !c.stub && !c.backup && !c.baseRate} selected={horizon === c.h} onSelect={() => setHorizon(c.h)} now={now} />
         ))}
       </div>
-      <StripDetail c={sel} now={now} best={best === horizon} />
+      <StripDetail c={sel} now={now} best={best === horizon && !sel?.baseRate} />
+      {nav.group.group === 'days' && (
+        <p className="px-3 sm:px-4 py-2 border-t border-ink/10 text-[11px] text-muted leading-snug">{daysFootnote(nDaysTested)}</p>
+      )}
     </section>
   );
 }
@@ -549,22 +657,32 @@ function ForecastStrip({ d, horizon, setHorizon, price, best, now, sample }: { d
 function StripDetail({ c, now, best }: { c: StripCall | undefined; now: number; best: boolean }) {
   const p = c?.p;
   const ch = c && !c.stub ? chanceOf(p?.p_up) : null;
+  const full = useFullLabels();
+  const name = c ? (full ? horizonLabel(c.h) : c.h) : '';
+  const fmtWhen = (iso: string) => (c && horizonGroup(c.h) === 'days' ? `${fmtDay(iso)} ${fmtClock(iso)}` : fmtClock(iso));
   return (
     <div className="px-3 sm:px-4 py-3 border-t border-ink/10 text-[13px] leading-relaxed text-muted" aria-live="polite">
       {!c || !p ? (
-        <span>No {c?.h ?? ''} call yet.</span>
+        <span>No {name} call yet.</span>
       ) : (
         <>
-          <span className="font-display font-bold text-ink mr-2">{c.h} call</span>
+          <span className="font-display font-bold text-ink mr-2">{name} call</span>
           {c.stub && <span className="mr-2 align-middle"><StubTag /></span>}
-          {!c.stub && c.backup && <span className="mr-2 align-middle"><BackupTag title={c.backup} /></span>}
-          {!c.stub && !c.backup && best && <span className="mr-2 align-middle"><BestTag /></span>}
+          {!c.stub && c.baseRate && <span className="mr-2 align-middle"><BaseRateTag /></span>}
+          {!c.stub && !c.baseRate && c.backup && <span className="mr-2 align-middle"><BackupTag title={c.backup} /></span>}
+          {!c.stub && !c.baseRate && !c.backup && best && <span className="mr-2 align-middle"><BestTag caveat={c.caveat} /></span>}
           <span>
-            made {fmtClock(p.made_at)}, scored at {fmtClock(p.target_time)}
-            <span className="tabular-nums"> ({Date.parse(p.target_time) - now > 0 ? `in ${fmtCountdown(Date.parse(p.target_time) - now)}` : fmtCountdown(Date.parse(p.target_time) - now)})</span>.{' '}
+            made {fmtWhen(p.made_at)}, scored at {fmtWhen(p.target_time)}
+            <span className="tabular-nums"> ({Date.parse(p.target_time) - now > 0 ? `in ${fmtLeft(Date.parse(p.target_time) - now)}` : fmtCountdown(Date.parse(p.target_time) - now)})</span>.{' '}
           </span>
           {c.stub ? (
             <span>This is a placeholder value, not a forecast.</span>
+          ) : c.baseRate ? (
+            <span>
+              The model showed no edge at this horizon on its test, so this is the historical base rate
+              {ch ? <> (<span className="font-mono">{ch.dir === 0 ? '50/50' : `${ch.pct}% ${ch.dir > 0 ? 'up' : 'down'}`}</span>)</> : null}, not a forecast edge.
+              {p.band_lo != null && p.band_hi != null ? <> Typical range: <span className="font-mono text-ink">{fmtPriceRange(p.band_lo, p.band_hi)}</span>.</> : null}
+            </span>
           ) : (
             <span>
               {ch && ch.dir !== 0
@@ -574,6 +692,7 @@ function StripDetail({ c, now, best }: { c: StripCall | undefined; now: number; 
               <span className="font-mono text-ink">{fmtPriceRange(p.band_lo, p.band_hi)}</span>.
             </span>
           )}
+          {c.caveat && !c.stub && <span className="block mt-1 text-[12px] text-ink/80">Caveat: {c.caveat}.</span>}
         </>
       )}
     </div>
@@ -586,22 +705,41 @@ function rowsForWindow(bt: Backtest | null, win: string | null): BacktestHorizon
   return bt.horizons.filter((r) => !r.window || !win || r.window === win);
 }
 
-function HorizonToggle({ value, onChange, id }: { value: Horizon; onChange: (h: Horizon) => void; id: string }) {
-  return (
+/** `bare`: no wrapper, for a parent that already wraps its items (the chart head). */
+function HorizonToggle({ value, onChange, id, bare = false }: { value: Horizon; onChange: (h: Horizon) => void; id: string; bare?: boolean }) {
+  const nav = useHorizonNav();
+  const full = nav.groups.length > 1;
+  const buttons = (
     <div role="group" aria-label="Prediction horizon" id={id} className="flex border border-ink/25">
-      {HORIZONS.map((h) => (
+      {nav.group.horizons.map((h, i) => (
         <button
           key={h}
           type="button"
           aria-pressed={value === h}
+          aria-label={full ? horizonLabel(h) : undefined}
+          title={full ? horizonLabel(h) : undefined}
           onClick={() => onChange(h)}
           className={`font-mono text-[11px] min-w-[44px] sm:min-w-[40px] min-h-[44px] sm:min-h-[30px] px-2 tabular-nums transition-colors ${
             value === h ? 'bg-ink text-paper' : 'text-muted hover:text-ink'
-          } ${h !== '1h' ? 'border-l border-ink/25' : ''}`}
+          } ${i ? 'border-l border-ink/25' : ''}`}
         >
           {h}
         </button>
       ))}
+    </div>
+  );
+  if (!full) return buttons;
+  if (bare)
+    return (
+      <>
+        <GroupTabs />
+        {buttons}
+      </>
+    );
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      <GroupTabs />
+      {buttons}
     </div>
   );
 }
@@ -649,9 +787,10 @@ function ReadoutLine({ r, horizon, stub, backupOf, stubOf }: { r: Readout; horiz
   const seg = r.fwdHorizon ?? horizon;
   const fwdLabel = `Forecast${r.fwdHorizon ? ` → ${r.fwdHorizon}` : ''}`;
   const segStub = stubOf ? stubOf(seg) : stub;
+  const baseOf = useContext(BaseRateCtx);
   // Past calls carry their own history row's provenance (r.pastStub), not the live call's.
   const callStub = r.kind === 'forecast' ? segStub : !!r.pastStub;
-  const callLabel = r.kind === 'forecast' ? (segStub ? `${fwdLabel} (placeholder)` : backupOf?.(seg) ? `${fwdLabel} (backup)` : fwdLabel) : `${horizon} call${callStub ? ' (placeholder)' : ''}`;
+  const callLabel = r.kind === 'forecast' ? (segStub ? `${fwdLabel} (placeholder)` : baseOf(seg) ? `${fwdLabel} (base rate)` : backupOf?.(seg) ? `${fwdLabel} (backup)` : fwdLabel) : `${horizon} call${callStub ? ' (placeholder)' : ''}`;
   return (
     <span className="flex flex-wrap items-baseline gap-x-3 gap-y-0 leading-4 tabular-nums">
       <span className="text-ink">{fmtWhen(r.time)}</span>
@@ -743,7 +882,9 @@ function ChartOverlay({
   const selBackup = backupTitleFor(sel, d.live);
   // The legend labels the forward path from every call it draws (all horizons, or up to
   // the selected one); its backup tooltip is the first drawn backup call's.
-  const drawn = drawnHorizons(predictions, allPaths ? '24h' : horizon);
+  const nav = useHorizonNav();
+  const pathsTo = nav.group.horizons[nav.group.horizons.length - 1] ?? '24h';
+  const drawn = drawnHorizons(predictions, allPaths ? pathsTo : horizon);
   const drawnBackup = drawn.map((h) => backupTitleFor(predictions.find((p) => p.horizon === h), d.live)).find((t) => t != null) ?? null;
   const stubOf = (h: Horizon) => isPlaceholderCall(predictions.find((p) => p.horizon === h), d.live);
   const backupOf = (h: Horizon) => !!backupTitleFor(predictions.find((p) => p.horizon === h), d.live);
@@ -820,7 +961,7 @@ function ChartOverlay({
               type="button"
               aria-pressed={allPaths}
               onClick={() => setAllPaths((v) => !v)}
-              title="Draw the forecast through every horizon, 1h to 24h"
+              title={`Draw the forecast through every horizon, ${predictions.length ? [...predictions].sort((a, b) => horizonHours(a.horizon) - horizonHours(b.horizon))[0].horizon : '1h'} to ${pathsTo}`}
               className={`font-mono text-[11px] px-2.5 min-h-[44px] sm:min-h-[30px] border transition-colors ${allPaths ? 'bg-ink text-paper border-ink' : 'border-ink/25 text-muted hover:text-ink'}`}
             >
               All horizons
@@ -843,7 +984,7 @@ function ChartOverlay({
               {sel && (
                 <span className="ml-3">
                   {horizon} → <Px value={sel.pred_price} className={stub ? '' : 'text-ink'} /> at {fmtClock(sel.target_time)}
-                  {stub ? ' · placeholder' : `${selBackup ? ' · backup' : ''} · P(up) ${fmtRate(sel.p_up, 0)}`}
+                  {stub ? ' · placeholder' : `${isBaseRateModel(sel.model) ? ' · base rate' : selBackup ? ' · backup' : ''} · P(up) ${fmtRate(sel.p_up, 0)}`}
                 </span>
               )}
               <span className="hidden sm:inline ml-3">· hover or drag for values · Esc closes</span>
@@ -863,6 +1004,7 @@ function ChartOverlay({
               reducedMotion={reduced}
               range={range}
               allPaths={allPaths}
+              pathsTo={pathsTo}
               onHover={setHover}
             />
           ) : (
@@ -1129,10 +1271,11 @@ function CallLog({ rows, horizon, now, period, replay }: { rows: HistoryRow[]; h
                       <StubTag />
                     ) : (
                       <span className="inline-flex items-center gap-2">
-                        <span className={ch && ch.dir ? (ch.dir > 0 ? 'pd-up' : 'pd-down') : 'text-muted'}>
+                        <span className={ch && ch.dir && !isBaseRateModel(r.model) ? (ch.dir > 0 ? 'pd-up' : 'pd-down') : 'text-muted'}>
                           {ch ? (ch.dir ? `${ch.dir > 0 ? 'Up' : 'Down'} ${ch.pct}%` : '50/50') : '—'}
                         </span>
                         <Px value={r.pred_price} className="text-ink" />
+                        {isBaseRateModel(r.model) && <BaseRateTag />}
                         {backup && <BackupTag title={modelChip('fallback', r.fallback_reason, r.model_version)?.title ?? 'Backup model'} />}
                       </span>
                     )}
@@ -1144,7 +1287,7 @@ function CallLog({ rows, horizon, now, period, replay }: { rows: HistoryRow[]; h
                         {move != null && <Delta v={move} />}
                       </span>
                     ) : (
-                      <span className="text-muted">{stub ? (due > 0 ? `outcome in ${fmtCountdown(due)}` : 'waiting for the price') : due > 0 ? `scores in ${fmtCountdown(due)}` : 'waiting to be scored'}</span>
+                      <span className="text-muted">{stub ? (due > 0 ? `outcome in ${fmtLeft(due)}` : 'waiting for the price') : due > 0 ? `scores in ${fmtLeft(due)}` : 'waiting to be scored'}</span>
                     )}
                   </td>
                   <td className="px-3 sm:px-4 py-2">{stub ? <span className="text-muted">not scored</span> : calledDir(r) === 0 ? <span className="text-muted">no direction</span> : r.outcome === 'flat' ? <span className="text-muted" title="The price didn't move, so there was no direction to be right about">flat · not scored</span> : r.hit == null ? <span className="text-muted">—</span> : <HitMark hit={r.hit} />}</td>
@@ -1178,7 +1321,8 @@ function HorizonTrackTable({ history, scorecard, horizon, setHorizon, bt, replay
   const period = replay
     ? `replayed, last ${scorecard?.days ?? REPLAY_DAYS} days`
     : live && scorecard?.days ? `last ${scorecard.days} days (live scorecard)` : `last ${LIVE_HISTORY_DAYS} days`;
-  const stats = HORIZONS.map((h) => trackStats(scorecard, h, history?.[h] ?? []));
+  const list = useHorizonNav().group.horizons;
+  const stats = list.map((h) => trackStats(scorecard, h, history?.[h] ?? []));
   // Rows (or calibration) the scorecard doesn't cover come from /history's 7 days: mark them.
   const mark = (s: TrackStats, part: 'rates' | 'cal') => live && (part === 'rates' ? s.source === 'history' : s.binsSource === 'history');
   const anyMark = stats.some((s) => mark(s, 'rates') || mark(s, 'cal'));
@@ -1206,7 +1350,7 @@ function HorizonTrackTable({ history, scorecard, horizon, setHorizon, bt, replay
           </tr>
         </thead>
         <tbody className="divide-y divide-ink/10">
-          {HORIZONS.map((h, i) => {
+          {list.map((h, i) => {
             const s = stats[i];
             const top = topBaseline(s);
             const cal = calibrationVerdict(s.bins);
@@ -1240,7 +1384,7 @@ function HorizonTrackTable({ history, scorecard, horizon, setHorizon, bt, replay
       </div>
       {replay && (
         <p className="px-3 sm:px-4 py-2 border-t border-ink/10 text-[11px] text-muted">
-          Replayed inside-range rates cover only the replayed calls that had a range ({stats.map((s, i) => `${HORIZONS[i]} ${s.nBand != null ? fmtNum(s.nBand) : '—'}`).join(' · ')}).
+          Replayed inside-range rates cover only the replayed calls that had a range ({stats.map((s, i) => `${list[i]} ${s.nBand != null ? fmtNum(s.nBand) : '—'}`).join(' · ')}).
         </p>
       )}
       {anyMark && (
@@ -1298,7 +1442,9 @@ function TrackRecord({
   sample,
   now,
   bt,
+  firstAt = null,
 }: {
+  firstAt?: string | null;
   rows: HistoryRow[] | null;
   history: Record<string, HistoryRow[]> | null;
   scorecard: Scorecard | null;
@@ -1315,6 +1461,9 @@ function TrackRecord({
   // Live and Replayed never mix: every number, chart and row below comes from one record,
   // and every replayed one says so. Replay never feeds the badge, forecast or main chart.
   const isReplay = src === 'replay';
+  // Live days horizons fetch a longer /history window so a call made a week ago is still there when it matures.
+  // Sample data only builds calls from the last LIVE_HISTORY_DAYS, so label it that way.
+  const liveDays = sample ? LIVE_HISTORY_DAYS : liveHistoryDays(horizon);
   const rows = isReplay ? rp.history[horizon] ?? null : liveRows;
   const history = isReplay ? rp.history : liveHistory;
   const scorecard = isReplay ? rp.scorecard : liveSc;
@@ -1330,8 +1479,8 @@ function TrackRecord({
   const scored = (rows ?? []).filter((r) => r.hit != null).length;
   const cal = calibrationVerdict(t.bins);
   const held = bt.find((b) => b.horizon === horizon)?.model_acc ?? null;
-  const days = t.source === 'scorecard' && scorecard?.days ? scorecard.days : isReplay ? REPLAY_DAYS : LIVE_HISTORY_DAYS;
-  const logDays = isReplay ? scorecard?.days ?? REPLAY_DAYS : LIVE_HISTORY_DAYS;
+  const days = t.source === 'scorecard' && scorecard?.days ? scorecard.days : isReplay ? REPLAY_DAYS : liveDays;
+  const logDays = isReplay ? scorecard?.days ?? REPLAY_DAYS : liveDays;
   // The rates can cover the scorecard's window (e.g. 30 days) while the chart and call log
   // show /history's 7 days, so each part states its own period.
   const warming = !isReplay && t.status === 'warming_up';
@@ -1473,11 +1622,11 @@ function TrackRecord({
             </div>
           ) : (
             <div className="p-4">
-              <Pending>{emptyTrackText(rows, now, horizon, failed)}</Pending>
+              <Pending>{emptyTrackText(rows, now, horizon, failed, isReplay ? null : firstAt)}</Pending>
             </div>
           )}
           <div className="px-4 py-2 border-t border-ink/10 flex flex-wrap gap-x-5 gap-y-1 font-mono text-[10px] text-muted">
-            <span className="text-ink/80">{isReplay ? `Replayed · ${span ?? `last ${logDays} days`}` : `Last ${LIVE_HISTORY_DAYS} days`}</span>
+            <span className="text-ink/80">{isReplay ? `Replayed · ${span ?? `last ${logDays} days`}` : `Last ${liveDays} days`}</span>
             <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-4 h-0.5 bg-ink" />Realized</span>
             {(rows ?? []).some((r) => r.hit != null && !isPlaceholderCall(r, null)) ? (
               <>
@@ -1537,7 +1686,7 @@ function TrackRecord({
                   : t.bins.some((b) => b.ci)
                     ? 'the vertical lines show the margin of error where known, otherwise the gap between what it said and what happened'
                     : 'the vertical lines show the gap between what it said and what happened'}
-                .{t.source === 'scorecard' && t.binsSource === 'history' ? (isReplay ? ' The replayed scorecard has no calibration for this horizon, so this uses the replayed calls.' : ` The scorecard has no calibration for this horizon, so this uses the last ${LIVE_HISTORY_DAYS} days of calls.`) : ''}
+                .{t.source === 'scorecard' && t.binsSource === 'history' ? (isReplay ? ' The replayed scorecard has no calibration for this horizon, so this uses the replayed calls.' : ` The scorecard has no calibration for this horizon, so this uses the last ${liveDays} days of calls.`) : ''}
               </p>
             </>
           )}
@@ -1593,16 +1742,22 @@ function ModelQuality({
   d,
   rows,
   best,
+  bestRaw = best,
   win,
   setWin,
   sample,
   horizon,
   setHorizon,
   callNote,
+  windows: shown,
 }: {
+  /** the test windows that cover the active horizon group */
+  windows?: Backtest['windows'];
   d: PredictData;
   rows: BacktestHorizon[];
   best: Horizon | null;
+  /** the horizon that earned the mark on the backtest, even if its live call is the base rate now */
+  bestRaw?: Horizon | null;
   win: string | null;
   setWin: (id: string) => void;
   sample: boolean;
@@ -1616,7 +1771,11 @@ function ModelQuality({
   const w = windows.find((x) => x.id === win) ?? null;
   const r = rows.find((x) => x.horizon === horizon) ?? null;
   const exOf = (x: BacktestHorizon) => extrasFor(x, bt?.extras, windows);
-  const v = qualityVerdict(r, r ? exOf(r) : null);
+  // The Holm family is the horizons tested together in this window (5 for 1h–24h, 4 for days).
+  const holmN = rows.length || 1;
+  const days = useHorizonNav().group.group === 'days';
+  const variants = days && bt?.variants_tried_long != null ? bt.variants_tried_long : bt?.variants_tried;
+  const v = qualityVerdict(r, r ? exOf(r) : null, holmN);
   const read = r ? heldOutRead(r, exOf(r)) : null;
   const priceOnlyHs = rows.filter((x) => heldOutRead(x, exOf(x)).modelIsPriceOnly).map((x) => x.horizon);
   const aucs = rows.flatMap((x) => [x.model_auc, x.price_only_auc, x.naive_auc]).filter((x): x is number => x != null && Number.isFinite(x));
@@ -1625,7 +1784,7 @@ function ModelQuality({
   const X = (x: number) => `${Math.max(0, Math.min(1, (x - lo) / (hi - lo))) * 100}%`;
   const start = w?.start ?? rows[0]?.test_start;
   const end = w?.end ?? rows[0]?.test_end;
-  const verdicts = rows.map((x) => qualityVerdict(x, exOf(x)));
+  const verdicts = rows.map((x) => qualityVerdict(x, exOf(x), holmN));
   const beatsCount = verdicts.filter((x) => x.kind === 'beats').length;
   const holmFails = verdicts.filter((x) => x.kind === 'beats' && x.holmFail).length;
   const lead = !rows.length
@@ -1638,16 +1797,21 @@ function ModelQuality({
       ? null
       : holmFails === beatsCount
         ? beatsCount === 1
-          ? `*It is ${HOLM_NOTE} (Holm), so it is not marked most accurate.`
-          : `*${beatsCount === 2 ? 'Neither' : 'None of them'} is significant after correcting for ${HORIZONS.length} horizons (Holm), so none is marked most accurate.`
-        : `*${holmFails} of them ${holmFails === 1 ? 'is' : 'are'} ${HOLM_NOTE} (Holm), so ${holmFails === 1 ? 'it is' : 'they are'} not marked most accurate.`;
+          ? `*It is ${holmNote(holmN)} (Holm), so it is not marked most accurate.`
+          : `*${beatsCount === 2 ? 'Neither' : 'None of them'} is significant after correcting for ${holmN} horizons (Holm), so none is marked most accurate.`
+        : `*${holmFails} of them ${holmFails === 1 ? 'is' : 'are'} ${holmNote(holmN)} (Holm), so ${holmFails === 1 ? 'it is' : 'they are'} not marked most accurate.`;
   const list = (hs: string[]) => (hs.length < 2 ? hs.join('') : `${hs.slice(0, -1).join(', ')} and ${hs[hs.length - 1]}`);
   const miss = typicalMissText(r?.mae_pct, r?.naive_mae_pct);
   const brier = brierText(r?.brier_skill);
 
   return (
     <section className={`${PANEL} lg:col-span-12 min-w-0`} aria-labelledby="pd-acc">
-      <PanelHead title="How good is this · held-out test" sample={sample} right={<WindowToggle windows={windows} value={win} onChange={setWin} />} />
+      <PanelHead title="How good is this · held-out test" sample={sample} right={
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <GroupTabs />
+            <WindowToggle windows={shown ?? windows} value={win} onChange={setWin} />
+          </div>
+        } />
       {!rows.length ? (
         <div className="p-4">
           <h2 id="pd-acc" className="sr-only">How good is this model</h2>
@@ -1659,7 +1823,8 @@ function ModelQuality({
             <h2 id="pd-acc" className="font-display font-bold text-[20px] sm:text-[24px] leading-tight text-ink text-balance max-w-[48ch]">{lead}</h2>
             <p className="mt-1 text-[13px] text-muted max-w-[72ch]">
               {holmLine && <span className="block mb-1 text-ink">{holmLine}</span>}
-              Calls it never saw while it was built{start && end ? `, ${fmtDay(start)} – ${fmtDay(end)}` : ''}.{w ? ` Test window: ${w.label}.` : ''} A small edge is normal for short-term price moves and does not mean it will make money.
+              Calls it never saw while it was built{start && end ? `, ${fmtDay(start)} – ${fmtDay(end)}` : ''}.{w ? ` Test window: ${w.label}.` : ''} A small edge is normal for {days ? '' : 'short-term '}price moves and does not mean it will make money.
+              {days && <span className="block mt-1">{daysFootnote(holmN)}</span>}
             </p>
             {callNote && (
               <p role="note" className="mt-2 text-[12px] text-ink border-l-2 border-ink/40 pl-2 max-w-[72ch]">{callNote}</p>
@@ -1682,7 +1847,7 @@ function ModelQuality({
               <ul className="py-2">
                 {rows.map((x) => {
                   const xr = heldOutRead(x, exOf(x));
-                  const xv = qualityVerdict(x, exOf(x));
+                  const xv = qualityVerdict(x, exOf(x), holmN);
                   const on = x.horizon === horizon;
                   return (
                     <li key={x.horizon}>
@@ -1839,13 +2004,13 @@ function ModelQuality({
             </p>
           </details>
           <p className="px-3 sm:px-4 py-2.5 border-t border-ink/10 text-[11px] text-muted leading-relaxed">
-            {bt?.variants_tried != null
-              ? `${fmtNum(bt.variants_tried)} model variants were tried before this one was picked, and the best of many tries tends to look better on paper than it does live. The live track record above is the fairer check. `
+            {variants != null
+              ? `${fmtNum(variants)} model variants were tried before this one was picked, and the best of many tries tends to look better on paper than it does live. The live track record above is the fairer check. `
               : 'The live track record above is the fairer check. '}
-            {best
-              ? `"Most accurate" marks the highest skill score among horizons that beat both baselines on that score, with a log-loss edge whose 95% interval clears zero where one is published, at least ${fmtNum(MIN_N_EFF)} independent test windows, and, where a multiple-testing correction is published, still significant after it.`
+            {bestRaw
+              ? `"Most accurate" marks the highest skill score among horizons that beat both baselines on that score, with a log-loss edge whose 95% interval clears zero where one is published, at least ${fmtNum(MIN_N_EFF)} independent test windows, and, where a multiple-testing correction is published, still significant after it.${best ? '' : ` ${bestRaw} met that bar in the test, but its live call is the base rate right now, so it isn't marked.`}`
               : holmFails > 0 && holmFails === beatsCount
-                ? `None is marked most accurate: the horizons that beat both baselines are ${HOLM_NOTE}.`
+                ? `None is marked most accurate: the horizons that beat both baselines are ${holmNote(holmN)}.`
                 : `No horizon beats both baselines with a log-loss edge clear of zero and at least ${fmtNum(MIN_N_EFF)} independent test windows in this window, so none is marked most accurate.`}
           </p>
         </>
@@ -2023,12 +2188,31 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
   const { search } = location;
   const navigate = useNavigate();
   const forced = mockForced(search);
-  const [horizon, setHorizon] = useState<Horizon>('6h');
+  // Horizons and their groups come only from GET /coins (static config until it answers).
+  const groups = useMemo(() => groupHorizons(coin.horizons), [coin.horizons]);
+  const [hPick, setHPick] = useState<Horizon>(() => defaultHorizon(coin.horizons) ?? '6h');
+  // A pick the coin no longer lists (the /coins list changed) falls back to the default.
+  const horizon = coin.horizons.includes(hPick) ? hPick : defaultHorizon(coin.horizons) ?? hPick;
+  // Each group remembers its last horizon, so Hours → Days → Hours returns to the same one.
+  const lastInGroup = useRef<Partial<Record<HorizonGroup, Horizon>>>({});
+  const setHorizon = (h: Horizon) => {
+    const g = horizonGroup(h);
+    if (g) lastInGroup.current[g] = h;
+    setHPick(h);
+  };
+  const group = groups.find((g) => g.horizons.includes(horizon)) ?? groups[0] ?? ONE_GROUP;
+  const selectGroup = (g: HorizonGroup) => {
+    const view = groups.find((x) => x.group === g);
+    if (!view) return;
+    const remembered = lastInGroup.current[g];
+    setHorizon(remembered && view.horizons.includes(remembered) ? remembered : g === 'hours' ? defaultHorizon(view.horizons) ?? view.horizons[0] : view.horizons[0]);
+  };
+  const nav: HorizonNav = { groups: groups.length ? groups : [ONE_GROUP], group, selectGroup };
   // Track record: Live by default, Replayed only while the live scorecard is pending,
   // unless the visitor picks one. The replay is fetched only while it is shown.
   const [userSrc, setUserSrc] = useState<TrackSource | null>(null);
   const [replayOn, setReplayOn] = useState(false);
-  const d = usePredictData(forced, { xPaused: mockXPaused(search), stub: mockStub(search), fallback: mockFallback(search), gbmError: mockGbmError(search), replay: replayOn ? horizon : null, coin: coin.id, noModel: !forced && (coin.status === 'research' || coin.status === 'pending') });
+  const d = usePredictData(forced, { xPaused: mockXPaused(search), stub: mockStub(search), fallback: mockFallback(search), gbmError: mockGbmError(search), replay: replayOn ? horizon : null, coin: coin.id, horizons: coin.horizons, noModel: !forced && (coin.status === 'research' || coin.status === 'pending') });
   const trackSrc = userSrc ?? defaultTrackSource(d.scorecard);
   useEffect(() => setReplayOn(trackSrc === 'replay'), [trackSrc]);
   const sample = d.mode === 'sample';
@@ -2052,14 +2236,22 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
   const showFeed = showSentiment || feed.length > 0 || d.failed.posts || d.failed.news;
   const [winPick, setWin] = useState<string | null>(null);
   const windows = d.backtest?.windows ?? [];
-  const win = windows.find((w) => w.id === winPick)?.id ?? windows[0]?.id ?? null;
-  const btRows = rowsForWindow(d.backtest, win);
-  const best = bestHorizon(btRows, d.backtest?.extras, d.backtest?.windows);
-  const features = featureSentence(d.backtest?.extras, HORIZONS);
+  // Only the test windows that cover the active group (days have their own, read-once window).
+  const inGroup = (h: Horizon) => group.horizons.includes(h);
+  const shownWindows = windowsForHorizons(d.backtest, group.horizons);
+  const win = shownWindows.find((w) => w.id === winPick)?.id ?? shownWindows[0]?.id ?? null;
+  const btRows = rowsForWindow(d.backtest, win).filter((r) => inGroup(r.horizon));
+  const features = featureSentence(d.backtest?.extras, coin.horizons);
   const xPause = d.live?.x_feed || (d.postsStatus && d.postsStatus !== 'ok' ? d.postsStatus : null);
   const price = tick.price ?? d.live?.price.last ?? null;
   const predictions = d.live?.predictions ?? [];
   const sel = predictions.find((p) => p.horizon === horizon);
+  // A horizon served by the climatology fallback never gets the badge, whatever the backtest says.
+  const bestRaw = bestHorizon(btRows, d.backtest?.extras, d.backtest?.windows);
+  const best = bestRaw && !isBaseRateModel(predictions.find((p) => p.horizon === bestRaw)?.model) ? bestRaw : null;
+  const baseNote = sel && isBaseRateModel(sel.model) ? `The ${horizonLabel(horizon)} call showing now is the historical base rate, not this model: it showed no edge at this horizon, so the base rate is served instead.` : null;
+  const span = horizonSpanText(coin.horizons) ?? 'the next 1, 3, 6, 12 and 24 hours';
+  const baseOf = (h: Horizon) => isBaseRateModel(predictions.find((p) => p.horizon === h)?.model);
   // Placeholder provenance is per call: a stub snapshot, or rows the whole serve chain
   // failed for (is_stub / gbm_error). `stub` is the selected call's; `anyStub` any call's.
   const stubOf = (p: Prediction | undefined) => isPlaceholderCall(p, d.live);
@@ -2103,6 +2295,8 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
   }, [coin.ticker, research]);
 
   return (
+    <HorizonNavCtx.Provider value={nav}>
+    <BaseRateCtx.Provider value={baseOf}>
     <main className="pb-16">
       <header className="max-w-screen-xl mx-auto px-6 lg:px-12 pt-8 pb-6 lg:pt-12">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -2119,12 +2313,12 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
           </p>
         ) : soon ? (
           <p className="mt-3 max-w-2xl text-[15px] text-muted leading-relaxed">
-            Its model isn't live yet. Once it is, this page shows its call for the next 1, 3, 6, 12 and 24 hours, each
+            Its model isn't live yet. Once it is, this page shows its call for {span}, each
             scored when its time comes.
           </p>
         ) : (
           <p className="mt-3 max-w-2xl text-[15px] text-muted leading-relaxed">
-            Our model's price call for the next 1, 3, 6, 12 and 24 hours, next to the live price. Each call is scored
+            Our model's price call for {span}, next to the live price. Each call is scored
             when its time comes, so you can see which horizon holds up best.
           </p>
         )}
@@ -2175,7 +2369,7 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
                 right={
                   // Wraps on the narrowest phones so the full-screen button is never clipped.
                   <div className="flex flex-wrap items-center justify-end gap-2">
-                    <HorizonToggle value={horizon} onChange={setHorizon} id="pd-chart-toggle" />
+                    <HorizonToggle value={horizon} onChange={setHorizon} id="pd-chart-toggle" bare />
                     <button
                       ref={fullBtn}
                       type="button"
@@ -2204,17 +2398,19 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
 
             {showFeed && <Broadcast items={feed} reduced={reduced} sample={sample} now={now} xPause={xPause} postsFailed={d.failed.posts} newsFailed={d.failed.news} />}
 
-            <TrackRecord rows={d.history?.[horizon] ?? null} history={d.history} scorecard={d.scorecard} failed={!!d.historyFailed[horizon]} replay={d.replay} src={trackSrc} setSrc={setUserSrc} horizon={horizon} setHorizon={setHorizon} sample={sample} now={now} bt={btRows} />
+            <TrackRecord rows={d.history?.[horizon] ?? null} history={d.history} scorecard={d.scorecard} failed={!!d.historyFailed[horizon]} replay={d.replay} src={trackSrc} setSrc={setUserSrc} horizon={horizon} setHorizon={setHorizon} sample={sample} now={now} bt={btRows} firstAt={sel?.target_time ?? null} />
             <ModelQuality
               d={d}
               rows={btRows}
+              windows={shownWindows}
               best={best}
+              bestRaw={bestRaw}
               win={win}
               setWin={setWin}
               sample={sample}
               horizon={horizon}
               setHorizon={setHorizon}
-              callNote={qualityCallNote(
+              callNote={baseNote ?? qualityCallNote(
                 horizon,
                 predictions.map((p) => ({ horizon: p.horizon, source: stubOf(p) ? 'placeholder' : backupTitleFor(p, d.live) ? 'backup' : 'model' })),
                 allStub,
@@ -2265,5 +2461,7 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
         </p>
       </div>
     </main>
+    </BaseRateCtx.Provider>
+    </HorizonNavCtx.Provider>
   );
 }
