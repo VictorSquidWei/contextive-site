@@ -1,8 +1,8 @@
 // Per-coin configuration for /predict/{coin}. Pure data and helpers only: the page,
 // data hook and price stream read everything coin-specific from here.
 
-import { HORIZONS, type Horizon } from './types';
-import { sortHorizons } from './horizons';
+import { HORIZONS, type Horizon, type HorizonMetaMap } from './types';
+import { parseHorizonMeta, sortHorizons } from './horizons';
 
 export type CoinId = 'pepe' | 'sol' | 'doge' | 'ada' | 'sfm';
 
@@ -35,6 +35,10 @@ export interface CoinConfig {
   /** horizons this coin serves, shortest first. GET /v1/predict/coins decides; this is the
    *  fallback when it doesn't answer (the original five hour horizons). */
   horizons: Horizon[];
+  /** per-horizon group, family, serve, badge and caveat from GET /v1/predict/coins
+   *  `horizon_meta`; empty when it doesn't answer or sends none (the page then falls back to
+   *  the key's suffix, the /live model id and the backtest) */
+  horizonMeta: HorizonMetaMap;
 }
 
 /** Coin status from GET /v1/predict/coins: live (model serving), pending (model coming),
@@ -45,10 +49,10 @@ export const COIN_STATUSES: readonly CoinStatus[] = ['live', 'pending', 'researc
 export const DEFAULT_LOW_LIQUIDITY = 'Very low liquidity: prices from a thin market';
 
 export const COINS: Record<CoinId, CoinConfig> = {
-  pepe: { id: 'pepe', name: 'PEPE', ticker: 'PEPE', pair: 'PEPE / USDT', sig: 4, binance: 'PEPEUSDT', priceFeed: "Binance's public PEPE/USDT feed", samplePrice: 0.0000035, lowLiquidity: null, status: null, statusFrom: 'config', research: null, horizons: HORIZONS },
-  sol: { id: 'sol', name: 'Solana', ticker: 'SOL', pair: 'SOL / USDT', sig: 4, binance: 'SOLUSDT', priceFeed: "Binance's public SOL/USDT feed", samplePrice: 185, lowLiquidity: null, status: null, statusFrom: 'config', research: null, horizons: HORIZONS },
-  doge: { id: 'doge', name: 'Dogecoin', ticker: 'DOGE', pair: 'DOGE / USDT', sig: 4, binance: 'DOGEUSDT', priceFeed: "Binance's public DOGE/USDT feed", samplePrice: 0.32, lowLiquidity: null, status: null, statusFrom: 'config', research: null, horizons: HORIZONS },
-  ada: { id: 'ada', name: 'Cardano', ticker: 'ADA', pair: 'ADA / USDT', sig: 4, binance: 'ADAUSDT', priceFeed: "Binance's public ADA/USDT feed", samplePrice: 0.88, lowLiquidity: null, status: null, statusFrom: 'config', research: null, horizons: HORIZONS },
+  pepe: { id: 'pepe', name: 'PEPE', ticker: 'PEPE', pair: 'PEPE / USDT', sig: 4, binance: 'PEPEUSDT', priceFeed: "Binance's public PEPE/USDT feed", samplePrice: 0.0000035, lowLiquidity: null, status: null, statusFrom: 'config', research: null, horizons: HORIZONS, horizonMeta: {} },
+  sol: { id: 'sol', name: 'Solana', ticker: 'SOL', pair: 'SOL / USDT', sig: 4, binance: 'SOLUSDT', priceFeed: "Binance's public SOL/USDT feed", samplePrice: 185, lowLiquidity: null, status: null, statusFrom: 'config', research: null, horizons: HORIZONS, horizonMeta: {} },
+  doge: { id: 'doge', name: 'Dogecoin', ticker: 'DOGE', pair: 'DOGE / USDT', sig: 4, binance: 'DOGEUSDT', priceFeed: "Binance's public DOGE/USDT feed", samplePrice: 0.32, lowLiquidity: null, status: null, statusFrom: 'config', research: null, horizons: HORIZONS, horizonMeta: {} },
+  ada: { id: 'ada', name: 'Cardano', ticker: 'ADA', pair: 'ADA / USDT', sig: 4, binance: 'ADAUSDT', priceFeed: "Binance's public ADA/USDT feed", samplePrice: 0.88, lowLiquidity: null, status: null, statusFrom: 'config', research: null, horizons: HORIZONS, horizonMeta: {} },
   sfm: {
     id: 'sfm',
     name: 'SafeMoon',
@@ -65,6 +69,7 @@ export const COINS: Record<CoinId, CoinConfig> = {
     statusFrom: 'config',
     research: { zeroVolumeShare: 0.78, medianDailyVolumeUsd: 400 },
     horizons: [],
+    horizonMeta: {},
   },
 };
 
@@ -131,6 +136,8 @@ export interface CoinApiEntry {
   liquidity_flag?: boolean;
   /** horizon keys it serves ("1h", "2d", later "5m"), valid keys only, shortest first */
   horizons?: Horizon[];
+  /** per-horizon meta, valid keys and fields only */
+  horizon_meta?: HorizonMetaMap;
 }
 export type CoinsMeta = Partial<Record<CoinId, CoinApiEntry>>;
 
@@ -161,6 +168,7 @@ export function parseCoinsApi(json: unknown): CoinsMeta | null {
       ...(typeof e.price_source === 'string' ? { price_source: e.price_source } : {}),
       ...(typeof e.liquidity_flag === 'boolean' ? { liquidity_flag: e.liquidity_flag } : {}),
       ...(Array.isArray(e.horizons) ? { horizons: sortHorizons(e.horizons as unknown[] as string[]) } : {}),
+      ...(e.horizon_meta && typeof e.horizon_meta === 'object' ? { horizon_meta: parseHorizonMeta(e.horizon_meta) } : {}),
     };
   }
   return out;
@@ -176,6 +184,7 @@ export function resolveCoin(cfg: CoinConfig, entry: CoinApiEntry | null | undefi
     status: entry.status,
     statusFrom: 'api',
     horizons: entry.horizons ?? cfg.horizons,
+    horizonMeta: entry.horizon_meta ?? cfg.horizonMeta,
     lowLiquidity: entry.liquidity_flag === true ? cfg.lowLiquidity ?? DEFAULT_LOW_LIQUIDITY : entry.liquidity_flag === false ? null : cfg.lowLiquidity,
   };
 }

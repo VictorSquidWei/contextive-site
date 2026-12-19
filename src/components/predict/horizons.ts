@@ -1,5 +1,6 @@
 // Horizon keys, groups and labels. Pure: no React, no fetches.
 // A coin's horizons come from GET /v1/predict/coins; nothing here hard-codes which exist.
+import type { HorizonMeta, HorizonMetaMap } from './types';
 import type { Horizon } from './types';
 
 export type HorizonGroup = 'minutes' | 'hours' | 'days';
@@ -89,8 +90,12 @@ export function caveatFor(
   h: Horizon,
   p: { caveat?: unknown } | null | undefined,
   extras: unknown,
-  row?: { caveat?: unknown } | null
+  row?: { caveat?: unknown } | null,
+  meta?: HorizonMetaMap | null
 ): string | null {
+  // /coins horizon_meta is the only source once it covers this horizon (null there = none).
+  const m = metaOf(meta, h);
+  if (m) return m.caveat;
   const clean = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
   const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' ? (v as Record<string, unknown>) : null);
   const ex = obj(extras);
@@ -133,4 +138,62 @@ export function horizonRangeText(lists: readonly (readonly string[] | null | und
     return `${p.n} ${p.n === 1 ? one : many}`;
   };
   return { text: `from ${word(first)} to ${word(last)} ahead`, varies };
+}
+
+// ── /coins horizon_meta ──────────────────────────────────────────────────────
+/** Parse GET /v1/predict/coins `horizon_meta`: valid horizon keys only, each field checked
+ *  (a wrong type reads as null), so a partial or newer payload never breaks the page. */
+export function parseHorizonMeta(raw: unknown): HorizonMetaMap {
+  const out: HorizonMetaMap = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!isHorizon(k) || !v || typeof v !== 'object') continue;
+    const e = v as Record<string, unknown>;
+    out[k] = {
+      minutes: typeof e.minutes === 'number' && Number.isFinite(e.minutes) ? e.minutes : null,
+      group: str(e.group)?.toLowerCase() ?? null,
+      family: str(e.family)?.toLowerCase() ?? null,
+      serve: str(e.serve)?.toLowerCase() ?? null,
+      badge: typeof e.badge === 'boolean' ? e.badge : null,
+      caveat: str(e.caveat),
+    };
+  }
+  return out;
+}
+
+export function metaOf(meta: HorizonMetaMap | null | undefined, h: string): HorizonMeta | null {
+  return (meta && Object.prototype.hasOwnProperty.call(meta, h) ? meta[h] : null) ?? null;
+}
+
+/** Family S (family "short"): probability-only calls, no price path or band. horizon_meta
+ *  decides; without it, a call with no predicted price is treated the same way. */
+export function isProbabilityOnly(h: string, meta: HorizonMetaMap | null | undefined, p?: { pred_price?: number | null } | null): boolean {
+  const fam = metaOf(meta, h)?.family;
+  if (fam) return fam === 'short';
+  return !!p && (p.pred_price == null || !Number.isFinite(p.pred_price));
+}
+
+/** Served as the climatology base rate: horizon_meta `serve`, or the /live model id. */
+export function isServedBaseRate(h: string, meta: HorizonMetaMap | null | undefined, p?: { model?: string | null } | null): boolean {
+  return metaOf(meta, h)?.serve === 'climatology' || isBaseRateModel(p?.model);
+}
+
+/** The horizons that get the "most accurate" badge. horizon_meta `badge` true/false is final
+ *  where the API sends it; where it is null or absent the held-out rule (`fromBacktest`)
+ *  decides. A horizon served as the base rate never gets one. The live scorecard plays no
+ *  part. */
+export function badgedHorizons(
+  hs: readonly Horizon[],
+  meta: HorizonMetaMap | null | undefined,
+  fromBacktest: Horizon | null,
+  predOf: (h: Horizon) => { model?: string | null } | null | undefined = () => null
+): Set<Horizon> {
+  const out = new Set<Horizon>();
+  for (const h of hs) {
+    if (isServedBaseRate(h, meta, predOf(h))) continue;
+    const b = metaOf(meta, h)?.badge;
+    if (b === true || (b == null && h === fromBacktest)) out.add(h);
+  }
+  return out;
 }

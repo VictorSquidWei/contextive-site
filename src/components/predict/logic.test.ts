@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { maturedCalls, calledDir, independentCi, rollingScale, topBaseline, beatsText, calFromScorecard, scorecardRow, trackStats, wilson, alwaysUpRate, calibrationBins, calibrationVerdict, inBandOf, rollingHitRate, scoredCalls, trackSummary, chanceOf, forecastHeadline, pickMarkLabels, stripScale, stripY, drawnHorizons, forecastSuffix, pastPlaceholderAt, isPlaceholderCall, PLACEHOLDER_TITLE, acceptSeed, ascUnique, bandAt, bandExtent, readoutKind, segmentHorizon, bestHorizon, buildForwardPath, callLean, callSummary, effectiveModelStatus, emptyTrackText, fallbackReasonText, GESTURE_WINDOW_MS, initialFit, interpAt, isChartHash, isFallbackCall, isUserRangeChange, leanBar, mergeHistory, MIN_N_EFF, modelChip, nextFit, nextResolutionIn, pastCalls, priceSourceLabel, rangeFrom, rangeMoved, STEP, unscoredStatus, qualityVerdict, typicalMissText, brierText, qualityCallNote, featureSentence, edgeText, extrasFor, heldOutRead, padLogicalRight } from './logic';
 import { fmtPrice, fmtPriceRange, priceParts } from './format';
 import { buildFixtures } from './fixtures';
-import type { Backtest, BacktestHorizon, HistoryRow, Horizon, Prediction, Scorecard, ScorecardCalBin, ScorecardHorizon } from './types';
+import type { Backtest, BacktestHorizon, HistoryRow, Horizon, Prediction, Scorecard, ScorecardCalBin, ScorecardHorizon, ScorecardRate } from './types';
 import prodPending from './__fixtures__/scorecard.prod-pending.json';
 import apiOk from './__fixtures__/scorecard.api-ok.json';
 import apiMixed from './__fixtures__/scorecard.api-mixed.json';
@@ -818,8 +818,9 @@ describe('scorecard adapter', () => {
     const raw = scorecardRow(mixed, '1h')!;
     const t = trackStats(mixed, '1h', []);
     expect(t.status).toBe('ok');
-    expect(t.hitRate).toBe(raw.hit_rate!.rate);
-    expect(t.nScored).toBe(raw.hit_rate!.n);
+    const hr = raw.hit_rate as ScorecardRate;
+    expect(t.hitRate).toBe(hr.rate);
+    expect(t.nScored).toBe(hr.n);
     expect(t.inBand).toBe(raw.band_coverage!.rate);
     expect(t.brierSkill).toBe(raw.skill_vs_naive!.brier);
     // naive is always 50/50: it has no hit rate, the coin flip line stands in for it
@@ -831,7 +832,7 @@ describe('scorecard adapter', () => {
   it('hit-rate interval is re-sized on independent calls', () => {
     const raw = scorecardRow(mixed, '1h')!;
     const t = trackStats(mixed, '1h', []);
-    expect(raw.n_independent).toBeLessThan(raw.hit_rate!.n);
+    expect(raw.n_independent).toBeLessThan((raw.hit_rate as ScorecardRate).n);
     expect(t.hitCi![1] - t.hitCi![0]).toBeGreaterThan(raw.hit_rate!.ci95![1] - raw.hit_rate!.ci95![0]);
     // with no overlap the API's interval is kept
     expect(independentCi(0.5, 100, 100, [0.4, 0.6])).toEqual([0.4, 0.6]);

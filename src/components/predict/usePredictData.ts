@@ -6,7 +6,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { LIVE_HISTORY_DAYS, POLL_MS, PREDICT_API_BASE, PREDICT_API_KEY, REPLAY_DAYS } from './config';
 import { COINS, coinApiPath, parseCoinsApi, type CoinId, type CoinsMeta } from './coins';
 import { buildFixtures } from './fixtures';
-import { acceptHistoryRows, acceptScorecard, liveFailureMode, liveHistoryDays, mergeHistory } from './logic';
+import type { HorizonMetaMap } from './types';
+import { acceptHistoryRows, acceptScorecard, liveFailureMode, liveHistoryDays, mergeHistory, normalizeBacktest } from './logic';
 import {
   HORIZONS,
   type Horizon,
@@ -173,7 +174,7 @@ export function useCoinsMeta(): CoinsMeta | null {
 
 /** `noModel`: the coin has no model by status (research, or pending): a failed /live then
  *  reads as coming soon / research, never as sample data. */
-export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean; stub?: boolean; fallback?: boolean; gbmError?: boolean; replay?: Horizon | null; coin?: CoinId; noModel?: boolean; horizons?: Horizon[] } = {}): PredictData {
+export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean; stub?: boolean; fallback?: boolean; gbmError?: boolean; replay?: Horizon | null; coin?: CoinId; noModel?: boolean; horizons?: Horizon[]; horizonMeta?: HorizonMetaMap | null } = {}): PredictData {
   const xPaused = !!opts.xPaused;
   const stub = !!opts.stub;
   const fallback = !!opts.fallback;
@@ -219,6 +220,10 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean;
   const everLive = useRef(false);
   const noModel = useRef(!!opts.noModel);
   noModel.current = !!opts.noModel;
+  const metaRef = useRef<HorizonMetaMap | null>(opts.horizonMeta ?? null);
+  metaRef.current = opts.horizonMeta ?? null;
+  // Re-poll history when horizon_meta changes how many days a horizon may ask for.
+  const daysKey = horizons.map((h) => liveHistoryDays(h, LIVE_HISTORY_DAYS, opts.horizonMeta)).join(',');
   // Set once a /live 404 has put this coin in "coming soon"; cleared by any successful /live.
   const soonRef = useRef(false);
   const fail = (k: keyof typeof failed, v: boolean) => setFailed((f) => (f[k] === v ? f : { ...f, [k]: v }));
@@ -281,7 +286,8 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean;
   });
   usePoll(isLive, POLL_MS.slow, async (signal) => {
     const hs = hKey ? (hKey.split(',') as Horizon[]) : [];
-    const res = await Promise.allSettled(hs.map((h) => getJson(`/history?source=live&horizon=${h}&days=${liveHistoryDays(h)}`, signal)));
+    // Probability-only (Family S) history is capped at 2 days by the API (422 above it).
+    const res = await Promise.allSettled(hs.map((h) => getJson(`/history?source=live&horizon=${h}&days=${liveHistoryDays(h, LIVE_HISTORY_DAYS, metaRef.current)}`, signal)));
     if (signal.aborted) return;
     const fresh: Partial<Record<string, HistoryRow[]>> = {};
     const bad: Partial<Record<Horizon, boolean>> = {};
@@ -295,7 +301,7 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean;
     setHistory((prev) => mergeHistory(prev, fresh));
     setHistoryFailed(bad);
     fail('history', res.length > 0 && res.every((r) => r.status === 'rejected'));
-  }, hKey);
+  }, `${hKey}|${daysKey}`);
   usePoll(isLive, POLL_MS.slow, async (signal) => {
     try {
       const bt = await getJson<Backtest | { status?: string }>('/backtest', signal);
@@ -305,9 +311,10 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean;
         fail('backtest', false);
         return;
       }
-      const b = bt as Backtest;
-      if (!b || !Array.isArray(b.horizons)) throw new Error('bad shape');
-      setBacktest({ ...b, windows: Array.isArray(b.windows) ? b.windows : [] });
+      // families.short (the minutes test) is folded into the usual windows / rows / extras.
+      const b = normalizeBacktest(bt);
+      if (!b) throw new Error('bad shape');
+      setBacktest(b);
       setBacktestPending(false);
       fail('backtest', false);
     } catch {
