@@ -182,7 +182,34 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stu
     },
   };
 
-  const POSTS: [string, number, string, string][] = [
+  // Sample post and headline text. PEPE keeps its original set; every other coin gets a
+  // coin-neutral set (same length, so the generated numbers are unchanged).
+  const T = coin.ticker;
+  const NEUTRAL_POSTS: [string, number, string, string][] = [
+    [`A holder says ${T} has sat through three market cycles and expects it to sit through this one too.`, 0.6, 'holder', 'longevity'],
+    ['A trader says volume looks thin tonight and they are waiting for a cleaner breakout before adding.', -0.1, 'trader', 'volume'],
+    ['A post compares the current chart to last spring and calls the setup "familiar".', 0.3, 'trader', 'chart'],
+    ['A skeptic says the recent move is all attention and attention is fading this week.', -0.5, 'skeptic', 'attention'],
+    [`Several replies note ${T} is back in rotation on timelines after a quiet week.`, 0.4, 'community', 'attention'],
+    ['A long-time holder says they stopped checking the price and only watch mention counts.', 0.2, 'holder', 'mentions'],
+    ['A post warns that large wallets moved tokens to an exchange and calls for caution.', -0.6, 'watcher', 'whales'],
+    ['A trader posts a 4h chart and says support has held twice now.', 0.5, 'trader', 'chart'],
+    ['Someone says the latest listing news is already priced in.', -0.2, 'skeptic', 'listings'],
+    [`A reply thread debates whether ${T} leads or lags the wider market.`, 0.0, 'community', 'market'],
+    ['A post celebrates a new high in holder count and calls it organic growth.', 0.7, 'holder', 'holders'],
+    ['A trader says funding rates look stretched and expects a shakeout first.', -0.4, 'trader', 'derivatives'],
+  ];
+  const NEUTRAL_NEWS: [string, number][] = [
+    ['Altcoin volumes cool as majors consolidate', -1.2],
+    ['Exchange adds new perpetual pairs for top altcoins', 1.8],
+    ['Analysts split on whether retail is back in crypto', 0.2],
+    [`On-chain data shows rising holder counts for ${T}`, 2.1],
+    ['Regulators signal closer look at crypto token marketing', -2.4],
+    ['Weekend liquidity thins across altcoin order books', -0.8],
+    [`Social mentions of ${T} climb for a third day`, 1.1],
+    ['Crypto market wrap: majors steady, altcoins mixed', 0.0],
+  ];
+  const PEPE_POSTS: [string, number, string, string][] = [
     ['Someone argues the frog has outlasted three meme-coin cycles and expects it to outlast this one too.', 0.6, 'holder', 'longevity'],
     ['A trader says volume looks thin tonight and they are waiting for a cleaner breakout before adding.', -0.1, 'trader', 'volume'],
     ['A post compares the current chart to last spring and calls the setup "familiar".', 0.3, 'trader', 'chart'],
@@ -196,6 +223,7 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stu
     ['A post celebrates a new high in holder count and calls it organic growth.', 0.7, 'holder', 'holders'],
     ['A trader says funding rates look stretched and expects a shakeout first.', -0.4, 'trader', 'derivatives'],
   ];
+  const POSTS = coin.id === 'pepe' ? PEPE_POSTS : NEUTRAL_POSTS;
   const lab = (x: number) => (x > 0.15 ? 'bullish' : x < -0.15 ? 'bearish' : 'neutral');
   const posts: Post[] = POSTS.map(([paraphrase, sentiment, role, topic], i) => ({
     created_at: iso(nowS - 90 - i * 7 * 60 - Math.floor(r() * 120)),
@@ -207,7 +235,7 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stu
     url: null,
   }));
 
-  const NEWS: [string, number][] = [
+  const PEPE_NEWS: [string, number][] = [
     ['Memecoin volumes cool as majors consolidate', -1.2],
     ['Exchange adds new perpetual pairs for top memecoins', 1.8],
     ['Analysts split on whether retail is back in crypto', 0.2],
@@ -217,6 +245,7 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stu
     ['Social mentions of memecoins climb for a third day', 1.1],
     ['Crypto market wrap: majors steady, memes mixed', 0.0],
   ];
+  const NEWS = coin.id === 'pepe' ? PEPE_NEWS : NEUTRAL_NEWS;
   const news: NewsItem[] = NEWS.map(([title, tone], i) => ({
     seendate: iso(nowS - 240 - i * 23 * 60),
     title,
