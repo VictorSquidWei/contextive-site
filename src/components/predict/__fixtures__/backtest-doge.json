@@ -1,0 +1,523 @@
+{
+ "coin": "doge",
+ "model": "doge-gbm@1.0.0",
+ "generated_at": "2026-12-19T09:56:48.233545Z",
+ "variants_tried": 20,
+ "fee_bps": 10,
+ "data_source": {
+  "provider": "Binance spot, public data archive (no key)",
+  "endpoint": "https://data.binance.vision/data/spot/{monthly|daily}/klines/{SYMBOL}/30m/{SYMBOL}-30m-{period}.zip",
+  "note": "monthly files 2024-01..2026-11, daily files 2026-12-01..2026-12-18; api.binance.com is geo-blocked from the build sandbox; same kline schema as api/v3/klines",
+  "symbol": "DOGEUSDT",
+  "interval": "30m",
+  "first_bar_open": "2024-01-01T00:00:00Z",
+  "last_bar_open": "2026-12-18T23:30:00Z",
+  "bars": 51984,
+  "bars_sha256": "86ecac4f2c793e66eca1bcf726986a3c166416b1aea3e92793511a472490b495",
+  "x_counts": "absent: price-only (attention not evaluated)"
+ },
+ "windows": [
+  {
+   "id": "gbm_2026",
+   "label": "GBM test, 2026 to date (never used for training or selection)",
+   "start": "2026-01-01T00:00:00Z",
+   "end": "2026-12-18T00:00:00Z",
+   "model": "gbm"
+  }
+ ],
+ "horizons": [
+  {
+   "horizon": "1h",
+   "window": "gbm_2026",
+   "test_n": 16683,
+   "n_eff": 8342,
+   "model_acc": 0.507342804052029,
+   "model_auc": 0.5230744636815463,
+   "price_only_acc": 0.507342804052029,
+   "price_only_auc": 0.5230744636815463,
+   "naive_acc": 0.4809087094647246,
+   "naive_auc": 0.48082888257766304,
+   "baseline_acc": 0.4960139063717557,
+   "baseline_auc": 0.5,
+   "brier_skill": 0.0011824401988862476,
+   "direction_hit_rate": 0.5099202781274351,
+   "band_coverage": 0.8179584007672481,
+   "mae_pct": 0.004757165553511192,
+   "naive_mae_pct": 0.004761527284051966,
+   "ret_after_fees": -0.9999984737325788,
+   "ret_buy_hold": -0.6115711050892356,
+   "test_start": "2026-01-01T00:00:00Z",
+   "test_end": "2026-12-18T23:00:00Z"
+  },
+  {
+   "horizon": "3h",
+   "window": "gbm_2026",
+   "test_n": 16787,
+   "n_eff": 2798,
+   "model_acc": 0.5058676356704593,
+   "model_auc": 0.5296381834147216,
+   "price_only_acc": 0.5058676356704593,
+   "price_only_auc": 0.5296381834147216,
+   "naive_acc": 0.48960505152796807,
+   "naive_auc": 0.48906859793416524,
+   "baseline_acc": 0.48513730863167925,
+   "baseline_auc": 0.5,
+   "brier_skill": 0.0015801684018932338,
+   "direction_hit_rate": 0.5013403228688866,
+   "band_coverage": 0.8427354500506344,
+   "mae_pct": 0.00831128334438837,
+   "naive_mae_pct": 0.008310356880284657,
+   "ret_after_fees": -0.9949374249528196,
+   "ret_buy_hold": -0.5982152843000799,
+   "test_start": "2026-01-01T00:00:00Z",
+   "test_end": "2026-12-18T21:00:00Z"
+  },
+  {
+   "horizon": "6h",
+   "window": "gbm_2026",
+   "test_n": 16808,
+   "n_eff": 1401,
+   "model_acc": 0.514278914802475,
+   "model_auc": 0.5355896165135512,
+   "price_only_acc": 0.514278914802475,
+   "price_only_auc": 0.5355896165135512,
+   "naive_acc": 0.47685625892432176,
+   "naive_auc": 0.475873365170458,
+   "baseline_acc": 0.4795335554497858,
+   "baseline_auc": 0.5,
+   "brier_skill": 0.002921797237171786,
+   "direction_hit_rate": 0.5171941932413137,
+   "band_coverage": 0.836684911946692,
+   "mae_pct": 0.01204983537302792,
+   "naive_mae_pct": 0.012082959443856681,
+   "ret_after_fees": -0.9056416510062234,
+   "ret_buy_hold": -0.5828594664805197,
+   "test_start": "2026-01-01T00:00:00Z",
+   "test_end": "2026-12-18T18:00:00Z"
+  },
+  {
+   "horizon": "12h",
+   "window": "gbm_2026",
+   "test_n": 16818,
+   "n_eff": 701,
+   "model_acc": 0.5029135450112974,
+   "model_auc": 0.5224220401356612,
+   "price_only_acc": 0.5029135450112974,
+   "price_only_auc": 0.5224220401356612,
+   "naive_acc": 0.4878701391366393,
+   "naive_auc": 0.4859589543869593,
+   "baseline_acc": 0.47050778927339754,
+   "baseline_auc": 0.5,
+   "brier_skill": 0.0010012727680693834,
+   "direction_hit_rate": 0.5001189202045427,
+   "band_coverage": 0.8894042097752408,
+   "mae_pct": 0.017100590994231505,
+   "naive_mae_pct": 0.01711319942660309,
+   "ret_after_fees": -0.6270554333298884,
+   "ret_buy_hold": -0.6021105629752843,
+   "test_start": "2026-01-01T00:00:00Z",
+   "test_end": "2026-12-18T12:00:00Z"
+  },
+  {
+   "horizon": "24h",
+   "window": "gbm_2026",
+   "test_n": 16818,
+   "n_eff": 351,
+   "model_acc": 0.48876204067070994,
+   "model_auc": 0.5396527464165121,
+   "price_only_acc": 0.48876204067070994,
+   "price_only_auc": 0.5396527464165121,
+   "naive_acc": 0.4776430015459627,
+   "naive_auc": 0.4737573343701085,
+   "baseline_acc": 0.5420977524081342,
+   "baseline_auc": 0.5,
+   "brier_skill": 0.000737334969284853,
+   "direction_hit_rate": 0.5000594601022714,
+   "band_coverage": 0.9021286716613153,
+   "mae_pct": 0.024730302793199647,
+   "naive_mae_pct": 0.02480759503795396,
+   "ret_after_fees": -0.6691461673702228,
+   "ret_buy_hold": -0.6108115110525267,
+   "test_start": "2026-01-01T00:00:00Z",
+   "test_end": "2026-12-18T00:00:00Z"
+  }
+ ],
+ "extras": {
+  "1h": {
+   "feature_set": "price",
+   "logloss_model": 0.6928003927976981,
+   "logloss_climatology": 0.693392425964704,
+   "logloss_naive": 0.7020034110356796,
+   "brier_model": 0.24982685532424354,
+   "brier_climatology": 0.25012261035337574,
+   "brier_naive": 0.2544091290535276,
+   "skill_vs_climatology": {
+    "logloss_skill": 0.0008538212198988537,
+    "logloss_skill_ci95": [
+     -3.0754947048428066e-05,
+     0.001763787304737513
+    ],
+    "p_one_sided": 0.033,
+    "brier_skill": 0.0011824401988862476,
+    "brier_skill_ci95": [
+     -4.219313082288733e-05,
+     0.0024417639531455035
+    ],
+    "block_days": 1,
+    "n_blocks": 352,
+    "n_boot": 2000,
+    "seed": 0
+   },
+   "skill_vs_naive": {
+    "logloss_skill": 0.013109648889603198,
+    "logloss_skill_ci95": [
+     0.010300235354636134,
+     0.01600221882864889
+    ],
+    "p_one_sided": 0.0,
+    "brier_skill": 0.01801143593522514,
+    "brier_skill_ci95": [
+     0.014156731450628481,
+     0.021974930829983176
+    ],
+    "block_days": 1,
+    "n_blocks": 352,
+    "n_boot": 2000,
+    "seed": 0
+   },
+   "logloss_skill_vs_price_only": null,
+   "holm_vs_climatology": {
+    "p": 0.033,
+    "p_holm": 0.099,
+    "reject_at_0.05": false
+   },
+   "serve": "gbm",
+   "holdout": {
+    "n": 2819,
+    "acc": 0.513657325292657,
+    "auc": 0.5249563586503497,
+    "brier": 0.2497474325589041,
+    "brier_skill": 0.0013955568321291079,
+    "logloss": 0.6926429097083113,
+    "skill_vs_climatology": {
+     "logloss_skill": 0.0010055729728722929,
+     "logloss_skill_ci95": [
+      -0.0011110741580863282,
+      0.0031151056021450517
+     ],
+     "p_one_sided": 0.1885,
+     "brier_skill": 0.0013955568321291079,
+     "brier_skill_ci95": [
+      -0.001534862749555277,
+      0.004317024382183163
+     ],
+     "block_days": 1,
+     "n_blocks": 59,
+     "n_boot": 2000,
+     "seed": 0
+    }
+   }
+  },
+  "3h": {
+   "feature_set": "price",
+   "logloss_model": 0.6930762027184191,
+   "logloss_climatology": 0.6938675835261648,
+   "logloss_naive": 0.7002583100258719,
+   "brier_model": 0.24996454438160212,
+   "brier_climatology": 0.25036015558855623,
+   "brier_naive": 0.2535394948472033,
+   "skill_vs_climatology": {
+    "logloss_skill": 0.0011405357831014706,
+    "logloss_skill_ci95": [
+     3.214471465586844e-05,
+     0.0021926571661739364
+    ],
+    "p_one_sided": 0.0225,
+    "brier_skill": 0.0015801684018932338,
+    "brier_skill_ci95": [
+     4.593383500132443e-05,
+     0.0030369572378075773
+    ],
+    "block_days": 1,
+    "n_blocks": 352,
+    "n_boot": 2000,
+    "seed": 0
+   },
+   "skill_vs_naive": {
+    "logloss_skill": 0.010256368549467765,
+    "logloss_skill_ci95": [
+     0.006486094672620948,
+     0.01423630439207129
+    ],
+    "p_one_sided": 0.0,
+    "brier_skill": 0.014100171918996818,
+    "brier_skill_ci95": [
+     0.008914737643501333,
+     0.019555806082248234
+    ],
+    "block_days": 1,
+    "n_blocks": 352,
+    "n_boot": 2000,
+    "seed": 0
+   },
+   "logloss_skill_vs_price_only": null,
+   "holm_vs_climatology": {
+    "p": 0.0225,
+    "p_holm": 0.09,
+    "reject_at_0.05": false
+   },
+   "serve": "gbm",
+   "holdout": {
+    "n": 2824,
+    "acc": 0.5258498583569405,
+    "auc": 0.5320892699849715,
+    "brier": 0.24951842840050828,
+    "brier_skill": 0.002632663194607865,
+    "logloss": 0.6921838454496447,
+    "skill_vs_climatology": {
+     "logloss_skill": 0.0018997884569291745,
+     "logloss_skill_ci95": [
+      -0.0004471493254924685,
+      0.004187320343596301
+     ],
+     "p_one_sided": 0.054,
+     "brier_skill": 0.002632663194607865,
+     "brier_skill_ci95": [
+      -0.0006198845949318188,
+      0.0058008093759192485
+     ],
+     "block_days": 1,
+     "n_blocks": 59,
+     "n_boot": 2000,
+     "seed": 0
+    }
+   }
+  },
+  "6h": {
+   "feature_set": "price",
+   "logloss_model": 0.6924210401852611,
+   "logloss_climatology": 0.6938857434640717,
+   "logloss_naive": 0.7028166191039483,
+   "brier_model": 0.24963772253946243,
+   "brier_climatology": 0.25036925072450206,
+   "brier_naive": 0.25481437410756796,
+   "skill_vs_climatology": {
+    "logloss_skill": 0.0021108709792745373,
+    "logloss_skill_ci95": [
+     0.0002080992198532694,
+     0.004004095038818201
+    ],
+    "p_one_sided": 0.0125,
+    "brier_skill": 0.002921797237171786,
+    "brier_skill_ci95": [
+     0.00028803225271028523,
+     0.005539094925799939
+    ],
+    "block_days": 1,
+    "n_blocks": 352,
+    "n_boot": 2000,
+    "seed": 0
+   },
+   "skill_vs_naive": {
+    "logloss_skill": 0.014791310615194342,
+    "logloss_skill_ci95": [
+     0.009978550707305573,
+     0.01968486365400668
+    ],
+    "p_one_sided": 0.0,
+    "brier_skill": 0.020315382859525277,
+    "brier_skill_ci95": [
+     0.01372122859755959,
+     0.027009108440162403
+    ],
+    "block_days": 1,
+    "n_blocks": 352,
+    "n_boot": 2000,
+    "seed": 0
+   },
+   "logloss_skill_vs_price_only": null,
+   "holm_vs_climatology": {
+    "p": 0.0125,
+    "p_holm": 0.0625,
+    "reject_at_0.05": false
+   },
+   "serve": "gbm",
+   "holdout": {
+    "n": 2829,
+    "acc": 0.5394132202191587,
+    "auc": 0.5642163311241716,
+    "brier": 0.24864188679703847,
+    "brier_skill": 0.006506611419273889,
+    "logloss": 0.6904285672961693,
+    "skill_vs_climatology": {
+     "logloss_skill": 0.0046984480528032835,
+     "logloss_skill_ci95": [
+      0.0009731885688495618,
+      0.008658463868320646
+     ],
+     "p_one_sided": 0.006,
+     "brier_skill": 0.006506611419273889,
+     "brier_skill_ci95": [
+      0.0013482040874298524,
+      0.011982194567983532
+     ],
+     "block_days": 1,
+     "n_blocks": 59,
+     "n_boot": 2000,
+     "seed": 0
+    }
+   }
+  },
+  "12h": {
+   "feature_set": "price",
+   "logloss_model": 0.6930760945600362,
+   "logloss_climatology": 0.6935772655363345,
+   "logloss_naive": 0.7006064561020057,
+   "brier_model": 0.24996450548766627,
+   "brier_climatology": 0.25021503899237074,
+   "brier_naive": 0.25371298608633613,
+   "skill_vs_climatology": {
+    "logloss_skill": 0.0007225885293554724,
+    "logloss_skill_ci95": [
+     -0.00010241562870067499,
+     0.001522284796643103
+    ],
+    "p_one_sided": 0.0355,
+    "brier_skill": 0.0010012727680693834,
+    "brier_skill_ci95": [
+     -0.00014214052335405068,
+     0.00210919110829674
+    ],
+    "block_days": 2,
+    "n_blocks": 176,
+    "n_boot": 2000,
+    "seed": 0
+   },
+   "skill_vs_naive": {
+    "logloss_skill": 0.010748347344479936,
+    "logloss_skill_ci95": [
+     0.0049517733485471725,
+     0.016302637114700102
+    ],
+    "p_one_sided": 0.0005,
+    "brier_skill": 0.014774492455006949,
+    "brier_skill_ci95": [
+     0.006812164895049791,
+     0.022371834984475956
+    ],
+    "block_days": 2,
+    "n_blocks": 176,
+    "n_boot": 2000,
+    "seed": 0
+   },
+   "logloss_skill_vs_price_only": null,
+   "holm_vs_climatology": {
+    "p": 0.0355,
+    "p_holm": 0.099,
+    "reject_at_0.05": false
+   },
+   "serve": "gbm",
+   "holdout": {
+    "n": 2828,
+    "acc": 0.559052333804809,
+    "auc": 0.5894909575758313,
+    "brier": 0.2492960538956197,
+    "brier_skill": 0.004386149183440491,
+    "logloss": 0.6917389780506733,
+    "skill_vs_climatology": {
+     "logloss_skill": 0.0031657922040676523,
+     "logloss_skill_ci95": [
+      0.0007233591254899252,
+      0.005725899781175828
+     ],
+     "p_one_sided": 0.003,
+     "brier_skill": 0.004386149183440491,
+     "brier_skill_ci95": [
+      0.0010024266455253672,
+      0.007932064283921417
+     ],
+     "block_days": 2,
+     "n_blocks": 30,
+     "n_boot": 2000,
+     "seed": 0
+    }
+   }
+  },
+  "24h": {
+   "feature_set": "price",
+   "logloss_model": 0.692511798274071,
+   "logloss_climatology": 0.6928819263467684,
+   "logloss_naive": 0.7026587429149139,
+   "brier_model": 0.2496831373929462,
+   "brier_climatology": 0.2498673733449968,
+   "brier_naive": 0.25473569984540384,
+   "skill_vs_climatology": {
+    "logloss_skill": 0.0005341863579106931,
+    "logloss_skill_ci95": [
+     -0.0030973368622592536,
+     0.004151928055760769
+    ],
+    "p_one_sided": 0.376,
+    "brier_skill": 0.000737334969284853,
+    "brier_skill_ci95": [
+     -0.004291666901179286,
+     0.005751237169933614
+    ],
+    "block_days": 2,
+    "n_blocks": 176,
+    "n_boot": 2000,
+    "seed": 0
+   },
+   "skill_vs_naive": {
+    "logloss_skill": 0.014440786147126294,
+    "logloss_skill_ci95": [
+     0.0046203595058808165,
+     0.02404429027986122
+    ],
+    "p_one_sided": 0.002,
+    "brier_skill": 0.019834528319053746,
+    "brier_skill_ci95": [
+     0.006345921878248004,
+     0.032959933246019785
+    ],
+    "block_days": 2,
+    "n_blocks": 176,
+    "n_boot": 2000,
+    "seed": 0
+   },
+   "logloss_skill_vs_price_only": null,
+   "holm_vs_climatology": {
+    "p": 0.376,
+    "p_holm": 0.376,
+    "reject_at_0.05": false
+   },
+   "serve": "gbm",
+   "holdout": {
+    "n": 2829,
+    "acc": 0.5478967833156593,
+    "auc": 0.5660576334168824,
+    "brier": 0.24818808156901276,
+    "brier_skill": 0.00617252890564679,
+    "logloss": 0.6895191221471572,
+    "skill_vs_climatology": {
+     "logloss_skill": 0.00445728765022857,
+     "logloss_skill_ci95": [
+      -0.003812259616597341,
+      0.01288320856731952
+     ],
+     "p_one_sided": 0.1575,
+     "brier_skill": 0.00617252890564679,
+     "brier_skill_ci95": [
+      -0.005278610199944805,
+      0.017845342576593523
+     ],
+     "block_days": 2,
+     "n_blocks": 30,
+     "n_boot": 2000,
+     "seed": 0
+    }
+   }
+  }
+ },
+ "notes": "Fractions, unrounded. Feature set per horizon frozen on val_select (Jul-Oct 2025) before the test slice was scored once. Price-only: no X counts yet. Skill CIs: contiguous-day block bootstrap (1-day blocks at 1h/3h/6h, 2-day at 12h/24h). Holm p-values are reported, not a gate. Trading return is illustrative (long/flat, 10 bps per side, no slippage)."
+}

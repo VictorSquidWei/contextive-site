@@ -168,6 +168,21 @@ export interface BacktestExtras {
   logloss_skill_vs_climatology?: BacktestSkill | null;
   /** vs the price-only model; null when the model is the price-only model */
   logloss_skill_vs_price_only?: BacktestSkill | null;
+  /** newer backtests (SOL, DOGE, ADA): block-bootstrap skill vs climatology and vs naive */
+  skill_vs_climatology?: BacktestBlockSkill | null;
+  skill_vs_naive?: BacktestBlockSkill | null;
+  /** Holm correction across the horizons, vs climatology */
+  holm_vs_climatology?: { p?: number | null; p_holm?: number | null; 'reject_at_0.05'?: boolean | null } | null;
+}
+
+/** Skill with a block-bootstrap 95% interval (newer backtest format). */
+export interface BacktestBlockSkill {
+  logloss_skill?: number | null;
+  logloss_skill_ci95?: [number, number] | null;
+  p_one_sided?: number | null;
+  block_days?: number | null;
+  n_blocks?: number | null;
+  n_boot?: number | null;
 }
 
 export interface Backtest {
