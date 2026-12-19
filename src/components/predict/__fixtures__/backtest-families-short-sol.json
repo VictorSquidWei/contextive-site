@@ -1,0 +1,165 @@
+{
+ "short": {
+  "model": "sol-gbm-short@1.0.0",
+  "generated_at": "2026-12-19T20:28:55.457584Z",
+  "notes": "Fractions, unrounded. Config per horizon frozen by purged walk-forward CV on 2024-2025 (selection.json merged before the read); the 2026 test was read once from per-call rows. Skill = 1 - LL_gbm / LL_ref with a contiguous 1-day block bootstrap (5000 reps, seed 20261220). Holm over the coin's 4 horizons. Dead-band rows (|move| <= dead band) are excluded from log loss and the before-cost hit rate, and count as misses after cost. Klines carry no bid/ask; the after-cost view describes move sizes against a flat 10 bps round trip. No profit claim. variants_tried is per coin; the family total is 48.",
+  "horizons": {
+   "1m": {
+    "serve": "gbm",
+    "badge": true,
+    "caveat": "probability quality only; not tradeable after costs",
+    "test_start": "2026-01-01T00:00:00Z",
+    "test_end": "2026-12-19T16:56:00Z",
+    "n": 377727,
+    "n_eff": 377727,
+    "n_scored": 377727,
+    "n_dead": 130169,
+    "dead_share": 0.2562906579299699,
+    "days": 353,
+    "hit_rate": 0.5115069878510141,
+    "auc": 0.5168087732554901,
+    "log_loss": 0.6927369374567507,
+    "log_loss_climatology": 0.6931498624070022,
+    "skill_vs_climatology": {
+     "log_loss": 0.0005957224730848143,
+     "log_loss_ci95": [
+      0.0004214444381979654,
+      0.0007669820404984178
+     ],
+     "brier": 0.0008255070983441692,
+     "brier_ci95": [
+      0.0005842916344476507,
+      0.0010622302855993774
+     ],
+     "p_one_sided": 0.0,
+     "n_blocks": 353,
+     "block_days": 1
+    },
+    "skill_vs_naive": {
+     "log_loss": 0.009277481248888386,
+     "log_loss_ci95": [
+      0.008697450157477832,
+      0.009877568481891707
+     ]
+    }
+   },
+   "5m": {
+    "serve": "gbm",
+    "badge": true,
+    "caveat": "probability quality only; not tradeable after costs",
+    "test_start": "2026-01-01T00:00:00Z",
+    "test_end": "2026-12-19T16:56:00Z",
+    "n": 450298,
+    "n_eff": 90059,
+    "n_scored": 450298,
+    "n_dead": 57594,
+    "dead_share": 0.11339812401061643,
+    "days": 353,
+    "hit_rate": 0.5184300174551075,
+    "auc": 0.5292640552698696,
+    "log_loss": 0.6920178422648202,
+    "log_loss_climatology": 0.6931749188710541,
+    "skill_vs_climatology": {
+     "log_loss": 0.0016692418821476762,
+     "log_loss_ci95": [
+      0.0013057236130695205,
+      0.002020687643688035
+     ],
+     "brier": 0.0023113982238687214,
+     "brier_ci95": [
+      0.001808916670957361,
+      0.0027970489298729806
+     ],
+     "p_one_sided": 0.0,
+     "n_blocks": 353,
+     "block_days": 1
+    },
+    "skill_vs_naive": {
+     "log_loss": 0.013734927671910313,
+     "log_loss_ci95": [
+      0.012896205867726652,
+      0.014559637214264896
+     ]
+    }
+   },
+   "15m": {
+    "serve": "gbm",
+    "badge": false,
+    "caveat": null,
+    "test_start": "2026-01-01T00:00:00Z",
+    "test_end": "2026-12-19T16:56:00Z",
+    "n": 474599,
+    "n_eff": 31639,
+    "n_scored": 474599,
+    "n_dead": 33283,
+    "dead_share": 0.06553293875348998,
+    "days": 353,
+    "hit_rate": 0.5146386739120815,
+    "auc": 0.5277040380301521,
+    "log_loss": 0.6929801893577668,
+    "log_loss_climatology": 0.6932002316091387,
+    "skill_vs_climatology": {
+     "log_loss": 0.0003174295698965546,
+     "log_loss_ci95": [
+      -0.000607305001620595,
+      0.0012007657939109458
+     ],
+     "brier": 0.0004482146781299434,
+     "brier_ci95": [
+      -0.0008265026643604233,
+      0.0016649132739464548
+     ],
+     "p_one_sided": 0.2448,
+     "n_blocks": 353,
+     "block_days": 1
+    },
+    "skill_vs_naive": {
+     "log_loss": 0.013760473457012146,
+     "log_loss_ci95": [
+      0.012145562706208684,
+      0.015253525796755209
+     ]
+    }
+   },
+   "30m": {
+    "serve": "gbm",
+    "badge": false,
+    "caveat": null,
+    "test_start": "2026-01-01T00:00:00Z",
+    "test_end": "2026-12-19T16:56:00Z",
+    "n": 484131,
+    "n_eff": 16137,
+    "n_scored": 484131,
+    "n_dead": 23736,
+    "dead_share": 0.046736645617848765,
+    "days": 353,
+    "hit_rate": 0.5121836858205734,
+    "auc": 0.5229644454099063,
+    "log_loss": 0.6934925015730427,
+    "log_loss_climatology": 0.6932023991864715,
+    "skill_vs_climatology": {
+     "log_loss": -0.000418495935547325,
+     "log_loss_ci95": [
+      -0.0019283027817243558,
+      0.0010412712668789843
+     ],
+     "brier": -0.0005658549622473696,
+     "brier_ci95": [
+      -0.0026384541650771643,
+      0.0014349474924522806
+     ],
+     "p_one_sided": 0.7122,
+     "n_blocks": 353,
+     "block_days": 1
+    },
+    "skill_vs_naive": {
+     "log_loss": 0.012124218787499252,
+     "log_loss_ci95": [
+      0.00983260273746923,
+      0.014335757351130076
+     ]
+    }
+   }
+  }
+ }
+}
