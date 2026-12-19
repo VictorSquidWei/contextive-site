@@ -11,9 +11,9 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { createPortal } from 'react-dom';
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Delta, LABEL, PANEL, PanelHead, Px, SampleTag } from './atoms';
-import { COINS, COIN_IDS, coinPath, resolvePredictRoute, type CoinConfig, type CoinId } from './coins';
+import { COINS, COIN_IDS, coinPath, coinTreatment, resolveCoin, resolvePredictRoute, type CoinConfig, type CoinId } from './coins';
 import { LIVE_HISTORY_DAYS, mockFallback, mockForced, mockGbmError, mockStub, mockXPaused, REPLAY_DAYS } from './config';
-import { usePredictData, type PredictData, type ReplayData } from './usePredictData';
+import { useCoinsMeta, usePredictData, type PredictData, type ReplayData } from './usePredictData';
 import { useLivePrice, useNow, usePrefersReducedMotion, type LiveTick } from './useLivePrice';
 import { MainChart, TrackRecordChart } from './charts';
 import { featureSentence, edgeText, extrasFor, heldOutRead, calledDir, rollingScale, type TrackStats, topBaseline, beatsText, calibrationVerdict, inBandOf, MIN_CAL_N, trackStats, type CalBin, bestHorizon, callLean, callSummary, chanceOf, forecastHeadline, stripScale, stripY, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout, qualityVerdict, typicalMissText, brierText, type QualityKind, qualityCallNote, defaultTrackSource, recordSpan, REPLAY_LABEL, warmingCell, warmingLead, warmingRule } from './logic';
@@ -72,7 +72,9 @@ function useNavHeight() {
 // ── Status bar ────────────────────────────────────────────────────────────────
 /** Sticks under the site nav. Once the price panel scrolls away it carries a compact
  *  price + selected call, so the number you came for is always on screen. */
-function StatusBar({ d, tick, now, compact, sel, stub, soon }: { d: PredictData; tick: LiveTick; now: number; compact: boolean; sel: Prediction | undefined; stub: boolean; soon: boolean }) {
+/** `noModel`: the coin shows no model output (coming soon, or research only). */
+function StatusBar({ d, tick, now, compact, sel, stub, noModel }: { d: PredictData; tick: LiveTick; now: number; compact: boolean; sel: Prediction | undefined; stub: boolean; noModel: 'soon' | 'research' | null }) {
+  const soon = noModel != null;
   const navH = useNavHeight();
   const bar = useRef<HTMLDivElement>(null);
   // Keyboard focus and in-page jumps land below the nav + this bar, not under them.
@@ -97,7 +99,7 @@ function StatusBar({ d, tick, now, compact, sel, stub, soon }: { d: PredictData;
       </span>
     );
   } else if (soon) {
-    badge = <span className="inline-flex items-center gap-2 px-2 py-1 border border-dashed border-ink/50 text-ink">Model coming soon</span>;
+    badge = <span className="inline-flex items-center gap-2 px-2 py-1 border border-dashed border-ink/50 text-ink">{noModel === 'research' ? 'Research only' : 'Model coming soon'}</span>;
   } else if (d.mode === 'connecting') {
     badge = <span className="inline-flex items-center gap-2 px-2 py-1 border border-ink/30 text-muted">Connecting</span>;
   } else if (d.liveStale) {
@@ -1872,12 +1874,12 @@ function CoinSwitcher({ current }: { current: CoinId }) {
 }
 
 /** Thin-market warning (SafeMoon). Always on screen for that coin, whatever the data mode. */
-function LiquidityNote({ coin }: { coin: CoinConfig }) {
+function LiquidityNote({ coin, calls }: { coin: CoinConfig; calls: boolean }) {
   if (!coin.lowLiquidity) return null;
   return (
     <div className="px-3 sm:px-4 py-2 border-b border-dashed border-ink/40 text-[12px] text-ink" role="note">
       <span className="small-caps text-[10px] tracking-[0.2em] text-ink mr-2">Low liquidity</span>
-      {coin.lowLiquidity}. A few trades can move it a long way, so its price and any call on it are much less reliable than for a liquid coin.
+      {coin.lowLiquidity}. A few trades can move it a long way, so its price{calls ? ' and any call on it are' : ' is'} much less reliable than for a liquid coin.
     </div>
   );
 }
@@ -1914,18 +1916,91 @@ function ComingSoon({ coin, price, change24h, source }: { coin: CoinConfig; pric
   );
 }
 
+/** Research-only coin (failed the liquidity gate, no model planned): price, why there is no
+ *  model, and X attention only when the API provides it (no placeholder otherwise). */
+function ResearchOnly({ coin, d, price, change24h, source, sample }: { coin: CoinConfig; d: PredictData; price: number | null; change24h: number | null | undefined; source: string; sample: boolean }) {
+  const r = coin.research;
+  const s = d.mode === 'live' ? d.live?.sentiment : null;
+  const has = (v: number | null | undefined): v is number => v != null && Number.isFinite(v);
+  const attention = s && (has(s.posts_24h) || has(s.mentions_last_hour)) ? s : null;
+  return (
+    <div className="p-2 sm:p-3 grid gap-2 sm:gap-3">
+      <section className={`${PANEL} min-w-0`} aria-label={`${coin.name}: price, research only`}>
+        <PanelHead title={`${coin.ticker} · research only`} sample={sample} />
+        <div className="grid sm:grid-cols-2">
+          <div className="p-4 sm:p-6 sm:border-r border-ink/10 min-w-0">
+            <div className={LABEL}>Actual · last trade</div>
+            <div className="mt-2 font-mono font-bold text-[40px] sm:text-[48px] leading-none tracking-tight text-ink">
+              <Px value={price} sig={coin.sig} />
+            </div>
+            <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 font-mono text-[12px] text-muted">
+              {change24h != null && <span>24h <Delta v={change24h} /></span>}
+              <span>{price == null ? 'No live price yet' : source}</span>
+            </div>
+          </div>
+          <div className="p-4 sm:p-6 min-w-0 border-t sm:border-t-0 border-ink/10">
+            <h2 id="pd-research" className="font-display font-bold text-[22px] sm:text-[26px] leading-tight text-ink">Why no model</h2>
+            <p className="mt-2 text-[13px] text-muted leading-relaxed max-w-[52ch]">
+              {coin.name} failed the liquidity gate: too few trades for a model to learn from, so none is planned.
+            </p>
+            {r && (
+              <dl className="mt-4 grid grid-cols-2 gap-px bg-ink/10 border border-ink/10 max-w-[420px]">
+                <div className="bg-paper p-3">
+                  <dt className={LABEL}>Zero-volume bars</dt>
+                  <dd className="mt-1 font-mono font-bold text-[20px] text-ink tabular-nums">~{Math.round(r.zeroVolumeShare * 100)}%</dd>
+                  <dd className="text-[11px] text-muted leading-snug">of 30-minute bars</dd>
+                </div>
+                <div className="bg-paper p-3">
+                  <dt className={LABEL}>Median volume</dt>
+                  <dd className="mt-1 font-mono font-bold text-[20px] text-ink tabular-nums">~${fmtNum(r.medianDailyVolumeUsd)}</dd>
+                  <dd className="text-[11px] text-muted leading-snug">a day</dd>
+                </div>
+              </dl>
+            )}
+            <p className="mt-4 text-[13px]">
+              <Link to="/predict" className="text-ink underline underline-offset-4 decoration-ink/40 hover:decoration-ink">See every coin</Link>
+            </p>
+          </div>
+        </div>
+      </section>
+      {attention && (
+        <section className={`${PANEL} min-w-0`} aria-label={`X attention for ${coin.name}`}>
+          <PanelHead title="X attention" sample={false} />
+          <div className="grid grid-cols-3 divide-x divide-ink/10 text-center">
+            <div className="p-3">
+              <div className={LABEL}>Posts 24h</div>
+              <div className="mt-1 font-mono font-bold text-[16px] text-ink tabular-nums">{fmtNum(attention.posts_24h)}</div>
+            </div>
+            <div className="p-3">
+              <div className={LABEL}>Last hour</div>
+              <div className="mt-1 font-mono font-bold text-[16px] text-ink tabular-nums">{fmtNum(attention.mentions_last_hour)}</div>
+            </div>
+            <div className="p-3">
+              <div className={LABEL}>Velocity</div>
+              <div className="mt-1 font-mono font-bold text-[16px] text-ink tabular-nums">{has(attention.mention_velocity_pct) ? `${attention.mention_velocity_pct > 0 ? '+' : attention.mention_velocity_pct < 0 ? '−' : ''}${Math.abs(Math.round(attention.mention_velocity_pct))}%` : '—'}</div>
+            </div>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
 // ── Page ─────────────────────────────────────────────────────────────────────
 /** /predict/:coin. Unknown coins go to the index; the page is keyed by coin so nothing
  *  (data, caches, charts, the replay toggle) carries over from one coin to the next. */
 export default function PredictPage() {
   const { coin: param } = useParams();
   const { search, hash } = useLocation();
+  // Status, name and liquidity flag from GET /v1/predict/coins when it answers; COINS otherwise.
+  const meta = useCoinsMeta();
   const route = resolvePredictRoute(param ?? '', search, hash);
+  const coin = useMemo(() => (route.kind === 'coin' ? resolveCoin(COINS[route.coin], meta?.[route.coin]) : null), [route.kind === 'coin' ? route.coin : null, meta]);
   if (route.kind === 'redirect') return <Navigate to={route.to} replace />;
-  if (route.kind !== 'coin') return <Navigate to="/predict" replace />;
+  if (route.kind !== 'coin' || !coin) return <Navigate to="/predict" replace />;
   return (
-    <CoinCtx.Provider value={COINS[route.coin]}>
-      <CoinPredictPage key={route.coin} coin={COINS[route.coin]} />
+    <CoinCtx.Provider value={coin}>
+      <CoinPredictPage key={route.coin} coin={coin} />
     </CoinCtx.Provider>
   );
 }
@@ -1940,7 +2015,7 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
   // unless the visitor picks one. The replay is fetched only while it is shown.
   const [userSrc, setUserSrc] = useState<TrackSource | null>(null);
   const [replayOn, setReplayOn] = useState(false);
-  const d = usePredictData(forced, { xPaused: mockXPaused(search), stub: mockStub(search), fallback: mockFallback(search), gbmError: mockGbmError(search), replay: replayOn ? horizon : null, coin: coin.id });
+  const d = usePredictData(forced, { xPaused: mockXPaused(search), stub: mockStub(search), fallback: mockFallback(search), gbmError: mockGbmError(search), replay: replayOn ? horizon : null, coin: coin.id, noModel: coin.status === 'research' || coin.status === 'pending' });
   const trackSrc = userSrc ?? defaultTrackSource(d.scorecard);
   useEffect(() => setReplayOn(trackSrc === 'replay'), [trackSrc]);
   const sample = d.mode === 'sample';
@@ -1948,7 +2023,12 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
   const now = useNow(1000);
   // "Coming soon" still shows the Binance price where the coin has a market.
   const tick = useLivePrice(d.mode === 'live' || d.mode === 'soon' ? 'live' : d.mode === 'sample' ? 'sample' : 'off', sample ? d.live?.price.last ?? null : null, coin.binance);
-  const soon = d.mode === 'soon' || d.live?.model_status === 'none';
+  // Research coins have no model by design; pending ones, or a /live 404 / model_status none,
+  // read coming soon. Neither shows any model output.
+  const treatment = coinTreatment(coin.status, d.mode === 'soon' || d.live?.model_status === 'none');
+  const research = treatment === 'research';
+  const soon = treatment !== 'model';
+  const noModel = research ? 'research' : soon ? 'soon' : null;
   const feed = useMemo(() => toFeed(d.posts, d.news), [d.posts, d.news]);
   const [winPick, setWin] = useState<string | null>(null);
   const windows = d.backtest?.windows ?? [];
@@ -1996,11 +2076,11 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
 
   useEffect(() => {
     const prev = document.title;
-    document.title = `${coin.ticker} live predictions · Contextive`;
+    document.title = research ? `${coin.ticker} price and attention · Contextive` : `${coin.ticker} live predictions · Contextive`;
     return () => {
       document.title = prev;
     };
-  }, [coin.ticker]);
+  }, [coin.ticker, research]);
 
   return (
     <main className="pb-16">
@@ -2013,7 +2093,11 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
           {coin.name === coin.ticker ? coin.ticker : `${coin.name} (${coin.ticker})`}
           {soon ? '' : ', predicted live.'}
         </h1>
-        {soon ? (
+        {research ? (
+          <p className="mt-3 max-w-2xl text-[15px] text-muted leading-relaxed">
+            Research only: {coin.name} trades too thinly for a meaningful model. This page tracks its price and X attention.
+          </p>
+        ) : soon ? (
           <p className="mt-3 max-w-2xl text-[15px] text-muted leading-relaxed">
             Its model isn't live yet. Once it is, this page shows its call for the next 1, 3, 6, 12 and 24 hours, each
             scored when its time comes.
@@ -2029,8 +2113,8 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
       <div className="max-w-screen-xl mx-auto px-3 sm:px-6 lg:px-12">
         {/* The terminal always renders on the dark tokens, whatever the site theme. */}
         <div className="dark bg-paper text-ink border border-ink/20 dossier-shadow-deep">
-          <StatusBar d={d} tick={tick} now={now} compact={heroOut} sel={sel} stub={stub} soon={soon} />
-          <LiquidityNote coin={coin} />
+          <StatusBar d={d} tick={tick} now={now} compact={heroOut} sel={soon ? undefined : sel} stub={stub} noModel={noModel} />
+          <LiquidityNote coin={coin} calls={!soon} />
           {sample && (
             <div className="px-3 sm:px-4 py-2 border-b border-dashed border-ink/30 text-[12px] text-muted bg-ink/[0.03]" role="note">
               <span className="small-caps text-[10px] tracking-[0.2em] text-ink mr-2">Sample data</span>
@@ -2039,7 +2123,7 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
                 : 'The prediction API is not answering yet, so every number below is generated sample data, not a measurement.'}
             </div>
           )}
-          {anyStub && (
+          {anyStub && !soon && (
             <div className="pd-stub px-3 sm:px-4 py-2 border-b border-dashed border-ink/30 text-[12px] text-muted" role="note">
               <span className="small-caps text-[10px] tracking-[0.2em] text-ink mr-2">Placeholder{d.live?.model_status === 'stub' ? ' model' : ''}</span>
               {d.live?.model_status === 'stub'
@@ -2049,7 +2133,9 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
                   : `Prediction models are unavailable for the ${stubCalls.map((p) => p.horizon).join(', ')} call${stubCalls.length === 1 ? '' : 's'}; ${stubCalls.length === 1 ? 'it shows a placeholder value' : 'they show placeholder values'}, not a forecast.`}
             </div>
           )}
-          {soon ? (
+          {research ? (
+            <ResearchOnly coin={coin} d={d} price={price} change24h={d.live?.price.change_24h} source={priceSourceLabel(tick.source, 'live', coin.binance != null)} sample={sample} />
+          ) : soon ? (
             <ComingSoon coin={coin} price={price} change24h={d.live?.price.change_24h} source={priceSourceLabel(tick.source, 'live', coin.binance != null)} />
           ) : (
           <>
@@ -2123,9 +2209,16 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
           <footer className="border-t border-ink/15 px-3 sm:px-4 py-4 grid gap-4 md:grid-cols-2 text-[12px] leading-relaxed text-muted">
             <p>
               <span className="small-caps text-[10px] tracking-[0.2em] text-ink block mb-1">Not financial advice</span>
-              Experimental research model. Predictions can be wrong, and a past hit rate does not promise a future one.
+              {research
+                ? 'Research tracking only. Nothing on this page is a forecast or a recommendation.'
+                : 'Experimental research model. Predictions can be wrong, and a past hit rate does not promise a future one.'}
             </p>
-            {soon ? (
+            {research ? (
+              <p>
+                <span className="small-caps text-[10px] tracking-[0.2em] text-ink block mb-1">Price</span>
+                Live price from {coin.priceFeed}. {coin.name} is tracked for research only; no model is planned, so no model output is shown.
+              </p>
+            ) : soon ? (
               <p>
                 <span className="small-caps text-[10px] tracking-[0.2em] text-ink block mb-1">Price</span>
                 Live price from {coin.priceFeed}. No model output is shown for this coin until its model is serving calls.

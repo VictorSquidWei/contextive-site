@@ -5,10 +5,10 @@
 import { useEffect, useState } from 'react';
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import { Delta, LABEL, PANEL, Px } from './atoms';
-import { COINS, COIN_IDS, binanceRest, coinPath, resolvePredictRoute, type CoinId } from './coins';
+import { COINS, COIN_IDS, binanceRest, coinPath, resolveCoin, resolvePredictRoute, type CoinConfig, type CoinId } from './coins';
 import { POLL_MS } from './config';
 import { COIN_STATUS_LABEL, coinRowStatus, heldOutHeadline, latestCalls, liveFailureMode, type CoinRowStatus, type IndexCall } from './logic';
-import { fetchPredict, HttpError } from './usePredictData';
+import { fetchPredict, HttpError, useCoinsMeta } from './usePredictData';
 import type { Backtest, LiveSnapshot } from './types';
 
 interface RowData {
@@ -101,7 +101,7 @@ function StatusChip({ s }: { s: CoinRowStatus }) {
   const cls =
     s === 'live' || s === 'backup'
       ? 'bg-ink text-paper border-ink'
-      : s === 'soon' || s === 'placeholder'
+      : s === 'soon' || s === 'research' || s === 'placeholder'
         ? 'border-dashed border-ink/50 text-ink'
         : s === 'warming'
           ? 'border-ink/50 text-ink'
@@ -149,14 +149,15 @@ function CallCell({ c }: { c: IndexCall }) {
 const ROW_GRID =
   "grid gap-x-4 gap-y-2 items-center [grid-template-columns:minmax(0,1fr)_auto] [grid-template-areas:'coin_status'_'price_price'_'calls_calls'_'held_held'] lg:[grid-template-columns:minmax(0,1.25fr)_minmax(0,1.1fr)_minmax(0,2.4fr)_minmax(0,0.95fr)_minmax(0,1.5fr)_16px] lg:[grid-template-areas:'coin_price_calls_status_held_go']";
 
-function CoinRow({ id }: { id: CoinId }) {
-  const coin = COINS[id];
+function CoinRow({ id, coin }: { id: CoinId; coin: CoinConfig }) {
   const row = useCoinRow(id);
-  const status = coinRowStatus(row);
+  const status = coinRowStatus({ ...row, status: coin.status });
+  const research = status === 'research';
   const price = row.live?.price.last ?? row.market?.price ?? null;
   const chg = row.live ? row.live.price.change_24h : row.market?.change24h ?? null;
-  const calls = latestCalls(status === 'soon' ? null : row.live);
-  const held = status === 'soon' ? 'Coming soon' : heldOutHeadline(row.backtest) ?? (row.live ? '—' : '');
+  // No model output on coming-soon or research rows; research rows omit the call grid entirely.
+  const calls = research ? null : latestCalls(status === 'soon' ? null : row.live);
+  const held = research ? 'No model · fails liquidity gate' : status === 'soon' ? 'Coming soon' : heldOutHeadline(row.backtest) ?? (row.live ? '—' : '');
   const fromMarket = !row.live && row.market != null;
   return (
     <li className="border-t border-ink/10 first:border-t-0">
@@ -178,11 +179,13 @@ function CoinRow({ id }: { id: CoinId }) {
           {chg != null ? <span className="text-[11px]"><Delta v={chg} /></span> : <span className="text-[11px] text-muted">{price == null ? (status === 'loading' ? '' : 'no price') : '24h —'}</span>}
           {fromMarket && <span className="text-[10px] text-muted">Binance</span>}
         </span>
-        <span className="[grid-area:calls] grid grid-cols-5 gap-1 font-mono text-[12px] tabular-nums">
-          {calls.map((c) => (
-            <CallCell key={c.h} c={c} />
-          ))}
-        </span>
+        {calls && (
+          <span className="[grid-area:calls] grid grid-cols-5 gap-1 font-mono text-[12px] tabular-nums">
+            {calls.map((c) => (
+              <CallCell key={c.h} c={c} />
+            ))}
+          </span>
+        )}
         <span className="[grid-area:status] justify-self-end lg:justify-self-start">
           <StatusChip s={status} />
         </span>
@@ -198,6 +201,8 @@ export default function PredictIndex() {
   // /predict used to be the PEPE page: old deep links (?coin=, ?mock=, #chart) keep working.
   const route = resolvePredictRoute(undefined, search, hash);
   const legacy = route.kind === 'redirect' ? route.to : null;
+  // Status, name and liquidity flag from GET /v1/predict/coins when it answers; COINS otherwise.
+  const meta = useCoinsMeta();
   useEffect(() => {
     if (legacy) return;
     const prev = document.title;
@@ -213,7 +218,7 @@ export default function PredictIndex() {
         <div className="small-caps text-muted">// Predict · experimental research</div>
         <h1 className="display font-bold text-[34px] sm:text-[48px] leading-[1.02] mt-3 text-ink text-balance">Crypto, predicted live.</h1>
         <p className="mt-3 max-w-2xl text-[15px] text-muted leading-relaxed">
-          Each coin gets its own model's call for the next 1, 3, 6, 12 and 24 hours, scored when its time comes. Pick a coin for its live chart, track record and held-out test.
+          Each modelled coin gets its own call for the next 1, 3, 6, 12 and 24 hours, scored when its time comes. Pick a coin for its live chart, track record and held-out test.
         </p>
       </header>
       <div className="max-w-screen-xl mx-auto px-3 sm:px-6 lg:px-12">
@@ -232,7 +237,7 @@ export default function PredictIndex() {
             </div>
             <ul>
               {COIN_IDS.map((id) => (
-                <CoinRow key={id} id={id} />
+                <CoinRow key={id} id={id} coin={resolveCoin(COINS[id], meta?.[id])} />
               ))}
             </ul>
           </section>
@@ -244,7 +249,7 @@ export default function PredictIndex() {
             <p>
               <span className="small-caps text-[10px] tracking-[0.2em] text-ink block mb-1">Reading the table</span>
               Each call shows the direction the model leans and its chance for it. "Held-out test" uses the same bar as each coin's page: a horizon counts only if it beats both baselines on data the model never saw.
-              Coins marked coming soon have no model serving calls yet.
+              Coins marked coming soon have no model serving calls yet. Research coins trade too thinly for a model; their pages track price and X attention only.
             </p>
           </footer>
         </div>
