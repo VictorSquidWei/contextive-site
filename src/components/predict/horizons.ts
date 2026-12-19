@@ -114,3 +114,23 @@ export function horizonSpanText(list: readonly string[] | null | undefined): str
   const ns = ps.map((p) => String(p.n));
   return `the next ${ns.slice(0, -1).join(', ')} and ${ns[ns.length - 1]} ${ps[0].u.many}`;
 }
+
+/** The index lede's range, from the union of every coin's /coins horizons. One unit keeps the
+ *  hour list ("for the next 1, 3, 6, 12 and 24 hours"); across units it is a range in words
+ *  ("from 1 hour to 10 days ahead", "from 1 minute to 10 days ahead"). `varies` is set when
+ *  the coins don't all list the same horizons. Null when no coin lists any. */
+export function horizonRangeText(lists: readonly (readonly string[] | null | undefined)[]): { text: string; varies: boolean } | null {
+  const sets = lists.map((l) => sortHorizons(l)).filter((l) => l.length);
+  const all = sortHorizons(sets.flat());
+  if (!all.length) return null;
+  const varies = sets.some((l) => l.join(',') !== all.join(','));
+  const first = parse(all[0])!;
+  const last = parse(all[all.length - 1])!;
+  if (first.u === last.u) return { text: `for ${horizonSpanText(all)}`, varies };
+  const word = (p: { n: number; u: (typeof UNIT)[string] }) => {
+    const one = p.u === UNIT.m ? 'minute' : p.u.one;
+    const many = p.u === UNIT.m ? 'minutes' : p.u.many;
+    return `${p.n} ${p.n === 1 ? one : many}`;
+  };
+  return { text: `from ${word(first)} to ${word(last)} ahead`, varies };
+}

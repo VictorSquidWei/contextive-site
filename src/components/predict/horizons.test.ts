@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { caveatFor, daysFootnote, defaultHorizon, groupHorizons, horizonGroup, horizonHours, horizonLabel, horizonSpanText, isBaseRateModel, isHorizon, sortHorizons } from './horizons';
+import { caveatFor, daysFootnote, defaultHorizon, groupHorizons, horizonGroup, horizonHours, horizonLabel, horizonRangeText, horizonSpanText, isBaseRateModel, isHorizon, sortHorizons } from './horizons';
 import { parseCoinsApi, resolveCoin, COINS } from './coins';
 import { bestHorizon, emptyTrackText, liveHistoryDays, heldOutRead, isPriceOnlyFeatureSet, extrasFor, windowsForHorizons, holmNote, HOLM_NOTE, qualityVerdict } from './logic';
 import doge from './__fixtures__/backtest-doge.json';
@@ -215,5 +215,16 @@ describe('price_long feature set', () => {
     const read = heldOutRead(r, extrasFor(r, bt.extras, bt.windows));
     expect(read.modelIsPriceOnly).toBe(true);
     expect(read.second).toBe('coin_flip');
+  });
+});
+
+describe('index lede range', () => {
+  it('describes the union of the coins horizons', () => {
+    expect(horizonRangeText([HORIZONS, HORIZONS])).toEqual({ text: 'for the next 1, 3, 6, 12 and 24 hours', varies: false });
+    expect(horizonRangeText([HORIZONS, LONG, LONG, []])).toEqual({ text: 'from 1 hour to 10 days ahead', varies: true });
+    expect(horizonRangeText([['1m', '5m', ...LONG], HORIZONS])?.text).toBe('from 1 minute to 10 days ahead');
+    expect(horizonRangeText([['5m', '2d']])?.text).toBe('from 5 minutes to 2 days ahead');
+    expect(horizonRangeText([[], undefined, null])).toBeNull();
+    expect(horizonRangeText([['bogus']])).toBeNull();
   });
 });

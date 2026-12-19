@@ -9,6 +9,7 @@ import { COINS, COIN_IDS, binanceRest, coinPath, resolveCoin, resolvePredictRout
 import { POLL_MS } from './config';
 import { COIN_STATUS_LABEL, coinRowStatus, HOLM_NOTE, heldOutHeadline, latestCalls, liveFailureMode, type CoinRowStatus, type IndexCall } from './logic';
 import { fetchPredict, HttpError, useCoinsMeta } from './usePredictData';
+import { horizonRangeText } from './horizons';
 import type { Backtest, LiveSnapshot } from './types';
 
 interface RowData {
@@ -222,6 +223,8 @@ export default function PredictIndex() {
   const legacy = route.kind === 'redirect' ? route.to : null;
   // Status, name and liquidity flag from GET /v1/predict/coins when it answers; COINS otherwise.
   const meta = useCoinsMeta();
+  // The lede's range is the union of the horizons the coins list (COINS until /coins answers).
+  const range = horizonRangeText(COIN_IDS.map((id) => resolveCoin(COINS[id], meta?.[id]).horizons));
   useEffect(() => {
     if (legacy) return;
     const prev = document.title;
@@ -237,7 +240,10 @@ export default function PredictIndex() {
         <div className="small-caps text-muted">// Predict · experimental research</div>
         <h1 className="display font-bold text-[34px] sm:text-[48px] leading-[1.02] mt-3 text-ink text-balance">Crypto, predicted live.</h1>
         <p className="mt-3 max-w-2xl text-[15px] text-muted leading-relaxed">
-          Each modelled coin gets its own call for the next 1, 3, 6, 12 and 24 hours, scored when its time comes. Pick a coin for its live chart, track record and held-out test.
+          {range
+            ? `Each modelled coin gets its own calls ${range.text}${range.varies ? ', depending on the coin' : ''}, each scored when its time comes.`
+            : 'Each modelled coin gets its own calls, each scored when its time comes.'}{' '}
+          Pick a coin for its live chart, track record and held-out test.
         </p>
       </header>
       <div className="max-w-screen-xl mx-auto px-3 sm:px-6 lg:px-12">
