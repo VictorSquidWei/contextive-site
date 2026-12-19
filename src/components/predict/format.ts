@@ -116,12 +116,15 @@ export function fmtDay(iso: string): string {
 
 /** A low–high price range with the shared "0.0₅" prefix written once: 0.0₅336–342.
  *  Falls back to two full prices when the zero counts differ. */
+/** `sig` applies to sub-cent ends (PEPE bands, 3 digits after the zeros); cent-and-up ends
+ *  (SOL, DOGE, ADA) keep the page's 4 significant digits so close band edges stay distinct. */
 export function fmtPriceRange(lo: number | null | undefined, hi: number | null | undefined, sig = 3): string {
   if (lo == null || hi == null || !Number.isFinite(lo) || !Number.isFinite(hi)) return '—';
-  const a = priceParts(lo, sig);
-  const b = priceParts(hi, sig);
-  if (a.zeros != null && a.zeros === b.zeros && a.lead === b.lead) return `${fmtPrice(lo, sig)}–${b.digits}`;
-  return `${fmtPrice(lo, sig)}–${fmtPrice(hi, sig)}`;
+  const sigFor = (v: number) => (Math.abs(v) >= 0.01 ? Math.max(sig, 4) : sig);
+  const a = priceParts(lo, sigFor(lo));
+  const b = priceParts(hi, sigFor(hi));
+  if (a.zeros != null && a.zeros === b.zeros && a.lead === b.lead) return `${fmtPrice(lo, sigFor(lo))}–${b.digits}`;
+  return `${fmtPrice(lo, sigFor(lo))}–${fmtPrice(hi, sigFor(hi))}`;
 }
 
 /** "Nov 2 – Dec 17, 2026" (UTC); the year is given once when both ends share it. */

@@ -350,6 +350,9 @@ describe('fmtPriceRange', () => {
   });
   it('dashes missing input', () => {
     expect(fmtPriceRange(null, 1e-6)).toBe('—');
+    // Cent-and-up bands (SOL, DOGE, ADA) keep 4 significant digits so close edges stay distinct.
+    expect(fmtPriceRange(185.04, 185.16)).toBe('185.0–185.2');
+    expect(fmtPriceRange(0.05012, 0.05019)).toBe('0.05012–0.05019');
   });
 });
 
