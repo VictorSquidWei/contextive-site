@@ -16,7 +16,7 @@ import { LIVE_HISTORY_DAYS, mockFallback, mockForced, mockGbmError, mockStub, mo
 import { useCoinsMeta, usePredictData, type PredictData, type ReplayData } from './usePredictData';
 import { useLivePrice, useNow, usePrefersReducedMotion, type LiveTick } from './useLivePrice';
 import { MainChart, TrackRecordChart } from './charts';
-import { featureSentence, edgeText, extrasFor, liveHistoryDays, windowsForHorizons, heldOutRead, calledDir, rollingScale, type TrackStats, topBaseline, beatsText, calibrationVerdict, inBandOf, MIN_CAL_N, trackStats, type CalBin, bestHorizon, callLean, callSummary, chanceOf, forecastHeadline, stripScale, stripY, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout, qualityVerdict, typicalMissText, brierText, type QualityKind, qualityCallNote, holmNote, xTracked, defaultTrackSource, recordSpan, REPLAY_LABEL, warmingCell, warmingLead, warmingRule } from './logic';
+import { featureSentence, edgeText, extrasFor, leanUnproven, liveHistoryDays, windowsForHorizons, heldOutRead, calledDir, rollingScale, type TrackStats, topBaseline, beatsText, calibrationVerdict, inBandOf, MIN_CAL_N, trackStats, type CalBin, bestHorizon, callLean, callSummary, chanceOf, forecastHeadline, stripScale, stripY, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout, qualityVerdict, typicalMissText, brierText, type QualityKind, qualityCallNote, holmNote, xTracked, defaultTrackSource, recordSpan, REPLAY_LABEL, warmingCell, warmingLead, warmingRule } from './logic';
 import { caveatFor, daysFootnote, defaultHorizon, groupHorizons, horizonGroup, horizonHours, horizonLabel, horizonSpanText, isBaseRateModel, type HorizonGroup, type HorizonGroupView } from './horizons';
 import { fmtAgo, fmtClock, fmtCountdown, fmtDay, fmtLeft, fmtNum, fmtPct, fmtPriceRange, fmtRate, fmtSpan, priceParts } from './format';
 import {
@@ -586,6 +586,8 @@ function ForecastStrip({ d, horizon, setHorizon, price, best, now, sample }: { d
   const withCall = calls.filter((c) => c.p && !c.stub);
   const allBase = withCall.length > 0 && withCall.every((c) => c.baseRate);
   const anyBase = withCall.some((c) => c.baseRate);
+  // A lean with no "most accurate" horizon behind it reads stronger than the evidence: qualify it.
+  const unproven = !allStub && !allBase && !!headline && leanUnproven(calls.map((c) => ({ horizon: c.h, called: !!c.p && !c.stub, baseRate: c.baseRate })), best);
   const sel = calls.find((c) => c.h === horizon);
   const axis = (v: number) => fmtPct(v, Math.abs(max * 100 - Math.round(max * 100)) < 1e-9 ? 0 : 1);
   const last = list[list.length - 1];
@@ -611,6 +613,7 @@ function ForecastStrip({ d, horizon, setHorizon, price, best, now, sample }: { d
       <div className="px-3 sm:px-4 pt-3 pb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h2 id="pd-horizons" className="font-display font-bold text-[20px] sm:text-[24px] leading-tight text-ink text-balance">
           {allStub ? 'No real forecast right now' : allBase ? 'No edge at these horizons' : headline ?? (d.live ? 'No calls yet' : 'Loading calls')}
+          {unproven && <span className="font-sans font-normal text-[13px] sm:text-[14px] text-muted whitespace-nowrap"> · no proven edge yet</span>}
         </h2>
         <p className="text-[12px] text-muted">
           {allStub

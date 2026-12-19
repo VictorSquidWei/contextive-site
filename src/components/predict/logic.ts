@@ -1297,3 +1297,10 @@ export function liveFailureMode(s: { everLive: boolean; soon?: boolean; status: 
   if (s.soon || s.status === 404) return 'soon';
   return 'sample';
 }
+
+/** True when the open group has model calls (not placeholder, not base rate) but none of them
+ *  is the "most accurate" horizon, so the strip's lean gets "· no proven edge yet". */
+export function leanUnproven(calls: readonly { horizon: string; called: boolean; baseRate: boolean }[], best: string | null | undefined): boolean {
+  const model = calls.filter((c) => c.called && !c.baseRate);
+  return model.length > 0 && !model.some((c) => c.horizon === best);
+}

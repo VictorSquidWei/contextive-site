@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { caveatFor, daysFootnote, defaultHorizon, groupHorizons, horizonGroup, horizonHours, horizonLabel, horizonRangeText, horizonSpanText, isBaseRateModel, isHorizon, sortHorizons } from './horizons';
 import { parseCoinsApi, resolveCoin, COINS } from './coins';
-import { bestHorizon, emptyTrackText, liveHistoryDays, heldOutRead, isPriceOnlyFeatureSet, extrasFor, windowsForHorizons, holmNote, HOLM_NOTE, qualityVerdict } from './logic';
+import { bestHorizon, emptyTrackText, leanUnproven, liveHistoryDays, heldOutRead, isPriceOnlyFeatureSet, extrasFor, windowsForHorizons, holmNote, HOLM_NOTE, qualityVerdict } from './logic';
 import doge from './__fixtures__/backtest-doge.json';
 import solLong from './__fixtures__/backtest-sol-long.json';
 import pepeBt from './__fixtures__/backtest.prod.json';
@@ -226,5 +226,19 @@ describe('index lede range', () => {
     expect(horizonRangeText([['5m', '2d']])?.text).toBe('from 5 minutes to 2 days ahead');
     expect(horizonRangeText([[], undefined, null])).toBeNull();
     expect(horizonRangeText([['bogus']])).toBeNull();
+  });
+});
+
+describe('no proven edge qualifier', () => {
+  const c = (horizon: string, called = true, baseRate = false) => ({ horizon, called, baseRate });
+  it('qualifies a lean only when no model call in the group holds the badge', () => {
+    expect(leanUnproven([c('2d'), c('3d'), c('7d'), c('10d', true, true)], null)).toBe(true);
+    expect(leanUnproven([c('1h'), c('3h')], '1h')).toBe(false);
+    expect(leanUnproven([c('1h'), c('3h')], '24h')).toBe(true);
+    // the badge horizon served as the base rate does not count
+    expect(leanUnproven([c('1h', true, true), c('3h')], '1h')).toBe(true);
+    // nothing to qualify: only base rate or placeholders
+    expect(leanUnproven([c('2d', true, true), c('3d', false)], null)).toBe(false);
+    expect(leanUnproven([], null)).toBe(false);
   });
 });
