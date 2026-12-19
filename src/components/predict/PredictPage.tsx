@@ -16,7 +16,7 @@ import { LIVE_HISTORY_DAYS, mockFallback, mockForced, mockGbmError, mockStub, mo
 import { useCoinsMeta, usePredictData, type PredictData, type ReplayData } from './usePredictData';
 import { useLivePrice, useNow, usePrefersReducedMotion, type LiveTick } from './useLivePrice';
 import { MainChart, TrackRecordChart } from './charts';
-import { featureSentence, edgeText, extrasFor, windowsForHorizons, heldOutRead, calledDir, rollingScale, type TrackStats, topBaseline, beatsText, calibrationVerdict, inBandOf, MIN_CAL_N, trackStats, type CalBin, bestHorizon, callLean, callSummary, chanceOf, forecastHeadline, stripScale, stripY, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout, qualityVerdict, typicalMissText, brierText, type QualityKind, qualityCallNote, holmNote, xTracked, defaultTrackSource, recordSpan, REPLAY_LABEL, warmingCell, warmingLead, warmingRule } from './logic';
+import { featureSentence, edgeText, extrasFor, liveHistoryDays, windowsForHorizons, heldOutRead, calledDir, rollingScale, type TrackStats, topBaseline, beatsText, calibrationVerdict, inBandOf, MIN_CAL_N, trackStats, type CalBin, bestHorizon, callLean, callSummary, chanceOf, forecastHeadline, stripScale, stripY, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout, qualityVerdict, typicalMissText, brierText, type QualityKind, qualityCallNote, holmNote, xTracked, defaultTrackSource, recordSpan, REPLAY_LABEL, warmingCell, warmingLead, warmingRule } from './logic';
 import { caveatFor, daysFootnote, defaultHorizon, groupHorizons, horizonGroup, horizonHours, horizonLabel, horizonSpanText, isBaseRateModel, type HorizonGroup, type HorizonGroupView } from './horizons';
 import { fmtAgo, fmtClock, fmtCountdown, fmtDay, fmtLeft, fmtNum, fmtPct, fmtPriceRange, fmtRate, fmtSpan, priceParts } from './format';
 import {
@@ -49,6 +49,8 @@ interface HorizonNav {
 const ONE_GROUP: HorizonGroupView = { group: 'hours', label: 'Hours', horizons: HORIZONS };
 const HorizonNavCtx = createContext<HorizonNav>({ groups: [ONE_GROUP], group: ONE_GROUP, selectGroup: () => {} });
 const useHorizonNav = () => useContext(HorizonNavCtx);
+/** Whether the live call at a horizon is the climatology base rate (for chart readouts). */
+const BaseRateCtx = createContext<(h: Horizon) => boolean>(() => false);
 /** Full labels ("2 days") only where a coin has more than one group; single-group pages keep keys. */
 const useFullLabels = () => useHorizonNav().groups.length > 1;
 
@@ -782,9 +784,10 @@ function ReadoutLine({ r, horizon, stub, backupOf, stubOf }: { r: Readout; horiz
   const seg = r.fwdHorizon ?? horizon;
   const fwdLabel = `Forecast${r.fwdHorizon ? ` → ${r.fwdHorizon}` : ''}`;
   const segStub = stubOf ? stubOf(seg) : stub;
+  const baseOf = useContext(BaseRateCtx);
   // Past calls carry their own history row's provenance (r.pastStub), not the live call's.
   const callStub = r.kind === 'forecast' ? segStub : !!r.pastStub;
-  const callLabel = r.kind === 'forecast' ? (segStub ? `${fwdLabel} (placeholder)` : backupOf?.(seg) ? `${fwdLabel} (backup)` : fwdLabel) : `${horizon} call${callStub ? ' (placeholder)' : ''}`;
+  const callLabel = r.kind === 'forecast' ? (segStub ? `${fwdLabel} (placeholder)` : baseOf(seg) ? `${fwdLabel} (base rate)` : backupOf?.(seg) ? `${fwdLabel} (backup)` : fwdLabel) : `${horizon} call${callStub ? ' (placeholder)' : ''}`;
   return (
     <span className="flex flex-wrap items-baseline gap-x-3 gap-y-0 leading-4 tabular-nums">
       <span className="text-ink">{fmtWhen(r.time)}</span>
@@ -1455,6 +1458,8 @@ function TrackRecord({
   // Live and Replayed never mix: every number, chart and row below comes from one record,
   // and every replayed one says so. Replay never feeds the badge, forecast or main chart.
   const isReplay = src === 'replay';
+  // Days horizons fetch a longer /history window so a call made a week ago is still there when it matures.
+  const liveDays = liveHistoryDays(horizon);
   const rows = isReplay ? rp.history[horizon] ?? null : liveRows;
   const history = isReplay ? rp.history : liveHistory;
   const scorecard = isReplay ? rp.scorecard : liveSc;
@@ -1470,8 +1475,8 @@ function TrackRecord({
   const scored = (rows ?? []).filter((r) => r.hit != null).length;
   const cal = calibrationVerdict(t.bins);
   const held = bt.find((b) => b.horizon === horizon)?.model_acc ?? null;
-  const days = t.source === 'scorecard' && scorecard?.days ? scorecard.days : isReplay ? REPLAY_DAYS : LIVE_HISTORY_DAYS;
-  const logDays = isReplay ? scorecard?.days ?? REPLAY_DAYS : LIVE_HISTORY_DAYS;
+  const days = t.source === 'scorecard' && scorecard?.days ? scorecard.days : isReplay ? REPLAY_DAYS : liveDays;
+  const logDays = isReplay ? scorecard?.days ?? REPLAY_DAYS : liveDays;
   // The rates can cover the scorecard's window (e.g. 30 days) while the chart and call log
   // show /history's 7 days, so each part states its own period.
   const warming = !isReplay && t.status === 'warming_up';
@@ -1617,7 +1622,7 @@ function TrackRecord({
             </div>
           )}
           <div className="px-4 py-2 border-t border-ink/10 flex flex-wrap gap-x-5 gap-y-1 font-mono text-[10px] text-muted">
-            <span className="text-ink/80">{isReplay ? `Replayed · ${span ?? `last ${logDays} days`}` : `Last ${LIVE_HISTORY_DAYS} days`}</span>
+            <span className="text-ink/80">{isReplay ? `Replayed · ${span ?? `last ${logDays} days`}` : `Last ${liveDays} days`}</span>
             <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-4 h-0.5 bg-ink" />Realized</span>
             {(rows ?? []).some((r) => r.hit != null && !isPlaceholderCall(r, null)) ? (
               <>
@@ -1677,7 +1682,7 @@ function TrackRecord({
                   : t.bins.some((b) => b.ci)
                     ? 'the vertical lines show the margin of error where known, otherwise the gap between what it said and what happened'
                     : 'the vertical lines show the gap between what it said and what happened'}
-                .{t.source === 'scorecard' && t.binsSource === 'history' ? (isReplay ? ' The replayed scorecard has no calibration for this horizon, so this uses the replayed calls.' : ` The scorecard has no calibration for this horizon, so this uses the last ${LIVE_HISTORY_DAYS} days of calls.`) : ''}
+                .{t.source === 'scorecard' && t.binsSource === 'history' ? (isReplay ? ' The replayed scorecard has no calibration for this horizon, so this uses the replayed calls.' : ` The scorecard has no calibration for this horizon, so this uses the last ${liveDays} days of calls.`) : ''}
               </p>
             </>
           )}
@@ -1733,6 +1738,7 @@ function ModelQuality({
   d,
   rows,
   best,
+  bestRaw = best,
   win,
   setWin,
   sample,
@@ -1746,6 +1752,8 @@ function ModelQuality({
   d: PredictData;
   rows: BacktestHorizon[];
   best: Horizon | null;
+  /** the horizon that earned the mark on the backtest, even if its live call is the base rate now */
+  bestRaw?: Horizon | null;
   win: string | null;
   setWin: (id: string) => void;
   sample: boolean;
@@ -1995,8 +2003,8 @@ function ModelQuality({
             {variants != null
               ? `${fmtNum(variants)} model variants were tried before this one was picked, and the best of many tries tends to look better on paper than it does live. The live track record above is the fairer check. `
               : 'The live track record above is the fairer check. '}
-            {best
-              ? `"Most accurate" marks the highest skill score among horizons that beat both baselines on that score, with a log-loss edge whose 95% interval clears zero where one is published, at least ${fmtNum(MIN_N_EFF)} independent test windows, and, where a multiple-testing correction is published, still significant after it.`
+            {bestRaw
+              ? `"Most accurate" marks the highest skill score among horizons that beat both baselines on that score, with a log-loss edge whose 95% interval clears zero where one is published, at least ${fmtNum(MIN_N_EFF)} independent test windows, and, where a multiple-testing correction is published, still significant after it.${best ? '' : ` ${bestRaw} met that bar in the test, but its live call is the base rate right now, so it isn't marked.`}`
               : holmFails > 0 && holmFails === beatsCount
                 ? `None is marked most accurate: the horizons that beat both baselines are ${holmNote(holmN)}.`
                 : `No horizon beats both baselines with a log-loss edge clear of zero and at least ${fmtNum(MIN_N_EFF)} independent test windows in this window, so none is marked most accurate.`}
@@ -2239,6 +2247,7 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
   const best = bestRaw && !isBaseRateModel(predictions.find((p) => p.horizon === bestRaw)?.model) ? bestRaw : null;
   const baseNote = sel && isBaseRateModel(sel.model) ? `The ${horizonLabel(horizon)} call showing now is the historical base rate, not this model: it showed no edge at this horizon, so the base rate is served instead.` : null;
   const span = horizonSpanText(coin.horizons) ?? 'the next 1, 3, 6, 12 and 24 hours';
+  const baseOf = (h: Horizon) => isBaseRateModel(predictions.find((p) => p.horizon === h)?.model);
   // Placeholder provenance is per call: a stub snapshot, or rows the whole serve chain
   // failed for (is_stub / gbm_error). `stub` is the selected call's; `anyStub` any call's.
   const stubOf = (p: Prediction | undefined) => isPlaceholderCall(p, d.live);
@@ -2283,6 +2292,7 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
 
   return (
     <HorizonNavCtx.Provider value={nav}>
+    <BaseRateCtx.Provider value={baseOf}>
     <main className="pb-16">
       <header className="max-w-screen-xl mx-auto px-6 lg:px-12 pt-8 pb-6 lg:pt-12">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -2390,6 +2400,7 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
               rows={btRows}
               windows={shownWindows}
               best={best}
+              bestRaw={bestRaw}
               win={win}
               setWin={setWin}
               sample={sample}
@@ -2446,6 +2457,7 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
         </p>
       </div>
     </main>
+    </BaseRateCtx.Provider>
     </HorizonNavCtx.Provider>
   );
 }
