@@ -2048,7 +2048,8 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
   const feed = useMemo(() => toFeed(d.posts, d.news), [d.posts, d.news]);
   // Same rule for the post and news panel beside the chart: on a price-only coin with nothing in
   // it, the chart takes the full width instead of sitting next to an empty "feed pending" box.
-  const showFeed = showSentiment || feed.length > 0;
+  // A failed load keeps the panel, so the outage shows instead of reading as an empty feed.
+  const showFeed = showSentiment || feed.length > 0 || d.failed.posts || d.failed.news;
   const [winPick, setWin] = useState<string | null>(null);
   const windows = d.backtest?.windows ?? [];
   const win = windows.find((w) => w.id === winPick)?.id ?? windows[0]?.id ?? null;
