@@ -1003,7 +1003,7 @@ export function qualityVerdict(r: BacktestHorizon | null | undefined, ex?: Backt
       return {
         kind: 'beats',
         short: 'Beats both',
-        text: `${po}Its log-loss edge over the naive baseline and a coin flip is above zero even at the low end of its 95% interval, and it stays significant after correcting for ${HORIZONS.length} horizons.${tail}`,
+        text: `${po}Its log-loss edge over the naive baseline and a coin flip is above zero even at the low end of its 95% interval${h.holm === true ? `, and it stays significant after correcting for ${HORIZONS.length} horizons` : ''}.${tail}`,
       };
     return {
       kind: 'beats',

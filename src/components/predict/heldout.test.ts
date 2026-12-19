@@ -48,6 +48,19 @@ describe('held-out gate with interval extras (SOL, DOGE, ADA)', () => {
     expect(r.model_auc! > r.naive_auc!).toBe(true);
     expect(qualityVerdict(r, ex).kind).toBe('noise');
   });
+  it('claims Holm significance only when the backtest publishes it', () => {
+    const r: BacktestHorizon = { ...bt(ada).horizons[0] };
+    const ex: BacktestExtras = {
+      feature_set: 'price',
+      skill_vs_climatology: { logloss_skill: 0.002, logloss_skill_ci95: [0.001, 0.003], n_blocks: 300, block_days: 1 },
+      skill_vs_naive: { logloss_skill: 0.01, logloss_skill_ci95: [0.005, 0.015], n_blocks: 300, block_days: 1 },
+    };
+    const v = qualityVerdict(r, ex);
+    expect(v.kind).toBe('beats');
+    expect(v.holmFail).toBeUndefined();
+    expect(v.text).not.toContain('significant');
+    expect(qualityVerdict(r, { ...ex, holm_vs_climatology: { 'reject_at_0.05': true } }).text).toContain('stays significant');
+  });
 });
 
 describe('held-out gate without the new extras (PEPE) is unchanged', () => {
