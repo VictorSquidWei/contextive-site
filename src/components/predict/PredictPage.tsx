@@ -2010,12 +2010,20 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
           <CoinSwitcher current={coin.id} />
         </div>
         <h1 className="display font-bold text-[34px] sm:text-[48px] leading-[1.02] mt-3 text-ink text-balance">
-          {coin.name === coin.ticker ? coin.ticker : `${coin.name} (${coin.ticker})`}, predicted live.
+          {coin.name === coin.ticker ? coin.ticker : `${coin.name} (${coin.ticker})`}
+          {soon ? '' : ', predicted live.'}
         </h1>
-        <p className="mt-3 max-w-2xl text-[15px] text-muted leading-relaxed">
-          Our model's price call for the next 1, 3, 6, 12 and 24 hours, next to the live price. Each call is scored
-          when its time comes, so you can see which horizon holds up best.
-        </p>
+        {soon ? (
+          <p className="mt-3 max-w-2xl text-[15px] text-muted leading-relaxed">
+            Its model isn't live yet. Once it is, this page shows its call for the next 1, 3, 6, 12 and 24 hours, each
+            scored when its time comes.
+          </p>
+        ) : (
+          <p className="mt-3 max-w-2xl text-[15px] text-muted leading-relaxed">
+            Our model's price call for the next 1, 3, 6, 12 and 24 hours, next to the live price. Each call is scored
+            when its time comes, so you can see which horizon holds up best.
+          </p>
+        )}
       </header>
 
       <div className="max-w-screen-xl mx-auto px-3 sm:px-6 lg:px-12">
@@ -2117,6 +2125,12 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
               <span className="small-caps text-[10px] tracking-[0.2em] text-ink block mb-1">Not financial advice</span>
               Experimental research model. Predictions can be wrong, and a past hit rate does not promise a future one.
             </p>
+            {soon ? (
+              <p>
+                <span className="small-caps text-[10px] tracking-[0.2em] text-ink block mb-1">Price</span>
+                Live price from {coin.priceFeed}. No model output is shown for this coin until its model is serving calls.
+              </p>
+            ) : (
             <p>
               <span className="small-caps text-[10px] tracking-[0.2em] text-ink block mb-1">Methodology</span>
               {features
@@ -2126,6 +2140,7 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
               tested on held-out data from 2026-01-01; any variant with an LLM in the loop is tested only after every
               model's release date. The live track record above is the forward test. Live price from {coin.priceFeed}. Posts are shown as paraphrases, without usernames.
             </p>
+            )}
           </footer>
         </div>
 
