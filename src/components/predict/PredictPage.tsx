@@ -832,10 +832,16 @@ function ChartLegend({ horizon, sel, stub, backup = null, backupOf, stubOf, draw
   const segs = (drawn ?? [horizon]).map((h) => ({ stub: stubOf ? stubOf(h) : stub, backup: backupOf ? backupOf(h) : !!backup }));
   const suffix = forecastSuffix(segs);
   const anyStubSeg = segs.some((g) => g.stub);
+  // Family S calls have no price or band, so there is no call path or band to key.
+  const probOnly = isProbabilityOnly(horizon, useCoin().horizonMeta, sel);
   return (
     <div className={`font-mono text-[11px] text-muted ${className}`}>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-4 h-0.5 bg-ink" />Actual</span>
+        {probOnly ? (
+          <span>{horizon} calls are a chance of up or down, with no price to draw</span>
+        ) : (
+        <>
         <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-4 h-2 bg-ink/[0.08] border-y border-dashed border-ink/30" />Past {horizon} calls</span>
         <span className="inline-flex items-center gap-1.5">
           <span aria-hidden className="relative w-5 h-2 bg-ink/15 border-y border-dashed border-ink/40">
@@ -843,6 +849,8 @@ function ChartLegend({ horizon, sel, stub, backup = null, backupOf, stubOf, draw
           </span>
           <span title={anyStubSeg ? PLACEHOLDER_TITLE : backup ?? undefined}>Forecast{suffix}</span>
         </span>
+        </>
+        )}
       </div>
       {readout && (
         <ReadoutSlot className="mt-1.5" horizon={horizon} price={sel?.pred_price ?? hover?.actual ?? hover?.call} idle={
@@ -1473,7 +1481,7 @@ function HorizonTrackTable({ history, scorecard, horizon, setHorizon, bt, replay
         </tbody>
       </table>
       </div>
-      {replay && (
+      {replay && !allProb && (
         <p className="px-3 sm:px-4 py-2 border-t border-ink/10 text-[11px] text-muted">
           Replayed inside-range rates cover only the replayed calls that had a range ({stats.map((s, i) => `${list[i]} ${s.nBand != null ? fmtNum(s.nBand) : '—'}`).join(' · ')}).
         </p>
