@@ -1632,13 +1632,15 @@ function ModelQuality({
     ? null
     : beatsCount === 0
       ? 'On the held-out test, no horizon clearly beats the simple baselines yet.'
-      : `On the held-out test, the model beats both simple baselines at ${beatsCount} of ${rows.length} horizons, by small margins.`;
+      : `On the held-out test, the model beats both simple baselines at ${beatsCount} of ${rows.length} horizons, by small margins.${holmFails ? '*' : ''}`;
   const holmLine =
     holmFails === 0
       ? null
       : holmFails === beatsCount
-        ? `*${beatsCount === 1 ? 'That horizon is' : beatsCount === 2 ? 'Both are' : 'All of them are'} ${HOLM_NOTE} (Holm).`
-        : `*${holmFails} of them ${holmFails === 1 ? 'is' : 'are'} ${HOLM_NOTE} (Holm).`;
+        ? beatsCount === 1
+          ? `*It is ${HOLM_NOTE} (Holm), so it is not marked most accurate.`
+          : `*${beatsCount === 2 ? 'Neither' : 'None of them'} is significant after correcting for ${HORIZONS.length} horizons (Holm), so none is marked most accurate.`
+        : `*${holmFails} of them ${holmFails === 1 ? 'is' : 'are'} ${HOLM_NOTE} (Holm), so ${holmFails === 1 ? 'it is' : 'they are'} not marked most accurate.`;
   const list = (hs: string[]) => (hs.length < 2 ? hs.join('') : `${hs.slice(0, -1).join(', ')} and ${hs[hs.length - 1]}`);
   const miss = typicalMissText(r?.mae_pct, r?.naive_mae_pct);
   const brier = brierText(r?.brier_skill);
@@ -2044,6 +2046,9 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
   const showSentiment = d.mode !== 'live' || xTracked(d.live);
   const noModel = research ? 'research' : soon ? 'soon' : null;
   const feed = useMemo(() => toFeed(d.posts, d.news), [d.posts, d.news]);
+  // Same rule for the post and news panel beside the chart: on a price-only coin with nothing in
+  // it, the chart takes the full width instead of sitting next to an empty "feed pending" box.
+  const showFeed = showSentiment || feed.length > 0;
   const [winPick, setWin] = useState<string | null>(null);
   const windows = d.backtest?.windows ?? [];
   const win = windows.find((w) => w.id === winPick)?.id ?? windows[0]?.id ?? null;
@@ -2162,7 +2167,7 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
             <ForecastStrip d={d} horizon={horizon} setHorizon={setHorizon} price={price} best={best} now={now} sample={sample} />
             {showSentiment && <SentimentGauge d={d} sample={sample} />}
 
-            <section className={`${PANEL} lg:col-span-8 min-w-0`} aria-labelledby="pd-chart">
+            <section className={`${PANEL} ${showFeed ? 'lg:col-span-8' : 'lg:col-span-12'} min-w-0`} aria-labelledby="pd-chart">
               <PanelHead
                 title="Actual vs predicted · 30m bars"
                 sample={sample}
@@ -2196,7 +2201,7 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
               </div>
             </section>
 
-            <Broadcast items={feed} reduced={reduced} sample={sample} now={now} xPause={xPause} postsFailed={d.failed.posts} newsFailed={d.failed.news} />
+            {showFeed && <Broadcast items={feed} reduced={reduced} sample={sample} now={now} xPause={xPause} postsFailed={d.failed.posts} newsFailed={d.failed.news} />}
 
             <TrackRecord rows={d.history?.[horizon] ?? null} history={d.history} scorecard={d.scorecard} failed={!!d.historyFailed[horizon]} replay={d.replay} src={trackSrc} setSrc={setUserSrc} horizon={horizon} setHorizon={setHorizon} sample={sample} now={now} bt={btRows} />
             <ModelQuality
