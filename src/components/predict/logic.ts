@@ -1242,6 +1242,19 @@ export function heldOutHeadline(bt: Backtest | null | undefined): string | null 
   return `Beats both baselines at ${listOf(beats)}`;
 }
 
+/** Whether X sentiment is tracked for this coin. False only when /live reports no posts
+ *  (posts_24h null or 0) AND lists its feeds with no X ingest started (x_search and x_counts
+ *  absent or not_started), as on price-only coins. Without a feeds list, assume tracked. */
+export function xTracked(live: Pick<LiveSnapshot, 'sentiment' | 'feeds'> | null | undefined): boolean {
+  if (!live) return true;
+  const posts = live.sentiment?.posts_24h;
+  if (posts != null && Number.isFinite(posts) && posts > 0) return true;
+  const f = live.feeds;
+  if (!f || typeof f !== 'object') return true;
+  const started = (k: string) => f[k] != null && f[k].status !== 'not_started';
+  return started('x_search') || started('x_counts');
+}
+
 /** What a failed /live poll means. Once the API has answered, keep the last reading (stale),
  *  even on a later 404. Before that, a 404 means this coin has no predict routes yet ("Model
  *  coming soon", never sample data), and a coin already coming soon stays so through a
