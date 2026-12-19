@@ -1458,8 +1458,9 @@ function TrackRecord({
   // Live and Replayed never mix: every number, chart and row below comes from one record,
   // and every replayed one says so. Replay never feeds the badge, forecast or main chart.
   const isReplay = src === 'replay';
-  // Days horizons fetch a longer /history window so a call made a week ago is still there when it matures.
-  const liveDays = liveHistoryDays(horizon);
+  // Live days horizons fetch a longer /history window so a call made a week ago is still there when it matures.
+  // Sample data only builds calls from the last LIVE_HISTORY_DAYS, so label it that way.
+  const liveDays = sample ? LIVE_HISTORY_DAYS : liveHistoryDays(horizon);
   const rows = isReplay ? rp.history[horizon] ?? null : liveRows;
   const history = isReplay ? rp.history : liveHistory;
   const scorecard = isReplay ? rp.scorecard : liveSc;

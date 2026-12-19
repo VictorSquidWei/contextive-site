@@ -192,6 +192,14 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean;
   const [mode, setMode] = useState<DataMode>(forcedSample ? 'sample' : 'connecting');
   const [sampleReason, setSampleReason] = useState<SampleReason>(forcedSample ? 'forced' : null);
   const [sample, setSample] = useState(fixtures);
+  // The coin's horizons can arrive after sample data was built (a ?mock=1 visit, or the API
+  // failing before /coins answers): rebuild the sample so every listed horizon has data.
+  const sampleHKey = useRef(hKey);
+  useEffect(() => {
+    if (sampleHKey.current === hKey) return;
+    sampleHKey.current = hKey;
+    setSample((s) => (s ? fixtures ?? buildFixtures(Date.now(), { xPaused, stub, fallback, gbmError, coin: coinCfg, horizons: fixtureHs }) : s));
+  }, [hKey, fixtures]);
   const [live, setLive] = useState<LiveSnapshot | null>(null);
   const [liveStale, setLiveStale] = useState(false);
   const [liveUpdatedAt, setLiveUpdatedAt] = useState<number | null>(null);
