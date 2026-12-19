@@ -16,9 +16,9 @@ import { LIVE_HISTORY_DAYS, SHORT_HISTORY_DAYS, mockFallback, mockForced, mockGb
 import { useCoinsMeta, usePredictData, type PredictData, type ReplayData } from './usePredictData';
 import { useLivePrice, useNow, usePrefersReducedMotion, type LiveTick } from './useLivePrice';
 import { MainChart, TrackRecordChart } from './charts';
-import { featureSentence, edgeText, extrasFor, leanUnproven, liveHistoryDays, windowsForHorizons, heldOutRead, calledDir, rollingScale, type TrackStats, topBaseline, beatsText, calibrationVerdict, inBandOf, MIN_CAL_N, trackStats, type CalBin, bestHorizon, callLean, callSummary, chanceOf, chartTitle, forecastHeadline, stripScale, stripY, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout, qualityVerdict, typicalMissText, brierText, type QualityKind, qualityCallNote, holmNote, xTracked, defaultTrackSource, recordSpan, REPLAY_LABEL, warmingCell, warmingLead, warmingRule, shortSkillText, shortWarmingLead, shortWarmingCell, shortWarmingRule, isDeadRow, fmtSkill } from './logic';
+import { featureSentence, edgeText, extrasFor, leanUnproven, liveHistoryDays, windowsForHorizons, heldOutRead, calledDir, rollingScale, type TrackStats, topBaseline, beatsText, calibrationVerdict, inBandOf, MIN_CAL_N, trackStats, type CalBin, bestHorizon, callLean, callSummary, chanceOf, chartTitle, badgeNote, forecastHeadline, stripScale, stripY, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout, qualityVerdict, typicalMissText, brierText, type QualityKind, qualityCallNote, holmNote, xTracked, defaultTrackSource, recordSpan, REPLAY_LABEL, warmingCell, warmingLead, warmingRule, shortSkillText, shortWarmingLead, shortWarmingCell, shortWarmingRule, isDeadRow, fmtSkill } from './logic';
 import { badgeKindOf, type BadgeKind, badgedHorizons, isProbabilityOnly, isServedBaseRate, metaOf, caveatFor, daysFootnote, defaultHorizon, groupHorizons, horizonGroup, horizonHours, horizonLabel, horizonSpanText, isBaseRateModel, type HorizonGroup, type HorizonGroupView } from './horizons';
-import { fmtAgo, fmtClock, fmtCountdown, fmtDay, fmtLeft, fmtList, fmtNum, fmtPct, fmtPriceRange, fmtRate, fmtSpan, priceParts } from './format';
+import { fmtAgo, fmtClock, fmtCountdown, fmtDay, fmtLeft, fmtNum, fmtPct, fmtPriceRange, fmtRate, fmtSpan, priceParts } from './format';
 import {
   HORIZONS,
   type Backtest,
@@ -642,7 +642,7 @@ function ForecastStrip({ d, horizon, setHorizon, price, badges, now, sample }: {
   const max = stripScale(calls.filter((c) => !c.stub));
   // Base-rate calls carry no edge, so they don't count as a lean.
   // A base-rate column is not a call, so "every horizon" never counts it.
-  const headline = forecastHeadline(calls.map((c) => ({ pUp: c.p?.p_up, stub: c.stub || c.baseRate })));
+  const headline = forecastHeadline(calls.map((c) => ({ pUp: c.p?.p_up, stub: c.stub || c.baseRate, exact: c.probOnly })));
   const allStub = d.live?.model_status === 'stub' || (calls.some((c) => c.p) && calls.every((c) => !c.p || c.stub));
   const anyBackup = calls.some((c) => c.backup && !c.stub && !c.baseRate);
   const hasReal = calls.some((c) => c.p && !c.stub);
@@ -1937,6 +1937,9 @@ function ModelQuality({
   const anyNaiveAuc = rows.some((x) => x.naive_auc != null);
   const caveatOf = (x: BacktestHorizon) => caveatFor(x.horizon, null, bt?.extras, x, meta);
   const badgeCaveats = caveatGroups(rows.filter((x) => isBest(x.horizon)).map((x) => ({ h: x.horizon, caveat: caveatOf(x) })));
+  // Family S: name every badged horizon, then each caveat only where horizon_meta attaches it.
+  const beatsHs = rows.filter((x) => isBest(x.horizon) && badgeKindOf(x.horizon, meta) === 'beats').map((x) => x.horizon);
+  const badgeLine = badgeNote(beatsHs, badgeCaveats.map((g) => ({ ...g, beats: badgeKindOf(g.hs[0], meta) === 'beats' })));
   const v = qualityVerdict(r, r ? exOf(r) : null, holmN);
   const read = r ? heldOutRead(r, exOf(r)) : null;
   const priceOnlyHs = rows.filter((x) => heldOutRead(x, exOf(x)).modelIsPriceOnly).map((x) => x.horizon);
@@ -1988,9 +1991,9 @@ function ModelQuality({
               Calls it never saw while it was built{start && end ? `, ${fmtDay(start)} – ${fmtDay(end)}` : ''}.{w ? ` Test window: ${w.label}.` : ''} A small edge is normal for {days ? '' : 'short-term '}price moves and does not mean it will make money.
               {days && <span className="block mt-1">{daysFootnote(holmN)}</span>}
             </p>
-            {badgeCaveats.length > 0 && (
+            {badgeLine && (
               <p role="note" className="mt-2 text-[12px] text-ink border-l-2 border-ink/40 pl-2 max-w-[72ch]">
-                {badgeCaveats.map((g) => (badgeKindOf(g.hs[0], meta) === 'beats' ? `Beats baselines at ${fmtList(g.hs)}: ${g.caveat}.` : `Most accurate at ${g.hs.join(', ')}: ${g.caveat}.`)).join(' ')}
+                {badgeLine}
               </p>
             )}
             {callNote && (

@@ -20,6 +20,9 @@ import {
   chanceOf,
   callSummary,
   chartTitle,
+  badgeNote,
+  forecastHeadline,
+  FLAT_HEADLINE,
 } from './logic';
 import { fmtList } from './format';
 import type { HorizonMetaMap } from './types';
@@ -267,5 +270,24 @@ describe('Family S review fixes', () => {
   it('chart title says calls for probability-only groups only', () => {
     expect(chartTitle(true)).toBe('Actual vs calls · last 72h');
     expect(chartTitle(false)).toBe('Actual vs predicted · 30m bars');
+  });
+});
+
+describe('Family S held-out note and headline', () => {
+  const cav = 'probability quality only; not tradeable after costs';
+  it('names every badged S horizon, the caveat only where attached (ADA)', () => {
+    expect(badgeNote(['1m', '5m', '15m'], [{ hs: ['1m', '5m'], caveat: cav, beats: true }])).toBe(
+      `Beats baselines at 1m, 5m and 15m. 1m and 5m: ${cav}.`
+    );
+    expect(badgeNote([], [])).toBeNull();
+  });
+  it('other families keep the most-accurate note', () => {
+    expect(badgeNote([], [{ hs: ['1h'], caveat: 'x', beats: false }])).toBe('Most accurate at 1h: x.');
+  });
+  it('exact headline leans whenever p_up is off 0.5; default keeps the flat band', () => {
+    const ps = [0.585, 0.501, 0.504, 0.51];
+    expect(forecastHeadline(ps.map((pUp) => ({ pUp, stub: false, exact: true })))).toBe('Leans up at every horizon');
+    expect(forecastHeadline(ps.map((pUp) => ({ pUp, stub: false })))).toBe('Mixed: up at 2, down at 0, 50/50 at 2');
+    expect(forecastHeadline([0.5, 0.5].map((pUp) => ({ pUp, stub: false, exact: true })))).toBe(FLAT_HEADLINE);
   });
 });

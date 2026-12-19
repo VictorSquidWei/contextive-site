@@ -2,7 +2,7 @@
 // unit-tested (see logic.test.ts).
 
 import { HORIZONS, type Backtest, type BacktestExtras, type BacktestHorizon, type BacktestSkill, type HistoryRow, type Horizon, type HorizonMetaMap, type LiveSnapshot, type Prediction, type Scorecard, type ScorecardCalBin, type ScorecardHorizon, type ScorecardHorizonStatus, type TrackSource } from './types';
-import { fmtCountdown, fmtDateTimeUtc, fmtNum, toSec } from './format';
+import { fmtCountdown, fmtDateTimeUtc, fmtList, fmtNum, toSec } from './format';
 import { LIVE_HISTORY_DAYS, POLL_MS, SHORT_HISTORY_DAYS } from './config';
 import type { CoinStatus } from './coins';
 import { horizonHours, isProbabilityOnly } from './horizons';
@@ -648,11 +648,13 @@ function exactDir(p: number): 1 | -1 | 0 {
 /** Pass every horizon, placeholder or missing ones too (pUp null), so "every" stays true. */
 export const FLAT_HEADLINE = 'No lean: every call is close to 50/50';
 
-export function forecastHeadline(calls: { pUp: number | null | undefined; stub: boolean }[]): string | null {
+export function forecastHeadline(calls: { pUp: number | null | undefined; stub: boolean; exact?: boolean }[]): string | null {
   const real = calls.filter((c) => !c.stub && c.pUp != null && Number.isFinite(c.pUp));
   if (!real.length) return null;
-  const up = real.filter((c) => callLean(c.pUp).dir > 0).length;
-  const down = real.filter((c) => callLean(c.pUp).dir < 0).length;
+  // `exact` (Family S): the same rule as its cards, a lean whenever p_up is not exactly 0.5.
+  const dirOf = (c: { pUp: number | null | undefined; exact?: boolean }) => (c.exact ? exactDir(c.pUp as number) : callLean(c.pUp).dir);
+  const up = real.filter((c) => dirOf(c) > 0).length;
+  const down = real.filter((c) => dirOf(c) < 0).length;
   const n = real.length;
   // "every horizon" only when every horizon passed in has a real call; placeholder or
   // missing horizons make it "all N with a call".
@@ -1567,4 +1569,15 @@ export function normalizeBacktest(raw: unknown): Backtest | null {
  *  title says "calls"; every other group keeps its title unchanged. */
 export function chartTitle(probOnly: boolean): string {
   return probOnly ? 'Actual vs calls · last 72h' : 'Actual vs predicted · 30m bars';
+}
+
+/** The held-out badge note. Family S ("beats baselines") names every badged horizon, then
+ *  states each caveat only for the horizons horizon_meta attaches it to. Other families keep
+ *  "Most accurate at …: caveat." per caveat. */
+export function badgeNote(beats: readonly string[], groups: readonly { hs: readonly string[]; caveat: string; beats: boolean }[]): string | null {
+  const parts = [
+    beats.length ? `Beats baselines at ${fmtList(beats)}.` : null,
+    ...groups.map((g) => (g.beats ? `${fmtList(g.hs)}: ${g.caveat}.` : `Most accurate at ${g.hs.join(', ')}: ${g.caveat}.`)),
+  ].filter((x): x is string => !!x);
+  return parts.length ? parts.join(' ') : null;
 }
