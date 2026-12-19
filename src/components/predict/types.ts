@@ -1,9 +1,10 @@
 // Data contract for the /predict page. Mirrors the contextive-api routes under
 // /v1/predict/pepe/* exactly; see the PR description for the endpoint list.
 
-export type Horizon = '1h' | '3h' | '6h' | '12h' | '24h';
+/** A horizon key: a count and a unit, e.g. "5m", "6h", "10d". Which ones a coin serves comes
+ *  from GET /v1/predict/coins (`horizons`); HORIZONS is the fallback when that list is missing. */
+export type Horizon = `${number}${'m' | 'h' | 'd'}`;
 export const HORIZONS: Horizon[] = ['1h', '3h', '6h', '12h', '24h'];
-export const HORIZON_HOURS: Record<Horizon, number> = { '1h': 1, '3h': 3, '6h': 6, '12h': 12, '24h': 24 };
 
 /** `fallback`: the LLM model failed for that slot and the price-only GBM served it.
  *  Typed open-ended so a status the page doesn't know yet still parses (and degrades safely). */
@@ -30,6 +31,8 @@ export interface Prediction extends ModelProvenance {
   band_lo: number;
   band_hi: number;
   model: string;
+  /** optional per-horizon caveat from the API, e.g. "probability quality only; not tradeable after costs" */
+  caveat?: string | null;
   /** "closed" (made on a closed 30m bar) or "forming" */
   kind?: string;
 }
@@ -128,6 +131,8 @@ export interface BacktestWindow {
 export interface BacktestHorizon {
   horizon: Horizon;
   window: string;
+  /** optional caveat shown with the badge, e.g. "probability quality only; not tradeable after costs" */
+  caveat?: string | null;
   test_n: number;
   /** number of non-overlapping test windows (independent samples); null/absent = unknown */
   n_eff?: number | null;
@@ -162,6 +167,9 @@ export interface BacktestSkill {
  *  with intervals. feature_set "price" means the model IS the price-only model there. */
 export interface BacktestExtras {
   feature_set?: string | null;
+  caveat?: string | null;
+  /** "climatology" when the served call is the base rate */
+  serve?: string | null;
   logloss_model?: number | null;
   logloss_climatology?: number | null;
   /** vs climatology (the base rate; AUC 0.5): >0 = better than a coin flip */
@@ -188,10 +196,12 @@ export interface BacktestBlockSkill {
 export interface Backtest {
   generated_at: string;
   variants_tried: number | null;
+  /** variants tried for the days (Family L) models, when published */
+  variants_tried_long?: number | null;
   fee_bps: number | null;
   windows: BacktestWindow[];
   horizons: BacktestHorizon[];
-  extras?: Partial<Record<Horizon, BacktestExtras>> | null;
+  extras?: (Partial<Record<Horizon, BacktestExtras>> & { caveat_by_h?: Record<string, string | null> | null }) | null;
   notes?: string | null;
 }
 

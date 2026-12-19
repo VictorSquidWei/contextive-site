@@ -7,7 +7,6 @@
 
 import {
   HORIZONS,
-  HORIZON_HOURS,
   type Backtest,
   type BacktestHorizon,
   type Bar,
@@ -24,6 +23,7 @@ import {
   type ScorecardRate,
 } from './types';
 import { inBandOf, rollingHitRate, scoredCalls, wilson } from './logic';
+import { horizonHours } from './horizons';
 import { COINS, type CoinConfig } from './coins';
 
 const STEP = 1800; // 30m in seconds
@@ -108,7 +108,7 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stu
   // Calls are made from the latest closed 30m bar (the forming bar is excluded).
   const lastClosed = bars[bars.length - 2].c;
   const predictions: Prediction[] = HORIZONS.map((h, k) => {
-    const hrs = HORIZON_HOURS[h];
+    const hrs = horizonHours(h);
     const sd = VOL * Math.sqrt(hrs * 2);
     const mu = flat ? 0 : [0.0018, 0.004, 0.0062, -0.0031, 0.0081][k];
     const pred = lastClosed * (1 + mu);
@@ -129,7 +129,7 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stu
 
   const history: Record<string, HistoryRow[]> = {};
   for (const h of HORIZONS) {
-    const hrs = HORIZON_HOURS[h];
+    const hrs = horizonHours(h);
     const every = hrs <= 1 ? STEP : 3600; // 1h every 30m, longer horizons hourly
     const rows: HistoryRow[] = [];
     for (let m = lastT - 7 * 86400; m <= lastT; m += every) {
@@ -325,7 +325,7 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stu
   for (const h of HORIZONS) {
     const all = (history[h] ?? []).filter((x) => x.hit != null && !x.is_stub && x.model_status !== 'stub');
     const rows = scoredCalls(all);
-    const step = HORIZON_HOURS[h] <= 1 ? 2 : HORIZON_HOURS[h];
+    const step = horizonHours(h) <= 1 ? 2 : horizonHours(h);
     // Overlapping calls aren't independent: about one per horizon length.
     const ind = (n: number) => Math.max(n ? 1 : 0, Math.floor(n / step));
     const nFb = all.filter((x) => x.model_status === 'fallback').length;

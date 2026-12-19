@@ -1,10 +1,11 @@
 // Pure helpers for /predict, kept free of React and the chart library so they can be
 // unit-tested (see logic.test.ts).
 
-import { HORIZONS, HORIZON_HOURS, type Backtest, type BacktestExtras, type BacktestHorizon, type BacktestSkill, type HistoryRow, type Horizon, type LiveSnapshot, type Prediction, type Scorecard, type ScorecardCalBin, type ScorecardHorizon, type ScorecardHorizonStatus, type TrackSource } from './types';
-import { fmtCountdown, fmtNum, toSec } from './format';
+import { HORIZONS, type Backtest, type BacktestExtras, type BacktestHorizon, type BacktestSkill, type HistoryRow, type Horizon, type LiveSnapshot, type Prediction, type Scorecard, type ScorecardCalBin, type ScorecardHorizon, type ScorecardHorizonStatus, type TrackSource } from './types';
+import { fmtCountdown, fmtDateTimeUtc, fmtNum, toSec } from './format';
 import { POLL_MS } from './config';
 import type { CoinStatus } from './coins';
+import { horizonHours } from './horizons';
 
 export const STEP = 1800; // 30m grid, seconds
 
@@ -46,10 +47,10 @@ export function buildForwardPath(
   anchorT: number,
   anchorP: number | null | undefined
 ): { points: ForwardPoint[]; band: ForwardBand[]; preds: Prediction[] } {
-  const maxH = HORIZON_HOURS[horizon];
+  const maxH = horizonHours(horizon);
   const preds = predictions
-    .filter((p) => HORIZON_HOURS[p.horizon] <= maxH)
-    .sort((x, y) => HORIZON_HOURS[x.horizon] - HORIZON_HOURS[y.horizon]);
+    .filter((p) => horizonHours(p.horizon) <= maxH)
+    .sort((x, y) => horizonHours(x.horizon) - horizonHours(y.horizon));
   const points: ForwardPoint[] = [];
   const band: ForwardBand[] = [];
   const p0 = anchorP ?? preds[0]?.pred_price;
@@ -94,6 +95,15 @@ export function bestHorizon(rows: BacktestHorizon[] | undefined, extras?: Backte
   });
   if (!beats.length) return null;
   return [...beats].sort((a, b) => (b.model_auc ?? 0) - (a.model_auc ?? 0))[0].horizon;
+}
+
+/** The test windows with at least one row for these horizons (days have their own read-once
+ *  window). When none match (older payloads without window ids), every window. */
+export function windowsForHorizons(bt: Backtest | null | undefined, hs: readonly Horizon[]): Backtest['windows'] {
+  const windows = bt?.windows ?? [];
+  const rows = bt?.horizons ?? [];
+  const hit = windows.filter((w) => rows.some((r) => r.window === w.id && hs.includes(r.horizon)));
+  return hit.length ? hit : windows;
 }
 
 /** backtest.json's extras describe the GBM window; rows of any other window get none. */
@@ -323,12 +333,18 @@ export function emptyTrackText(
   rows: PendingRow[] | null | undefined,
   now: number,
   h: string,
-  failed: boolean
+  failed: boolean,
+  /** target time of the live call for this horizon: the first result when nothing is logged yet */
+  firstAt?: string | null
 ): string {
   if (!rows) return failed ? 'History unavailable · retrying' : 'Loading history';
   const { due, nextMs } = unscoredStatus(rows, now);
   if (due > 0) return `${due} ${h} call${due === 1 ? '' : 's'} due · waiting to be scored`;
-  if (nextMs != null) return `No ${h} call scored yet · first scores in ${fmtCountdown(nextMs)}`;
+  // Days-long horizons: a countdown in hours reads badly, so name the date instead.
+  const firstIn = (ms: number) => (ms > 24 * 3600_000 ? `first results on ${fmtDateTimeUtc(now + ms)}` : `first scores in ${fmtCountdown(ms)}`);
+  if (nextMs != null) return `No ${h} call scored yet · ${firstIn(nextMs)}`;
+  const t = firstAt ? Date.parse(firstAt) : NaN;
+  if (!rows.length && Number.isFinite(t) && t > now) return `No ${h} call scored yet · ${firstIn(t - now)}`;
   if (rows.some((r) => isPlaceholderCall(r, null))) return `Only placeholder ${h} calls so far · they are never scored`;
   return `No ${h} calls logged yet`;
 }
@@ -559,10 +575,10 @@ export function forecastSuffix(drawn: { stub: boolean; backup: boolean }[]): str
 /** Horizons whose calls the forward path draws: each one present, up to `upTo`, in order
  *  (the same set buildForwardPath uses). */
 export function drawnHorizons(predictions: Prediction[], upTo: Horizon): Horizon[] {
-  const maxH = HORIZON_HOURS[upTo];
+  const maxH = horizonHours(upTo);
   return predictions
-    .filter((p) => HORIZON_HOURS[p.horizon] <= maxH)
-    .sort((x, y) => HORIZON_HOURS[x.horizon] - HORIZON_HOURS[y.horizon])
+    .filter((p) => horizonHours(p.horizon) <= maxH)
+    .sort((x, y) => horizonHours(x.horizon) - horizonHours(y.horizon))
     .map((p) => p.horizon);
 }
 
@@ -969,9 +985,11 @@ export type QualityKind = 'few' | 'beats' | 'noise' | 'mixed' | 'none' | 'unknow
 /** One held-out horizon in plain words; also the Most-accurate gate. "Beats both" needs at
  *  least MIN_N_EFF independent test windows, an AUC above both baselines, and, where
  *  backtest.json publishes intervals, every interval on its edge above zero. */
-export const HOLM_NOTE = `not significant after correcting for ${HORIZONS.length} horizons`;
+/** `n`: how many horizons the correction covers (the test window's horizons; 5 for 1h–24h). */
+export const holmNote = (n: number = HORIZONS.length) => `not significant after correcting for ${n} horizon${n === 1 ? '' : 's'}`;
+export const HOLM_NOTE = holmNote();
 
-export function qualityVerdict(r: BacktestHorizon | null | undefined, ex?: BacktestExtras | null): { kind: QualityKind; short: string; text: string; holmFail?: boolean } {
+export function qualityVerdict(r: BacktestHorizon | null | undefined, ex?: BacktestExtras | null, holmN: number = HORIZONS.length): { kind: QualityKind; short: string; text: string; holmFail?: boolean } {
   if (!r) return { kind: 'unknown', short: 'No result', text: 'No held-out result for this horizon.' };
   const n = typeof r.n_eff === 'number' && Number.isFinite(r.n_eff) ? r.n_eff : null;
   const ok = (v: number | null | undefined): v is number => v != null && Number.isFinite(v);
@@ -997,13 +1015,13 @@ export function qualityVerdict(r: BacktestHorizon | null | undefined, ex?: Backt
         kind: 'beats',
         short: 'Beats both*',
         holmFail: true,
-        text: `${po}Its log-loss edge over the naive baseline and a coin flip is above zero even at the low end of its 95% interval, but it is ${HOLM_NOTE} (Holm), so it is not marked most accurate.${tail}`,
+        text: `${po}Its log-loss edge over the naive baseline and a coin flip is above zero even at the low end of its 95% interval, but it is ${holmNote(holmN)} (Holm), so it is not marked most accurate.${tail}`,
       };
     if (h.ciGate)
       return {
         kind: 'beats',
         short: 'Beats both',
-        text: `${po}Its log-loss edge over the naive baseline and a coin flip is above zero even at the low end of its 95% interval${h.holm === true ? `, and it stays significant after correcting for ${HORIZONS.length} horizons` : ''}.${tail}`,
+        text: `${po}Its log-loss edge over the naive baseline and a coin flip is above zero even at the low end of its 95% interval${h.holm === true ? `, and it stays significant after correcting for ${holmN} horizon${holmN === 1 ? '' : 's'}` : ''}.${tail}`,
       };
     return {
       kind: 'beats',
@@ -1077,6 +1095,7 @@ const FEATURE_WORDS: Record<string, string> = {
   price: 'price history only',
   price_attn: 'price history and X mention volume',
   price_attn_sent: 'price history, X mention volume and X post sentiment',
+  price_long: 'longer-range price history',
 };
 
 /** What the model reads, per horizon, from backtest.json's frozen feature sets, e.g. "The model uses

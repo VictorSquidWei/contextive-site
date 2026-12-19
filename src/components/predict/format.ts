@@ -108,6 +108,23 @@ export function fmtCountdown(ms: number): string {
   return `${h > 0 ? `${h}:` : ''}${pad(m)}:${pad(ss)}`;
 }
 
+/** "Dec 21, 21:30 UTC" for an epoch-ms time. */
+export function fmtDateTimeUtc(ms: number): string {
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return '—';
+  const day = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const t = d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'UTC' });
+  return `${day}, ${t} UTC`;
+}
+
+/** A countdown that stays readable for days-long horizons: "1d 23h" past a day, else the
+ *  clock countdown ("47:12", "3:05:09"). */
+export function fmtLeft(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 24 * 3600_000) return fmtCountdown(ms);
+  const h = Math.floor(ms / 3600_000);
+  return `${Math.floor(h / 24)}d ${h % 24}h`;
+}
+
 export function fmtDay(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '—';
