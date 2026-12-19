@@ -3,9 +3,10 @@
 // answered, a failed poll keeps the last real reading and marks it stale).
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { LIVE_HISTORY_DAYS, POLL_MS, PREDICT_API_BASE, PREDICT_API_KEY, PREDICT_PATH, REPLAY_DAYS } from './config';
+import { LIVE_HISTORY_DAYS, POLL_MS, PREDICT_API_BASE, PREDICT_API_KEY, REPLAY_DAYS } from './config';
+import { COINS, coinApiPath, type CoinId } from './coins';
 import { buildFixtures } from './fixtures';
-import { acceptHistoryRows, acceptScorecard, mergeHistory } from './logic';
+import { acceptHistoryRows, acceptScorecard, liveFailureMode, mergeHistory } from './logic';
 import {
   HORIZONS,
   type Horizon,
@@ -19,21 +20,34 @@ import {
   type Scorecard,
 } from './types';
 
-export type DataMode = 'connecting' | 'live' | 'sample';
+/** soon: the API has no predict routes for this coin yet (404 on /live): "Model coming soon". */
+export type DataMode = 'connecting' | 'live' | 'sample' | 'soon';
 export type SampleReason = 'forced' | 'api-unavailable' | null;
 
-async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+/** A non-2xx answer, with its status (404 = no predict routes for this coin yet). */
+export class HttpError extends Error {
+  constructor(public status: number) {
+    super(`HTTP ${status}`);
+  }
+}
+
+/** GET one of a coin's predict routes (default PEPE, the original /v1/predict/pepe). */
+export async function fetchPredict<T>(coin: CoinId, path: string, signal?: AbortSignal): Promise<T> {
+  return getJson<T>(path, signal, coinApiPath(coin));
+}
+
+async function getJson<T>(path: string, signal?: AbortSignal, base: string = coinApiPath('pepe')): Promise<T> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 8000);
   const onAbort = () => ctl.abort();
   if (signal?.aborted) ctl.abort();
   else signal?.addEventListener('abort', onAbort, { once: true });
   try {
-    const res = await fetch(`${PREDICT_API_BASE}${PREDICT_PATH}${path}`, {
+    const res = await fetch(`${PREDICT_API_BASE}${base}${path}`, {
       headers: PREDICT_API_KEY ? { 'X-API-Key': PREDICT_API_KEY } : undefined,
       signal: ctl.signal,
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) throw new HttpError(res.status);
     return (await res.json()) as T;
   } finally {
     clearTimeout(timer);
@@ -124,13 +138,18 @@ function usePoll(enabled: boolean, ms: number, run: (signal: AbortSignal) => Pro
   }, [enabled, ms, key]);
 }
 
-export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean; stub?: boolean; fallback?: boolean; gbmError?: boolean; replay?: Horizon | null } = {}): PredictData {
+export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean; stub?: boolean; fallback?: boolean; gbmError?: boolean; replay?: Horizon | null; coin?: CoinId } = {}): PredictData {
   const xPaused = !!opts.xPaused;
   const stub = !!opts.stub;
   const fallback = !!opts.fallback;
   const gbmError = !!opts.gbmError;
   const replayH = opts.replay ?? null;
-  const fixtures = useMemo(() => (forcedSample ? buildFixtures(Date.now(), { xPaused, stub, fallback, gbmError }) : null), [forcedSample, xPaused, stub, fallback, gbmError]);
+  const coin = opts.coin ?? 'pepe';
+  const coinCfg = COINS[coin];
+  // Every request below goes to this coin's routes only. The page is keyed by coin, so a
+  // coin switch remounts this hook and no cached row can carry over to another coin.
+  const getJson = <T,>(path: string, signal?: AbortSignal) => fetchPredict<T>(coin, path, signal);
+  const fixtures = useMemo(() => (forcedSample ? buildFixtures(Date.now(), { xPaused, stub, fallback, gbmError, coin: coinCfg }) : null), [forcedSample, xPaused, stub, fallback, gbmError, coinCfg]);
   const [mode, setMode] = useState<DataMode>(forcedSample ? 'sample' : 'connecting');
   const [sampleReason, setSampleReason] = useState<SampleReason>(forcedSample ? 'forced' : null);
   const [sample, setSample] = useState(fixtures);
@@ -164,11 +183,16 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean;
       setLiveUpdatedAt(Date.now());
       setMode('live');
       setSampleReason(null);
-    } catch {
+    } catch (e) {
       if (signal.aborted) return;
-      if (everLive.current) setLiveStale(true);
-      else {
-        setSample((s) => s ?? buildFixtures(Date.now(), { xPaused, stub, fallback, gbmError }));
+      const next = liveFailureMode({ everLive: everLive.current, status: e instanceof HttpError ? e.status : null });
+      if (next === 'stale') setLiveStale(true);
+      else if (next === 'soon') {
+        // No predict routes for this coin yet: say so, never fill the page with sample data.
+        setMode('soon');
+        setSampleReason(null);
+      } else {
+        setSample((s) => s ?? buildFixtures(Date.now(), { xPaused, stub, fallback, gbmError, coin: coinCfg }));
         setMode('sample');
         setSampleReason('api-unavailable');
       }

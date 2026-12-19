@@ -1,8 +1,9 @@
 // Pure helpers for /predict, kept free of React and the chart library so they can be
 // unit-tested (see logic.test.ts).
 
-import { HORIZON_HOURS, type Backtest, type BacktestExtras, type BacktestHorizon, type HistoryRow, type Horizon, type Prediction, type Scorecard, type ScorecardCalBin, type ScorecardHorizon, type ScorecardHorizonStatus, type TrackSource } from './types';
+import { HORIZONS, HORIZON_HOURS, type Backtest, type BacktestExtras, type BacktestHorizon, type HistoryRow, type Horizon, type LiveSnapshot, type Prediction, type Scorecard, type ScorecardCalBin, type ScorecardHorizon, type ScorecardHorizonStatus, type TrackSource } from './types';
 import { fmtCountdown, fmtNum, toSec } from './format';
+import { POLL_MS } from './config';
 
 export const STEP = 1800; // 30m grid, seconds
 
@@ -186,7 +187,9 @@ export function isUserRangeChange(a: {
 }
 
 /** Status-bar label for where the displayed price comes from. */
-export function priceSourceLabel(source: 'websocket' | 'rest-seed' | 'rest' | 'sample' | 'none', mode: 'live' | 'sample' | 'connecting'): string {
+export function priceSourceLabel(source: 'websocket' | 'rest-seed' | 'rest' | 'sample' | 'none', mode: 'live' | 'sample' | 'connecting', binance = true): string {
+  // A coin with no Binance market (SafeMoon) shows the prediction API's /live price, polled.
+  if (!binance && source !== 'sample' && mode !== 'sample') return `Prediction API · ${POLL_MS.live / 1000}s poll`;
   switch (source) {
     case 'websocket':
       return 'Binance · stream';
@@ -1132,4 +1135,72 @@ export function warmingCell(t: Pick<TrackStats, 'n' | 'nIndependent' | 'minMatur
 export function warmingRule(t: Pick<TrackStats, 'minMatured' | 'minIndependent'>): string {
   const f = warmingFloors(t);
   return `The live scorecard scores a horizon once this model has at least ${fmtNum(f.matured)} matured calls and ${fmtNum(f.independent)} independent (non-overlapping) windows there`;
+}
+
+// ── /predict index ───────────────────────────────────────────────────────────
+/** One coin's row on the index, from that coin's /live (and the 404 when it has no routes). */
+export type CoinRowStatus = 'loading' | 'live' | 'backup' | 'placeholder' | 'warming' | 'soon' | 'unavailable';
+
+export const COIN_STATUS_LABEL: Record<CoinRowStatus, string> = {
+  loading: 'Loading',
+  live: 'Live',
+  backup: 'Live · backup model',
+  placeholder: 'Placeholder',
+  warming: 'Warming up',
+  soon: 'Coming soon',
+  unavailable: 'Unavailable',
+};
+
+export function coinRowStatus(s: { live: LiveSnapshot | null; notFound: boolean; failed: boolean }): CoinRowStatus {
+  if (s.notFound) return 'soon';
+  if (!s.live) return s.failed ? 'unavailable' : 'loading';
+  const ms = s.live.model_status ?? '';
+  if (ms === 'none') return 'soon';
+  if (ms === 'warming_up' || ms === 'warming') return 'warming';
+  const preds = Array.isArray(s.live.predictions) ? s.live.predictions : [];
+  if (!preds.length) return 'warming';
+  const eff = effectiveModelStatus(ms, preds, s.live.fallback_reason);
+  if (eff === 'stub') return 'placeholder';
+  if (eff === 'fallback') return 'backup';
+  return 'live';
+}
+
+export type IndexCall = { h: Horizon; kind: 'none' } | { h: Horizon; kind: 'placeholder' } | { h: Horizon; kind: 'call'; dir: 1 | -1 | 0; pct: number };
+
+/** The latest call per horizon, compact. Placeholder calls never get a direction. */
+export function latestCalls(live: LiveSnapshot | null): IndexCall[] {
+  const preds = live && Array.isArray(live.predictions) ? live.predictions : [];
+  return HORIZONS.map((h): IndexCall => {
+    const p = preds.find((x) => x.horizon === h);
+    if (!p) return { h, kind: 'none' };
+    if (isPlaceholderCall(p, live)) return { h, kind: 'placeholder' };
+    const c = chanceOf(p.p_up);
+    return c ? { h, kind: 'call', dir: c.dir, pct: c.pct } : { h, kind: 'none' };
+  });
+}
+
+const listOf = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+
+/** One-line held-out read for the index, using the page's own gate ("beats" = beats both
+ *  baselines, with a log-loss edge clear of zero where published, on enough test windows).
+ *  First test window only, like the page's default. Null when there's no backtest. */
+export function heldOutHeadline(bt: Backtest | null | undefined): string | null {
+  if (!bt || !Array.isArray(bt.horizons) || !bt.horizons.length) return null;
+  const win = bt.windows?.[0]?.id ?? null;
+  const rows = bt.horizons.filter((r) => !r.window || !win || r.window === win);
+  const beats = HORIZONS.filter((h) => {
+    const r = rows.find((x) => x.horizon === h);
+    return r != null && qualityVerdict(r, extrasFor(r, bt.extras, bt.windows)).kind === 'beats';
+  });
+  if (!beats.length) return 'No horizon beats both baselines yet';
+  if (beats.length === HORIZONS.length) return 'Beats both baselines at every horizon';
+  return `Beats both baselines at ${listOf(beats)}`;
+}
+
+/** What a failed /live poll means. Once the API has answered, keep the last reading (stale).
+ *  Before that, a 404 means this coin has no predict routes yet ("Model coming soon",
+ *  never sample data); any other failure falls back to labelled sample data. */
+export function liveFailureMode(s: { everLive: boolean; status: number | null }): 'stale' | 'soon' | 'sample' {
+  if (s.everLive) return 'stale';
+  return s.status === 404 ? 'soon' : 'sample';
 }

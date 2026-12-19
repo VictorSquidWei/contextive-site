@@ -10,7 +10,7 @@ export const PREDICT_API_BASE = (
 /** Optional public key; sent only if set (the predict routes may be keyless). */
 export const PREDICT_API_KEY = env.VITE_CONTEXTIVE_API_KEY;
 
-export const PREDICT_PATH = '/v1/predict/pepe';
+// Per-coin API paths (/v1/predict/{coin}) and Binance symbols live in coins.ts.
 
 export const POLL_MS = {
   live: 15_000,
@@ -24,9 +24,8 @@ export const REPLAY_DAYS = 45;
 /** Live track record: how far back the live call log reaches. */
 export const LIVE_HISTORY_DAYS = 7;
 
-// Binance public market-data hosts (no key; read-only). Both are in vercel.json connect-src.
-export const BINANCE_WS = 'wss://data-stream.binance.vision/ws/pepeusdt@trade';
-export const BINANCE_REST = 'https://data-api.binance.vision/api/v3/ticker/price?symbol=PEPEUSDT';
+// Binance public market-data hosts (no key; read-only) are built per symbol in coins.ts;
+// both hosts are in vercel.json connect-src.
 
 /** ?mock=1 forces sample data (fixtures) even if the API is up. */
 export function mockForced(search: string): boolean {

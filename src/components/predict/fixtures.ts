@@ -24,8 +24,8 @@ import {
   type ScorecardRate,
 } from './types';
 import { inBandOf, rollingHitRate, scoredCalls, wilson } from './logic';
+import { COINS, type CoinConfig } from './coins';
 
-const BASE_PRICE = 0.0000035;
 const STEP = 1800; // 30m in seconds
 const VOL = 0.0075; // per-30m log volatility of the sample walk
 
@@ -58,7 +58,10 @@ export interface Fixtures {
   scorecard: Scorecard;
 }
 
-export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stub?: boolean; fallback?: boolean; gbmError?: boolean } = {}): Fixtures {
+export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stub?: boolean; fallback?: boolean; gbmError?: boolean; coin?: CoinConfig } = {}): Fixtures {
+  // Per coin only the price scale, symbol and version names change; the walk is the same.
+  const coin = opts.coin ?? COINS.pepe;
+  const BASE_PRICE = coin.samplePrice;
   // opts.stub previews the placeholder-model state: every call 50/50 at the last close.
   const stub = !!opts.stub;
   // opts.gbmError previews the whole serve chain failing (LLM → GBM → stub): the API says
@@ -67,9 +70,9 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stu
   // opts.fallback previews the backup-model state: real-looking calls from the price-only GBM.
   const fb = !stub && (gbm || !!opts.fallback);
   const FB = gbm
-    ? { model_status: 'fallback', model_version: 'pepe-stub-v0', fallback_reason: 'gbm_error', is_stub: true }
+    ? { model_status: 'fallback', model_version: `${coin.id}-stub-v0`, fallback_reason: 'gbm_error', is_stub: true }
     : fb
-      ? { model_status: 'fallback', model_version: 'pepe-gbm-pa-20261215-ab12cd3', fallback_reason: 'tinker_timeout' }
+      ? { model_status: 'fallback', model_version: `${coin.id}-gbm-pa-20261215-ab12cd3`, fallback_reason: 'tinker_timeout' }
       : {};
   const flat = stub || gbm; // placeholder values: 50/50 at the last close
   const r = rng(20260101);
@@ -163,7 +166,7 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stu
   const p24hAgo = closeAt(lastT - 86400) ?? last;
   const live: LiveSnapshot = {
     as_of: iso(nowS),
-    symbol: 'PEPEUSDT',
+    symbol: coin.binance ?? `${coin.ticker}USD`,
     price: { last, change_1h: last / p1hAgo - 1, change_24h: last / p24hAgo - 1 },
     predictions,
     model_status: stub ? 'stub' : fb ? 'fallback' : undefined,
