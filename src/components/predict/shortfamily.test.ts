@@ -269,3 +269,18 @@ describe('Family S review fixes', () => {
     expect(chartTitle(false)).toBe('Actual vs predicted · 30m bars');
   });
 });
+
+describe('Family S caveat fallback', () => {
+  const cav = 'probability quality only; not tradeable after costs';
+  const m = (badge: boolean | null, caveat: string | null, family = 'short') => ({ minutes: 1, group: 'minutes', family, serve: 'gbm', badge, caveat });
+  it('a badged S horizon with a null caveat borrows the family caveat (ADA 15m)', () => {
+    const meta = { '1m': m(true, cav), '5m': m(true, cav), '15m': m(true, null), '30m': m(false, null) } as unknown as HorizonMetaMap;
+    expect(caveatFor('15m', null, null, null, meta)).toBe(cav);
+    expect(caveatFor('30m', null, null, null, meta)).toBeNull();
+  });
+  it('no fallback when the family has several caveats, or for other families', () => {
+    const meta = { '1m': m(true, 'a'), '5m': m(true, 'b'), '15m': m(true, null), '1h': m(true, null, 'main'), '3h': m(true, 'c', 'main') } as unknown as HorizonMetaMap;
+    expect(caveatFor('15m', null, null, null, meta)).toBeNull();
+    expect(caveatFor('1h', null, null, null, meta)).toBeNull();
+  });
+});
