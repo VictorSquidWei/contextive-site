@@ -63,14 +63,15 @@ function useCoinRow(id: CoinId): RowData {
           const mode = liveFailureMode({ everLive, status: e instanceof HttpError ? e.status : null });
           const notFound = mode === 'soon';
           setRow((r) => (notFound ? { ...EMPTY, notFound: true, market: r.market } : { ...r, failed: true }));
-          if (notFound && coin.binance) {
+          // No /live reading yet (404, timeout, 5xx): show the public market price where there is one.
+          if (!everLive && coin.binance) {
             try {
               const res = await fetch(binanceRest(coin.binance).replace('/ticker/price?', '/ticker/24hr?'), { signal: ctl.signal });
               if (res.ok) {
                 const j = (await res.json()) as { lastPrice?: string; priceChangePercent?: string };
                 const price = Number(j.lastPrice);
                 const chg = Number(j.priceChangePercent);
-                if (Number.isFinite(price) && price > 0) setRow((r) => (r.notFound ? { ...r, market: { price, change24h: Number.isFinite(chg) ? chg / 100 : null } } : r));
+                if (Number.isFinite(price) && price > 0) setRow((r) => (!r.live ? { ...r, market: { price, change24h: Number.isFinite(chg) ? chg / 100 : null } } : r));
               }
             } catch {
               /* no market price; the row shows a dash */
@@ -159,6 +160,9 @@ function CoinRow({ id, coin }: { id: CoinId; coin: CoinConfig }) {
   const calls = research ? null : latestCalls(status === 'soon' ? null : row.live);
   const held = research ? 'No model · fails liquidity gate' : status === 'soon' ? 'Coming soon' : heldOutHeadline(row.backtest) ?? (row.live ? '—' : '');
   const fromMarket = !row.live && row.market != null;
+  // First /live still in flight: research and pending rows already know their status, but the
+  // price slot stays blank rather than claiming there is no price.
+  const pending = !row.live && !row.notFound && !row.failed;
   return (
     <li className="border-t border-ink/10 first:border-t-0">
       <Link
@@ -174,9 +178,9 @@ function CoinRow({ id, coin }: { id: CoinId; coin: CoinConfig }) {
             </span>
           )}
         </span>
-        <span className="[grid-area:price] flex items-baseline gap-3 font-mono text-[13px] min-w-0" title={fromMarket ? 'Binance spot price; no model yet' : undefined}>
+        <span className="[grid-area:price] flex items-baseline gap-3 font-mono text-[13px] min-w-0" title={fromMarket ? 'Binance spot price' : undefined}>
           <Px value={price} sig={coin.sig} className="text-ink font-bold" />
-          {chg != null ? <span className="text-[11px]"><Delta v={chg} /></span> : <span className="text-[11px] text-muted">{price == null ? (status === 'loading' ? '' : 'no price') : '24h —'}</span>}
+          {chg != null ? <span className="text-[11px]"><Delta v={chg} /></span> : <span className="text-[11px] text-muted">{price == null ? (pending ? '' : 'no price') : '24h —'}</span>}
           {fromMarket && <span className="text-[10px] text-muted">Binance</span>}
         </span>
         {calls && (

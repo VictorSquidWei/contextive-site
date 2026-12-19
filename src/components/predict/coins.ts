@@ -169,6 +169,12 @@ export function resolveCoin(cfg: CoinConfig, entry: CoinApiEntry | null | undefi
   };
 }
 
+/** The status a page renders with: ?mock (forced sample) previews the model layout for a
+ *  pending coin; research coins never get a model layout, mock or not. */
+export function viewStatus(status: CoinStatus | null, forcedSample: boolean): CoinStatus | null {
+  return forcedSample && status === 'pending' ? null : status;
+}
+
 /** How the page and index row treat a coin: research (no model, by design), soon (pending, or
  *  /live says there is no model yet), or model (follow /live). */
 export function coinTreatment(status: CoinStatus | null, liveSaysNoModel: boolean): 'research' | 'soon' | 'model' {

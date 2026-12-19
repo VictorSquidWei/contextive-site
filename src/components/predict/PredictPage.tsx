@@ -11,7 +11,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { createPortal } from 'react-dom';
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Delta, LABEL, PANEL, PanelHead, Px, SampleTag } from './atoms';
-import { COINS, COIN_IDS, coinPath, coinTreatment, resolveCoin, resolvePredictRoute, type CoinConfig, type CoinId } from './coins';
+import { COINS, COIN_IDS, coinPath, coinTreatment, resolveCoin, resolvePredictRoute, viewStatus, type CoinConfig, type CoinId } from './coins';
 import { LIVE_HISTORY_DAYS, mockFallback, mockForced, mockGbmError, mockStub, mockXPaused, REPLAY_DAYS } from './config';
 import { useCoinsMeta, usePredictData, type PredictData, type ReplayData } from './usePredictData';
 import { useLivePrice, useNow, usePrefersReducedMotion, type LiveTick } from './useLivePrice';
@@ -2015,7 +2015,7 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
   // unless the visitor picks one. The replay is fetched only while it is shown.
   const [userSrc, setUserSrc] = useState<TrackSource | null>(null);
   const [replayOn, setReplayOn] = useState(false);
-  const d = usePredictData(forced, { xPaused: mockXPaused(search), stub: mockStub(search), fallback: mockFallback(search), gbmError: mockGbmError(search), replay: replayOn ? horizon : null, coin: coin.id, noModel: coin.status === 'research' || coin.status === 'pending' });
+  const d = usePredictData(forced, { xPaused: mockXPaused(search), stub: mockStub(search), fallback: mockFallback(search), gbmError: mockGbmError(search), replay: replayOn ? horizon : null, coin: coin.id, noModel: !forced && (coin.status === 'research' || coin.status === 'pending') });
   const trackSrc = userSrc ?? defaultTrackSource(d.scorecard);
   useEffect(() => setReplayOn(trackSrc === 'replay'), [trackSrc]);
   const sample = d.mode === 'sample';
@@ -2025,7 +2025,8 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
   const tick = useLivePrice(d.mode === 'live' || d.mode === 'soon' ? 'live' : d.mode === 'sample' ? 'sample' : 'off', sample ? d.live?.price.last ?? null : null, coin.binance);
   // Research coins have no model by design; pending ones, or a /live 404 / model_status none,
   // read coming soon. Neither shows any model output.
-  const treatment = coinTreatment(coin.status, d.mode === 'soon' || d.live?.model_status === 'none');
+  // ?mock previews the model layout for a pending coin; research coins never get one.
+  const treatment = coinTreatment(viewStatus(coin.status, forced), d.mode === 'soon' || d.live?.model_status === 'none');
   const research = treatment === 'research';
   const soon = treatment !== 'model';
   const noModel = research ? 'research' : soon ? 'soon' : null;

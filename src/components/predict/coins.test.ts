@@ -3,7 +3,7 @@ import { renderToString } from 'react-dom/server';
 import { createElement } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import backtest from './__fixtures__/backtest.prod.json';
-import { COINS, COIN_IDS, DEFAULT_LOW_LIQUIDITY, binanceRest, binanceWs, coinApiPath, coinFromParam, coinPath, coinTreatment, legacyPredictRedirect, parseCoinsApi, resolveCoin, resolvePredictRoute } from './coins';
+import { COINS, COIN_IDS, DEFAULT_LOW_LIQUIDITY, binanceRest, binanceWs, coinApiPath, coinFromParam, coinPath, coinTreatment, legacyPredictRedirect, parseCoinsApi, resolveCoin, resolvePredictRoute, viewStatus } from './coins';
 import { fmtPrice, srPrice } from './format';
 import { buildFixtures } from './fixtures';
 import { coinRowStatus, heldOutHeadline, latestCalls, liveFailureMode, priceSourceLabel } from './logic';
@@ -191,6 +191,11 @@ describe('GET /v1/predict/coins', () => {
     expect(coinTreatment('live', false)).toBe('model');
     expect(coinTreatment(null, false)).toBe('model');
     expect(coinTreatment(null, true)).toBe('soon');
+  });
+  it('?mock still previews the model layout for a pending coin, never for a research one', () => {
+    expect(coinTreatment(viewStatus('pending', true), false)).toBe('model');
+    expect(coinTreatment(viewStatus('pending', false), false)).toBe('soon');
+    expect(coinTreatment(viewStatus('research', true), false)).toBe('research');
   });
   it('row status: research and pending win over whatever /live says', () => {
     const live = buildFixtures(Date.UTC(2026, 11, 19)).live;
