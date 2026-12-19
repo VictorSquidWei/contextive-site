@@ -23,6 +23,7 @@ interface RowData {
 
 const EMPTY: RowData = { live: null, notFound: false, failed: false, backtest: null, market: null };
 const INDEX_POLL_MS = POLL_MS.feed;
+const MARKET_TIMEOUT_MS = 8_000;
 
 function useCoinRow(id: CoinId): RowData {
   const [row, setRow] = useState<RowData>(EMPTY);
@@ -33,7 +34,32 @@ function useCoinRow(id: CoinId): RowData {
     let everLive = false;
     let busy = false;
     let lastRun = 0;
+    let marketBusy = false;
     const coin = COINS[id];
+    const loadMarket = async (symbol: string) => {
+      marketBusy = true;
+      const mc = new AbortController();
+      const stop = () => mc.abort();
+      ctl.signal.addEventListener('abort', stop);
+      const timer = setTimeout(stop, MARKET_TIMEOUT_MS);
+      try {
+        const res = await fetch(binanceRest(symbol).replace('/ticker/price?', '/ticker/24hr?'), { signal: mc.signal });
+        if (res.ok) {
+          const j = (await res.json()) as { lastPrice?: string; priceChangePercent?: string };
+          const price = Number(j.lastPrice);
+          const chg = Number(j.priceChangePercent);
+          if (!ctl.signal.aborted && Number.isFinite(price) && price > 0) {
+            setRow((r) => (!r.live ? { ...r, market: { price, change24h: Number.isFinite(chg) ? chg / 100 : null } } : r));
+          }
+        }
+      } catch {
+        /* no market price; the row shows a dash */
+      } finally {
+        clearTimeout(timer);
+        ctl.signal.removeEventListener('abort', stop);
+        marketBusy = false;
+      }
+    };
     const tick = async () => {
       if (busy) return;
       busy = true;
@@ -64,19 +90,8 @@ function useCoinRow(id: CoinId): RowData {
           const notFound = mode === 'soon';
           setRow((r) => (notFound ? { ...EMPTY, notFound: true, market: r.market } : { ...r, failed: true }));
           // No /live reading yet (404, timeout, 5xx): show the public market price where there is one.
-          if (!everLive && coin.binance) {
-            try {
-              const res = await fetch(binanceRest(coin.binance).replace('/ticker/price?', '/ticker/24hr?'), { signal: ctl.signal });
-              if (res.ok) {
-                const j = (await res.json()) as { lastPrice?: string; priceChangePercent?: string };
-                const price = Number(j.lastPrice);
-                const chg = Number(j.priceChangePercent);
-                if (Number.isFinite(price) && price > 0) setRow((r) => (!r.live ? { ...r, market: { price, change24h: Number.isFinite(chg) ? chg / 100 : null } } : r));
-              }
-            } catch {
-              /* no market price; the row shows a dash */
-            }
-          }
+          // Detached and time-boxed, so a stalled Binance request never holds up the next /live poll.
+          if (!everLive && coin.binance && !marketBusy) void loadMarket(coin.binance);
         }
       }
       busy = false;
