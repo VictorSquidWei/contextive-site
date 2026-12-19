@@ -7,7 +7,7 @@ import { Link, Navigate, useLocation } from 'react-router-dom';
 import { Delta, LABEL, PANEL, Px } from './atoms';
 import { COINS, COIN_IDS, binanceRest, coinPath, resolvePredictRoute, type CoinId } from './coins';
 import { POLL_MS } from './config';
-import { COIN_STATUS_LABEL, coinRowStatus, heldOutHeadline, latestCalls, type CoinRowStatus, type IndexCall } from './logic';
+import { COIN_STATUS_LABEL, coinRowStatus, heldOutHeadline, latestCalls, liveFailureMode, type CoinRowStatus, type IndexCall } from './logic';
 import { fetchPredict, HttpError } from './usePredictData';
 import type { Backtest, LiveSnapshot } from './types';
 
@@ -30,12 +30,20 @@ function useCoinRow(id: CoinId): RowData {
     const ctl = new AbortController();
     let t: ReturnType<typeof setTimeout> | undefined;
     let haveBt = false;
+    let everLive = false;
+    let busy = false;
+    let lastRun = 0;
     const coin = COINS[id];
     const tick = async () => {
+      if (busy) return;
+      busy = true;
+      clearTimeout(t);
       if (document.visibilityState !== 'hidden') {
+        lastRun = Date.now();
         try {
           const live = await fetchPredict<LiveSnapshot>(id, '/live', ctl.signal);
           if (!live || !live.price || !Array.isArray(live.predictions)) throw new Error('bad shape');
+          everLive = true;
           setRow((r) => ({ ...r, live, notFound: false, failed: false, market: null }));
           if (!haveBt) {
             try {
@@ -50,8 +58,10 @@ function useCoinRow(id: CoinId): RowData {
           }
         } catch (e) {
           if (ctl.signal.aborted) return;
-          const notFound = e instanceof HttpError && e.status === 404;
-          // Keep the last good /live on a transient failure; a 404 means no routes yet.
+          // Same rule as the coin page: once /live has answered, keep the last reading (shown as
+          // Delayed), even on a later 404. Before that, a 404 means no routes yet.
+          const mode = liveFailureMode({ everLive, status: e instanceof HttpError ? e.status : null });
+          const notFound = mode === 'soon';
           setRow((r) => (notFound ? { ...EMPTY, notFound: true, market: r.market } : { ...r, failed: true }));
           if (notFound && coin.binance) {
             try {
@@ -68,13 +78,20 @@ function useCoinRow(id: CoinId): RowData {
           }
         }
       }
+      busy = false;
       if (ctl.signal.aborted) return;
       t = setTimeout(tick, INDEX_POLL_MS);
     };
-    tick();
+    // Back from a hidden tab: catch up now rather than on the next timer.
+    const onVis = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastRun >= INDEX_POLL_MS) void tick();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    void tick();
     return () => {
       ctl.abort();
       clearTimeout(t);
+      document.removeEventListener('visibilitychange', onVis);
     };
   }, [id]);
   return row;
