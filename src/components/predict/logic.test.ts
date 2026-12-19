@@ -174,7 +174,8 @@ describe('priceParts / fmtPrice', () => {
   });
 
   it('leaves cent-and-up prices and edge values alone', () => {
-    expect(fmtPrice(0.0099996)).toBe('0.01');
+    // Rounded up to a cent: still 4 significant digits, trailing zeros kept.
+    expect(fmtPrice(0.0099996)).toBe('0.01000');
     expect(fmtPrice(0)).toBe('0');
     expect(fmtPrice(null)).toBe('—');
     expect(fmtPrice(-0.00000346)).toBe('−0.0₅3460');

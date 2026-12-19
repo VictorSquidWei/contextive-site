@@ -3,12 +3,13 @@ import { renderToString } from 'react-dom/server';
 import { createElement } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import backtest from './__fixtures__/backtest.prod.json';
-import { COINS, COIN_IDS, binanceRest, binanceWs, coinApiPath, coinFromParam, coinPath, legacyPredictRedirect, resolvePredictRoute } from './coins';
-import { fmtPrice } from './format';
+import { COINS, COIN_IDS, DEFAULT_LOW_LIQUIDITY, binanceRest, binanceWs, coinApiPath, coinFromParam, coinPath, coinTreatment, legacyPredictRedirect, parseCoinsApi, resolveCoin, resolvePredictRoute } from './coins';
+import { fmtPrice, srPrice } from './format';
 import { buildFixtures } from './fixtures';
 import { coinRowStatus, heldOutHeadline, latestCalls, liveFailureMode, priceSourceLabel } from './logic';
 import type { Backtest, LiveSnapshot } from './types';
 import PredictIndex from './PredictIndex';
+import PredictPage from './PredictPage';
 
 describe('coin routing', () => {
   it('knows the five coins, PEPE first', () => {
@@ -57,11 +58,25 @@ describe('coin routing', () => {
 
 describe('per-coin price formatting', () => {
   it('formats each coin at its own scale', () => {
-    expect(fmtPrice(185.1234, COINS.sol.sig)).toBe('185.12');
-    expect(fmtPrice(0.32123, COINS.doge.sig)).toBe('0.32123');
-    expect(fmtPrice(0.88123, COINS.ada.sig)).toBe('0.88123');
+    expect(fmtPrice(185.1234, COINS.sol.sig)).toBe('185.1');
+    expect(fmtPrice(0.32123, COINS.doge.sig)).toBe('0.3212');
+    expect(fmtPrice(0.88123, COINS.ada.sig)).toBe('0.8812');
     expect(fmtPrice(0.000000145, COINS.sfm.sig)).toBe('0.0₆1450');
     expect(fmtPrice(0.0000035, COINS.pepe.sig)).toBe('0.0₅3500');
+  });
+  it('keeps 4 significant digits on round values (no 0.05 vs 0.05001 between breakpoints)', () => {
+    expect(fmtPrice(0.05, COINS.doge.sig)).toBe('0.05000');
+    expect(fmtPrice(0.05001, COINS.doge.sig)).toBe('0.05001');
+    expect(fmtPrice(0.050012, COINS.doge.sig)).toBe('0.05001');
+    expect(fmtPrice(60.3, COINS.sol.sig)).toBe('60.30');
+    expect(fmtPrice(1234.5, COINS.sol.sig)).toBe('1,235');
+    expect(fmtPrice(0.00000417, COINS.pepe.sig)).toBe('0.0₅4170');
+  });
+  it('speaks prices as plain decimals, never exponent notation', () => {
+    expect(srPrice(1.452e-7, 4)).toBe('0.0000001452');
+    expect(srPrice(0.00000422, 4)).toBe(String(Number((0.00000422).toPrecision(4))));
+    expect(srPrice(60.1, 4)).toBe('60.1');
+    expect(srPrice(1e-7, 4)).toBe('0.0000001');
   });
   it('labels the price source for a coin without a Binance stream', () => {
     expect(priceSourceLabel('none', 'live', false)).toBe('Prediction API · 15s poll');
@@ -134,5 +149,91 @@ describe('index rows', () => {
     for (const id of COIN_IDS) expect(html).toContain(`href="/predict/${id}"`);
     expect(html).toContain('SafeMoon');
     expect(html.match(/low liquidity/gi)?.length ?? 0).toBeGreaterThan(0);
+  });
+});
+
+describe('GET /v1/predict/coins', () => {
+  const api = [
+    { id: 'pepe', name: 'PEPE', symbol: 'PEPEUSDT', status: 'live', model_id: 'pepe-gbm', decimals: 10, price_source: 'binance', liquidity_flag: false },
+    { id: 'SOL', name: 'Solana', status: 'pending' },
+    { id: 'sfm', name: 'SafeMoon', status: 'research', liquidity_flag: true },
+    { id: 'btc', status: 'live' },
+    { id: 'doge', status: 'paused' },
+    null,
+  ];
+  it('parses a list or { coins }, dropping unknown coins and statuses', () => {
+    const m = parseCoinsApi(api)!;
+    expect(Object.keys(m).sort()).toEqual(['pepe', 'sfm', 'sol']);
+    expect(m.sol).toEqual({ id: 'sol', status: 'pending', name: 'Solana' });
+    expect(m.pepe?.decimals).toBe(10);
+    expect(parseCoinsApi({ coins: api })).toEqual(m);
+    expect(parseCoinsApi({ error: 'nope' })).toBeNull();
+    expect(parseCoinsApi(null)).toBeNull();
+  });
+  it('the API wins for status, name and liquidity flag; COINS fills the rest', () => {
+    const m = parseCoinsApi(api)!;
+    const sol = resolveCoin(COINS.sol, m.sol);
+    expect(sol).toMatchObject({ status: 'pending', statusFrom: 'api', binance: 'SOLUSDT', sig: 4 });
+    expect(resolveCoin(COINS.pepe, m.pepe).lowLiquidity).toBeNull();
+    expect(resolveCoin(COINS.sol, { id: 'sol', status: 'live', liquidity_flag: true }).lowLiquidity).toBe(DEFAULT_LOW_LIQUIDITY);
+    expect(resolveCoin(COINS.sfm, { id: 'sfm', status: 'research', liquidity_flag: true }).lowLiquidity).toBe(COINS.sfm.lowLiquidity);
+    expect(resolveCoin(COINS.sfm, { id: 'sfm', status: 'live', name: 'SafeMoon V2' })).toMatchObject({ status: 'live', name: 'SafeMoon V2' });
+  });
+  it('falls back to COINS when the API has nothing: SafeMoon research, the rest follow /live', () => {
+    expect(resolveCoin(COINS.sfm, undefined)).toMatchObject({ status: 'research', statusFrom: 'config' });
+    for (const id of ['pepe', 'sol', 'doge', 'ada'] as const) expect(resolveCoin(COINS[id], null).status).toBeNull();
+  });
+  it('maps status to treatment: research, pending = coming soon, live follows /live', () => {
+    expect(coinTreatment('research', false)).toBe('research');
+    expect(coinTreatment('research', true)).toBe('research');
+    expect(coinTreatment('pending', false)).toBe('soon');
+    expect(coinTreatment('live', true)).toBe('soon');
+    expect(coinTreatment('live', false)).toBe('model');
+    expect(coinTreatment(null, false)).toBe('model');
+    expect(coinTreatment(null, true)).toBe('soon');
+  });
+  it('row status: research and pending win over whatever /live says', () => {
+    const live = buildFixtures(Date.UTC(2026, 11, 19)).live;
+    expect(coinRowStatus({ live, notFound: false, failed: false, status: 'research' })).toBe('research');
+    expect(coinRowStatus({ live: null, notFound: true, failed: false, status: 'research' })).toBe('research');
+    expect(coinRowStatus({ live, notFound: false, failed: false, status: 'pending' })).toBe('soon');
+    expect(coinRowStatus({ live, notFound: false, failed: false, status: 'live' })).toBe('live');
+  });
+});
+
+describe('sample data text', () => {
+  const NOW = Date.UTC(2026, 11, 19, 12);
+  it('is coin-neutral for every coin but PEPE', () => {
+    for (const id of ['sol', 'doge', 'ada', 'sfm'] as const) {
+      const f = buildFixtures(NOW, { coin: COINS[id] });
+      const text = [...f.posts.items.map((p) => p.paraphrase), ...f.news.map((n) => n.title)].join(' ');
+      expect(text).not.toMatch(/frog|pepe|meme/i);
+      expect(text).toContain(COINS[id].ticker);
+    }
+  });
+});
+
+describe('research-only coin rendering', () => {
+  const render = (path: string, el: Parameters<typeof createElement>[0], route: string) =>
+    renderToString(createElement(MemoryRouter, { initialEntries: [path] }, createElement(Routes, null, createElement(Route, { path: route, element: createElement(el) }))));
+  it('index: SafeMoon gets a Research chip, the gate headline and no call grid', () => {
+    const html = render('/predict', PredictIndex, '/predict');
+    expect(html).toContain('Research');
+    expect(html).toContain('No model · fails liquidity gate');
+    // One five-column call grid per modelled coin (four), none for SafeMoon.
+    expect(html.match(/grid-cols-5/g)?.length).toBe(4);
+  });
+  it('SafeMoon page: research heading, why-no-model card, no calls or attention placeholder', () => {
+    const html = render('/predict/sfm', PredictPage, '/predict/:coin').replace(/<!-- -->/g, '');
+    expect(html).toContain('Research only: SafeMoon trades too thinly for a meaningful model. This page tracks its price and X attention.');
+    expect(html).toContain('Why no model');
+    expect(html).toContain('~78%');
+    expect(html).toContain('~$400');
+    expect(html).toContain('href="/predict"');
+    expect(html).toContain('Low liquidity');
+    expect(html).not.toContain('any call on it');
+    expect(html).not.toContain('Model coming soon');
+    expect(html).not.toContain('predicted live');
+    expect(html).not.toContain('X attention<');
   });
 });

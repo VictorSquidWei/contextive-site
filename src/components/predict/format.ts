@@ -20,7 +20,12 @@ export function priceParts(p: number, sig = 4): PriceParts {
   const a = Math.abs(p);
   const sign = p < 0 ? '−' : '';
   if (a === 0) return { lead: '0', zeros: null, digits: '' };
-  if (a >= 0.01) return { lead: sign + a.toLocaleString('en-US', { maximumSignificantDigits: Math.max(sig, 2) + 1 }), zeros: null, digits: '' };
+  // Exactly `sig` significant digits with trailing zeros kept, so a price never shortens when
+  // it lands on a round value (0.05000, not 0.05) and reads the same at every breakpoint.
+  if (a >= 0.01) {
+    const n = Math.max(sig, 1);
+    return { lead: sign + a.toLocaleString('en-US', { minimumSignificantDigits: n, maximumSignificantDigits: n }), zeros: null, digits: '' };
+  }
   // Round first, then read the exponent: toExponential carries 9.9996e-7 to 1.000e-6 and
   // keeps exact powers of ten exact, so the zero count always matches the digits.
   const [mant, expStr] = a.toExponential(Math.max(sig, 1) - 1).split('e');
@@ -34,6 +39,16 @@ export function priceParts(p: number, sig = 4): PriceParts {
   const digits = mant.replace('.', '');
   if (zeros < 3) return { lead: sign + '0.' + '0'.repeat(zeros) + digits, zeros: null, digits: '' };
   return { lead: sign + '0.0', zeros, digits };
+}
+
+/** Spoken price for screen readers: plain decimal digits, never exponent notation
+ *  (1.452e-7 reads as "0.0000001452"). */
+export function srPrice(p: number, sig = 4): string {
+  const n = Number(p.toPrecision(Math.max(sig, 1)));
+  const s = String(n);
+  if (!/e/i.test(s)) return s;
+  const dp = Math.min(20, Math.max(0, sig - 1 - Math.floor(Math.log10(Math.abs(n)))));
+  return n.toFixed(dp).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
 }
 
 /** Plain-text version with unicode subscript digits (for chart axes and titles). */

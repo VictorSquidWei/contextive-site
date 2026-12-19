@@ -1,7 +1,7 @@
 // Small display atoms shared by the coin pages and the /predict index.
 
 import type { ReactNode } from 'react';
-import { fmtPct, priceParts } from './format';
+import { fmtPct, priceParts, srPrice } from './format';
 
 export const LABEL = 'small-caps text-[10px] tracking-[0.2em] text-muted';
 export const PANEL = 'border border-ink/15 bg-canvas';
@@ -20,7 +20,7 @@ export function Px({ value, sig = 4, className = '' }: { value: number | null | 
           </>
         )}
       </span>
-      <span className="sr-only">{`${Number(value.toPrecision(sig))} US dollars`}</span>
+      <span className="sr-only">{`${srPrice(value, sig)} US dollars`}</span>
     </span>
   );
 }
