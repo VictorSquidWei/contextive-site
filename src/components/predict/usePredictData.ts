@@ -4,7 +4,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { LIVE_HISTORY_DAYS, POLL_MS, PREDICT_API_BASE, PREDICT_API_KEY, REPLAY_DAYS } from './config';
-import { COINS, coinApiPath, type CoinId } from './coins';
+import { COINS, coinApiPath, parseCoinsApi, type CoinId, type CoinsMeta } from './coins';
 import { buildFixtures } from './fixtures';
 import { acceptHistoryRows, acceptScorecard, liveFailureMode, mergeHistory } from './logic';
 import {
@@ -138,7 +138,42 @@ function usePoll(enabled: boolean, ms: number, run: (signal: AbortSignal) => Pro
   }, [enabled, ms, key]);
 }
 
-export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean; stub?: boolean; fallback?: boolean; gbmError?: boolean; replay?: Horizon | null; coin?: CoinId } = {}): PredictData {
+// ── GET /v1/predict/coins ─────────────────────────────────────────────────────
+// One list for every coin, fetched once per visit and shared by the index and the coin
+// pages. Null until it answers, and whenever it 404s or errors: callers then fall back to
+// COINS. A failure is not cached, so the next page mount tries again.
+let coinsMeta: CoinsMeta | null = null;
+let coinsMetaReq: Promise<CoinsMeta | null> | null = null;
+export function loadCoinsMeta(): Promise<CoinsMeta | null> {
+  coinsMetaReq ??= getJson<unknown>('', undefined, '/v1/predict/coins')
+    .then((j) => {
+      coinsMeta = parseCoinsApi(j);
+      if (!coinsMeta) coinsMetaReq = null;
+      return coinsMeta;
+    })
+    .catch(() => {
+      coinsMetaReq = null;
+      return null;
+    });
+  return coinsMetaReq;
+}
+export function useCoinsMeta(): CoinsMeta | null {
+  const [m, setM] = useState<CoinsMeta | null>(coinsMeta);
+  useEffect(() => {
+    let on = true;
+    void loadCoinsMeta().then((x) => {
+      if (on && x) setM(x);
+    });
+    return () => {
+      on = false;
+    };
+  }, []);
+  return m;
+}
+
+/** `noModel`: the coin has no model by status (research, or pending): a failed /live then
+ *  reads as coming soon / research, never as sample data. */
+export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean; stub?: boolean; fallback?: boolean; gbmError?: boolean; replay?: Horizon | null; coin?: CoinId; noModel?: boolean } = {}): PredictData {
   const xPaused = !!opts.xPaused;
   const stub = !!opts.stub;
   const fallback = !!opts.fallback;
@@ -170,6 +205,8 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean;
   const [replayHist, setReplayHist] = useState<Partial<Record<Horizon, HistoryRow[]>>>({});
   const [replayFailed, setReplayFailed] = useState<ReplayData['failed']>({ scorecard: false, history: {} });
   const everLive = useRef(false);
+  const noModel = useRef(!!opts.noModel);
+  noModel.current = !!opts.noModel;
   // Set once a /live 404 has put this coin in "coming soon"; cleared by any successful /live.
   const soonRef = useRef(false);
   const fail = (k: keyof typeof failed, v: boolean) => setFailed((f) => (f[k] === v ? f : { ...f, [k]: v }));
@@ -188,7 +225,7 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean;
       setSampleReason(null);
     } catch (e) {
       if (signal.aborted) return;
-      const next = liveFailureMode({ everLive: everLive.current, soon: soonRef.current, status: e instanceof HttpError ? e.status : null });
+      const next = liveFailureMode({ everLive: everLive.current, soon: soonRef.current || noModel.current, status: e instanceof HttpError ? e.status : null });
       if (next === 'stale') setLiveStale(true);
       else if (next === 'soon') {
         // No predict routes for this coin yet: say so, never fill the page with sample data.

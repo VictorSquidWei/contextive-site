@@ -4,6 +4,7 @@
 import { HORIZONS, HORIZON_HOURS, type Backtest, type BacktestExtras, type BacktestHorizon, type HistoryRow, type Horizon, type LiveSnapshot, type Prediction, type Scorecard, type ScorecardCalBin, type ScorecardHorizon, type ScorecardHorizonStatus, type TrackSource } from './types';
 import { fmtCountdown, fmtNum, toSec } from './format';
 import { POLL_MS } from './config';
+import type { CoinStatus } from './coins';
 
 export const STEP = 1800; // 30m grid, seconds
 
@@ -1139,7 +1140,7 @@ export function warmingRule(t: Pick<TrackStats, 'minMatured' | 'minIndependent'>
 
 // ── /predict index ───────────────────────────────────────────────────────────
 /** One coin's row on the index, from that coin's /live (and the 404 when it has no routes). */
-export type CoinRowStatus = 'loading' | 'live' | 'backup' | 'placeholder' | 'warming' | 'soon' | 'stale' | 'unavailable';
+export type CoinRowStatus = 'loading' | 'live' | 'backup' | 'placeholder' | 'warming' | 'soon' | 'research' | 'stale' | 'unavailable';
 
 export const COIN_STATUS_LABEL: Record<CoinRowStatus, string> = {
   loading: 'Loading',
@@ -1148,12 +1149,16 @@ export const COIN_STATUS_LABEL: Record<CoinRowStatus, string> = {
   placeholder: 'Placeholder',
   warming: 'Warming up',
   soon: 'Coming soon',
+  research: 'Research',
   stale: 'Delayed',
   unavailable: 'Unavailable',
 };
 
-export function coinRowStatus(s: { live: LiveSnapshot | null; notFound: boolean; failed: boolean }): CoinRowStatus {
-  if (s.notFound) return 'soon';
+export function coinRowStatus(s: { live: LiveSnapshot | null; notFound: boolean; failed: boolean; status?: CoinStatus | null }): CoinRowStatus {
+  // The coins API (or its fallback in COINS) wins: research coins have no model by design,
+  // pending ones read coming soon whatever /live says.
+  if (s.status === 'research') return 'research';
+  if (s.status === 'pending' || s.notFound) return 'soon';
   if (!s.live) return s.failed ? 'unavailable' : 'loading';
   const ms = s.live.model_status ?? '';
   if (ms === 'none') return 'soon';

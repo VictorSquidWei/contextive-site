@@ -22,13 +22,27 @@ export interface CoinConfig {
   samplePrice: number;
   /** thin-market warning shown on the page and index (SafeMoon) */
   lowLiquidity: string | null;
+  /** live | pending | research. In COINS this is the fallback used when GET /v1/predict/coins
+   *  is unavailable; null means "let /live decide" (a 404 there still reads coming soon). */
+  status: CoinStatus | null;
+  /** where `status` came from */
+  statusFrom: 'api' | 'config';
+  /** research-only coins: the liquidity-gate figures behind "no model" */
+  research: { zeroVolumeShare: number; medianDailyVolumeUsd: number } | null;
 }
 
+/** Coin status from GET /v1/predict/coins: live (model serving), pending (model coming),
+ *  research (tracked for price and attention only; no model planned). */
+export type CoinStatus = 'live' | 'pending' | 'research';
+export const COIN_STATUSES: readonly CoinStatus[] = ['live', 'pending', 'research'];
+
+export const DEFAULT_LOW_LIQUIDITY = 'Very low liquidity: prices from a thin market';
+
 export const COINS: Record<CoinId, CoinConfig> = {
-  pepe: { id: 'pepe', name: 'PEPE', ticker: 'PEPE', pair: 'PEPE / USDT', sig: 4, binance: 'PEPEUSDT', priceFeed: "Binance's public PEPE/USDT feed", samplePrice: 0.0000035, lowLiquidity: null },
-  sol: { id: 'sol', name: 'Solana', ticker: 'SOL', pair: 'SOL / USDT', sig: 4, binance: 'SOLUSDT', priceFeed: "Binance's public SOL/USDT feed", samplePrice: 185, lowLiquidity: null },
-  doge: { id: 'doge', name: 'Dogecoin', ticker: 'DOGE', pair: 'DOGE / USDT', sig: 4, binance: 'DOGEUSDT', priceFeed: "Binance's public DOGE/USDT feed", samplePrice: 0.32, lowLiquidity: null },
-  ada: { id: 'ada', name: 'Cardano', ticker: 'ADA', pair: 'ADA / USDT', sig: 4, binance: 'ADAUSDT', priceFeed: "Binance's public ADA/USDT feed", samplePrice: 0.88, lowLiquidity: null },
+  pepe: { id: 'pepe', name: 'PEPE', ticker: 'PEPE', pair: 'PEPE / USDT', sig: 4, binance: 'PEPEUSDT', priceFeed: "Binance's public PEPE/USDT feed", samplePrice: 0.0000035, lowLiquidity: null, status: null, statusFrom: 'config', research: null },
+  sol: { id: 'sol', name: 'Solana', ticker: 'SOL', pair: 'SOL / USDT', sig: 4, binance: 'SOLUSDT', priceFeed: "Binance's public SOL/USDT feed", samplePrice: 185, lowLiquidity: null, status: null, statusFrom: 'config', research: null },
+  doge: { id: 'doge', name: 'Dogecoin', ticker: 'DOGE', pair: 'DOGE / USDT', sig: 4, binance: 'DOGEUSDT', priceFeed: "Binance's public DOGE/USDT feed", samplePrice: 0.32, lowLiquidity: null, status: null, statusFrom: 'config', research: null },
+  ada: { id: 'ada', name: 'Cardano', ticker: 'ADA', pair: 'ADA / USDT', sig: 4, binance: 'ADAUSDT', priceFeed: "Binance's public ADA/USDT feed", samplePrice: 0.88, lowLiquidity: null, status: null, statusFrom: 'config', research: null },
   sfm: {
     id: 'sfm',
     name: 'SafeMoon',
@@ -39,6 +53,11 @@ export const COINS: Record<CoinId, CoinConfig> = {
     priceFeed: 'the prediction API (SafeMoon has no Binance market; prices come from a DEX pool)',
     samplePrice: 0.000000145,
     lowLiquidity: 'Very low liquidity: prices from a thin DEX pool',
+    // Failed the liquidity gate (about 78% of 30m bars with zero volume, median volume about
+    // $400 a day): tracked for research, no model planned.
+    status: 'research',
+    statusFrom: 'config',
+    research: { zeroVolumeShare: 0.78, medianDailyVolumeUsd: 400 },
   },
 };
 
@@ -91,4 +110,69 @@ export function resolvePredictRoute(param: string | undefined, search: string, h
   if (!coin) return { kind: 'redirect', to: '/predict' };
   if (param !== coin) return { kind: 'redirect', to: `${coinPath(coin)}${search}${hash}` };
   return { kind: 'coin', coin };
+}
+
+/** One coin from GET /v1/predict/coins (only `id` and `status` are required). */
+export interface CoinApiEntry {
+  id: CoinId;
+  status: CoinStatus;
+  name?: string;
+  symbol?: string;
+  model_id?: string | null;
+  decimals?: number;
+  price_source?: string;
+  liquidity_flag?: boolean;
+}
+export type CoinsMeta = Partial<Record<CoinId, CoinApiEntry>>;
+
+/** Parse GET /v1/predict/coins: a list, or `{ coins: [...] }`. Entries for coins this site
+ *  doesn't know, or with an unknown status, are dropped (those coins fall back to COINS).
+ *  Null when the payload isn't a list at all. */
+export function parseCoinsApi(json: unknown): CoinsMeta | null {
+  const list = Array.isArray(json)
+    ? json
+    : json && typeof json === 'object' && Array.isArray((json as { coins?: unknown }).coins)
+      ? (json as { coins: unknown[] }).coins
+      : null;
+  if (!list) return null;
+  const out: CoinsMeta = {};
+  for (const raw of list) {
+    if (!raw || typeof raw !== 'object') continue;
+    const e = raw as Record<string, unknown>;
+    const id = typeof e.id === 'string' ? coinFromParam(e.id) : null;
+    const status = typeof e.status === 'string' ? (e.status.trim().toLowerCase() as CoinStatus) : null;
+    if (!id || !status || !COIN_STATUSES.includes(status)) continue;
+    out[id] = {
+      id,
+      status,
+      ...(typeof e.name === 'string' && e.name.trim() ? { name: e.name.trim() } : {}),
+      ...(typeof e.symbol === 'string' ? { symbol: e.symbol } : {}),
+      ...(typeof e.model_id === 'string' || e.model_id === null ? { model_id: e.model_id as string | null } : {}),
+      ...(typeof e.decimals === 'number' && Number.isFinite(e.decimals) ? { decimals: e.decimals } : {}),
+      ...(typeof e.price_source === 'string' ? { price_source: e.price_source } : {}),
+      ...(typeof e.liquidity_flag === 'boolean' ? { liquidity_flag: e.liquidity_flag } : {}),
+    };
+  }
+  return out;
+}
+
+/** The coins API is the source of truth for status, display name and the liquidity flag when
+ *  it answers; everything else (and any coin it omits) comes from COINS. */
+export function resolveCoin(cfg: CoinConfig, entry: CoinApiEntry | null | undefined): CoinConfig {
+  if (!entry) return { ...cfg, statusFrom: 'config' };
+  return {
+    ...cfg,
+    name: entry.name ?? cfg.name,
+    status: entry.status,
+    statusFrom: 'api',
+    lowLiquidity: entry.liquidity_flag === true ? cfg.lowLiquidity ?? DEFAULT_LOW_LIQUIDITY : entry.liquidity_flag === false ? null : cfg.lowLiquidity,
+  };
+}
+
+/** How the page and index row treat a coin: research (no model, by design), soon (pending, or
+ *  /live says there is no model yet), or model (follow /live). */
+export function coinTreatment(status: CoinStatus | null, liveSaysNoModel: boolean): 'research' | 'soon' | 'model' {
+  if (status === 'research') return 'research';
+  if (status === 'pending' || liveSaysNoModel) return 'soon';
+  return 'model';
 }
