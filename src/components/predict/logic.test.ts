@@ -679,9 +679,9 @@ describe('pickMarkLabels', () => {
 
 describe('chanceOf', () => {
   it('reads P(up) as the likelier direction', () => {
-    expect(chanceOf(0.6)).toEqual({ pct: 60, dir: 1 });
-    expect(chanceOf(0.46)).toEqual({ pct: 54, dir: -1 });
-    expect(chanceOf(0.502)).toEqual({ pct: 50, dir: 0 });
+    expect(chanceOf(0.6)).toMatchObject({ pct: 60, dir: 1 });
+    expect(chanceOf(0.46)).toMatchObject({ pct: 54, dir: -1 });
+    expect(chanceOf(0.502)).toMatchObject({ pct: 50, dir: 0 });
     expect(chanceOf(null)).toBeNull();
     expect(chanceOf(NaN)).toBeNull();
   });

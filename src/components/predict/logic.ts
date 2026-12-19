@@ -304,10 +304,11 @@ export function callLean(pUp: number | null | undefined): Lean {
 
 /** Two-to-four word reading of one horizon's call, e.g. "Leans up". A placeholder
  *  (stub) model never gets a directional reading, whatever its numbers say. */
-export function callSummary(pUp: number | null | undefined, stub: boolean): string {
+export function callSummary(pUp: number | null | undefined, stub: boolean, exact = false): string {
   if (stub) return 'Placeholder · no real call';
   if (pUp == null || !Number.isFinite(pUp)) return 'No call yet';
-  const l = callLean(pUp);
+  // `exact` (Family S): any lean off exactly 0.5 is the call that gets scored.
+  const l = exact ? { dir: exactDir(pUp), firm: Math.abs(pUp - 0.5) >= FIRM_EPS } : callLean(pUp);
   if (l.dir === 0) return '50/50 · no lean';
   const word = l.dir > 0 ? 'up' : 'down';
   return l.firm ? `Calls ${word}` : `Leans ${word}`;
@@ -622,11 +623,24 @@ export function pickMarkLabels(marks: { key: string; x: number | null }[], selec
 
 // ── Forecast strip ───────────────────────────────────────────────────────────
 /** A call's chance read as a plain direction: "60% up", "54% down", or 50/50. */
-export function chanceOf(pUp: number | null | undefined): { pct: number; dir: 1 | -1 | 0 } | null {
+export function chanceOf(pUp: number | null | undefined, exact = false): { pct: number; dir: 1 | -1 | 0; txt: string } | null {
   if (pUp == null || !Number.isFinite(pUp)) return null;
   const p = Math.max(0, Math.min(1, pUp));
+  // `exact` (Family S): those probabilities sit within a few points of 50, so whole percents
+  // would hide the lean that gets scored. One decimal, and no lean only at exactly 0.5 (the
+  // API's called = None rule).
+  if (exact) {
+    const dir = exactDir(p);
+    const pct = Math.round((dir < 0 ? 1 - p : p) * 1000) / 10;
+    return { pct, dir, txt: pct.toFixed(1) };
+  }
   const dir = callLean(p).dir;
-  return { pct: Math.round((dir < 0 ? 1 - p : p) * 100), dir };
+  const pct = Math.round((dir < 0 ? 1 - p : p) * 100);
+  return { pct, dir, txt: String(pct) };
+}
+
+function exactDir(p: number): 1 | -1 | 0 {
+  return p > 0.5 ? 1 : p < 0.5 ? -1 : 0;
 }
 
 /** One sentence for the whole strip, from the calls that are real (placeholders excluded):
@@ -1547,4 +1561,10 @@ export function normalizeBacktest(raw: unknown): Backtest | null {
   if (variantsShort != null) out.variants_tried_short = variantsShort;
   delete (out as { families?: unknown }).families;
   return out;
+}
+
+/** Main chart panel title. Probability-only groups (Family S) draw no predicted price, so the
+ *  title says "calls"; every other group keeps its title unchanged. */
+export function chartTitle(probOnly: boolean): string {
+  return probOnly ? 'Actual vs calls · last 72h' : 'Actual vs predicted · 30m bars';
 }

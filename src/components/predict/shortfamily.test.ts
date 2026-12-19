@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { badgedHorizons, caveatFor, isProbabilityOnly, isServedBaseRate, parseHorizonMeta } from './horizons';
+import { badgeKindOf, badgedHorizons, caveatFor, isProbabilityOnly, isServedBaseRate, parseHorizonMeta } from './horizons';
 import { COINS, parseCoinsApi, resolveCoin } from './coins';
 import {
   fmtSkill,
@@ -17,7 +17,12 @@ import {
   trackStats,
   windowsForHorizons,
   extrasFor,
+  chanceOf,
+  callSummary,
+  chartTitle,
 } from './logic';
+import { fmtList } from './format';
+import type { HorizonMetaMap } from './types';
 import coinsApi from './__fixtures__/coins-family-s.json';
 import solShortSc from './__fixtures__/scorecard-sol-short.json';
 import solShortBt from './__fixtures__/backtest-sol-short.json';
@@ -225,5 +230,42 @@ describe('live API contract (API #74)', () => {
     // main rows and extras untouched
     expect(b.horizons.filter((r) => r.window !== 'short_test')).toEqual(main.horizons);
     expect(b.extras?.['1h']).toEqual(main.extras?.['1h']);
+  });
+});
+
+describe('Family S review fixes', () => {
+  const metaS = { '1m': { minutes: 1, group: 'minutes', family: 'short', serve: 'gbm', badge: true, caveat: 'probability quality only; not tradeable after costs' }, '1h': { minutes: 60, group: 'hours', family: 'main', serve: 'gbm', badge: null, caveat: null } } as unknown as HorizonMetaMap;
+
+  it('S badges read "beats baselines"; other families keep "most accurate"', () => {
+    expect(badgeKindOf('1m', metaS)).toBe('beats');
+    expect(badgeKindOf('1h', metaS)).toBe('best');
+    expect(badgeKindOf('3h', null)).toBe('best');
+  });
+
+  it('lists every badged horizon', () => {
+    expect(fmtList(['1m'])).toBe('1m');
+    expect(fmtList(['1m', '5m'])).toBe('1m and 5m');
+    expect(fmtList(['1m', '5m', '15m'])).toBe('1m, 5m and 15m');
+    expect(fmtList([])).toBe('');
+  });
+
+  it('exact chance shows one decimal and the lean the API scores', () => {
+    expect(chanceOf(0.494, true)).toEqual({ pct: 50.6, dir: -1, txt: '50.6' });
+    expect(chanceOf(0.5004, true)).toEqual({ pct: 50, dir: 1, txt: '50.0' });
+    expect(chanceOf(0.5, true)).toEqual({ pct: 50, dir: 0, txt: '50.0' });
+    expect(callSummary(0.498, false, true)).toBe('Leans down');
+    expect(callSummary(0.5, false, true)).toBe('50/50 · no lean');
+  });
+
+  it('default chance is unchanged (whole percents, flat band)', () => {
+    expect(chanceOf(0.497)).toEqual({ pct: 50, dir: 0, txt: '50' });
+    expect(chanceOf(0.494)).toEqual({ pct: 51, dir: -1, txt: '51' });
+    expect(chanceOf(0.62)).toEqual({ pct: 62, dir: 1, txt: '62' });
+    expect(callSummary(0.498, false)).toBe('50/50 · no lean');
+  });
+
+  it('chart title says calls for probability-only groups only', () => {
+    expect(chartTitle(true)).toBe('Actual vs calls · last 72h');
+    expect(chartTitle(false)).toBe('Actual vs predicted · 30m bars');
   });
 });

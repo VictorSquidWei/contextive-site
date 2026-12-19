@@ -153,3 +153,9 @@ export function fmtSpan(first: string, last: string): string {
   const y = (d: Date) => d.getUTCFullYear();
   return y(a) === y(b) ? `${md(a)} – ${md(b)}, ${y(b)}` : `${md(a)}, ${y(a)} – ${md(b)}, ${y(b)}`;
 }
+
+/** "1m", "1m and 5m", "1m, 5m and 15m". */
+export function fmtList(xs: readonly string[]): string {
+  if (xs.length <= 1) return xs[0] ?? '';
+  return `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
+}

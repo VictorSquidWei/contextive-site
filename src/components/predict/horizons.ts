@@ -197,3 +197,11 @@ export function badgedHorizons(
   }
   return out;
 }
+
+/** How a badge reads. Family S (family "short") badges mean "beats both baselines" on the
+ *  frozen test read: several minutes horizons can pass at once and none is singled out, so
+ *  they never say "most accurate". Every other horizon keeps "most accurate". */
+export type BadgeKind = 'best' | 'beats';
+export function badgeKindOf(h: string, meta: HorizonMetaMap | null | undefined): BadgeKind {
+  return metaOf(meta, h)?.family === 'short' ? 'beats' : 'best';
+}
