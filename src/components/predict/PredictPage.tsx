@@ -587,7 +587,7 @@ function ForecastStrip({ d, horizon, setHorizon, price, best, now, sample }: { d
   const allBase = withCall.length > 0 && withCall.every((c) => c.baseRate);
   const anyBase = withCall.some((c) => c.baseRate);
   // A lean with no "most accurate" horizon behind it reads stronger than the evidence: qualify it.
-  const unproven = !allStub && !allBase && !!headline && leanUnproven(calls.map((c) => ({ horizon: c.h, called: !!c.p && !c.stub, baseRate: c.baseRate })), best);
+  const unproven = !allStub && !allBase && !!headline && leanUnproven(calls.map((c) => ({ horizon: c.h, called: !!c.p && !c.stub, baseRate: c.baseRate })), best, { backtestLoaded: d.backtest != null, headline });
   const sel = calls.find((c) => c.h === horizon);
   const axis = (v: number) => fmtPct(v, Math.abs(max * 100 - Math.round(max * 100)) < 1e-9 ? 0 : 1);
   const last = list[list.length - 1];

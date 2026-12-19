@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { caveatFor, daysFootnote, defaultHorizon, groupHorizons, horizonGroup, horizonHours, horizonLabel, horizonRangeText, horizonSpanText, isBaseRateModel, isHorizon, sortHorizons } from './horizons';
 import { parseCoinsApi, resolveCoin, COINS } from './coins';
-import { bestHorizon, emptyTrackText, leanUnproven, liveHistoryDays, heldOutRead, isPriceOnlyFeatureSet, extrasFor, windowsForHorizons, holmNote, HOLM_NOTE, qualityVerdict } from './logic';
+import { bestHorizon, emptyTrackText, FLAT_HEADLINE, leanUnproven, liveHistoryDays, heldOutRead, isPriceOnlyFeatureSet, extrasFor, windowsForHorizons, holmNote, HOLM_NOTE, qualityVerdict } from './logic';
 import doge from './__fixtures__/backtest-doge.json';
 import solLong from './__fixtures__/backtest-sol-long.json';
 import pepeBt from './__fixtures__/backtest.prod.json';
@@ -240,5 +240,9 @@ describe('no proven edge qualifier', () => {
     // nothing to qualify: only base rate or placeholders
     expect(leanUnproven([c('2d', true, true), c('3d', false)], null)).toBe(false);
     expect(leanUnproven([], null)).toBe(false);
+    // not before the backtest loads, and not on the flat headline
+    expect(leanUnproven([c('2d')], null, { backtestLoaded: false })).toBe(false);
+    expect(leanUnproven([c('2d')], null, { backtestLoaded: true, headline: FLAT_HEADLINE })).toBe(false);
+    expect(leanUnproven([c('2d')], null, { backtestLoaded: true, headline: 'Leans down at every horizon' })).toBe(true);
   });
 });

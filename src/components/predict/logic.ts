@@ -623,6 +623,8 @@ export function chanceOf(pUp: number | null | undefined): { pct: number; dir: 1 
 /** One sentence for the whole strip, from the calls that are real (placeholders excluded):
  *  "Leans up at every horizon", "Leans up at 4 of 5 horizons", "Mixed: up at 2, down at 2". */
 /** Pass every horizon, placeholder or missing ones too (pUp null), so "every" stays true. */
+export const FLAT_HEADLINE = 'No lean: every call is close to 50/50';
+
 export function forecastHeadline(calls: { pUp: number | null | undefined; stub: boolean }[]): string | null {
   const real = calls.filter((c) => !c.stub && c.pUp != null && Number.isFinite(c.pUp));
   if (!real.length) return null;
@@ -633,7 +635,7 @@ export function forecastHeadline(calls: { pUp: number | null | undefined; stub: 
   // missing horizons make it "all N with a call".
   const of = (k: number) =>
     k === n ? (n === 1 ? 'at the one horizon called' : n === calls.length ? 'at every horizon' : `at all ${n} horizons with a call`) : `at ${k} of ${n} horizons`;
-  if (!up && !down) return 'No lean: every call is close to 50/50';
+  if (!up && !down) return FLAT_HEADLINE;
   if (up > down && up * 2 > n) return `Leans up ${of(up)}`;
   if (down > up && down * 2 > n) return `Leans down ${of(down)}`;
   return `Mixed: up at ${up}, down at ${down}${n - up - down ? `, 50/50 at ${n - up - down}` : ''}`;
@@ -1299,8 +1301,15 @@ export function liveFailureMode(s: { everLive: boolean; soon?: boolean; status: 
 }
 
 /** True when the open group has model calls (not placeholder, not base rate) but none of them
- *  is the "most accurate" horizon, so the strip's lean gets "· no proven edge yet". */
-export function leanUnproven(calls: readonly { horizon: string; called: boolean; baseRate: boolean }[], best: string | null | undefined): boolean {
+ *  is the "most accurate" horizon, so the strip's lean gets "· no proven edge yet". Never
+ *  before the backtest has loaded (a badge may still come), and never on the flat headline,
+ *  which claims no lean to qualify. */
+export function leanUnproven(
+  calls: readonly { horizon: string; called: boolean; baseRate: boolean }[],
+  best: string | null | undefined,
+  opts: { backtestLoaded?: boolean; headline?: string | null } = {},
+): boolean {
+  if (opts.backtestLoaded === false || opts.headline === FLAT_HEADLINE) return false;
   const model = calls.filter((c) => c.called && !c.baseRate);
   return model.length > 0 && !model.some((c) => c.horizon === best);
 }
