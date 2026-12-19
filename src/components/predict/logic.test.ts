@@ -174,7 +174,8 @@ describe('priceParts / fmtPrice', () => {
   });
 
   it('leaves cent-and-up prices and edge values alone', () => {
-    expect(fmtPrice(0.0099996)).toBe('0.01');
+    // Rounded up to a cent: still 4 significant digits, trailing zeros kept.
+    expect(fmtPrice(0.0099996)).toBe('0.01000');
     expect(fmtPrice(0)).toBe('0');
     expect(fmtPrice(null)).toBe('—');
     expect(fmtPrice(-0.00000346)).toBe('−0.0₅3460');
@@ -349,6 +350,9 @@ describe('fmtPriceRange', () => {
   });
   it('dashes missing input', () => {
     expect(fmtPriceRange(null, 1e-6)).toBe('—');
+    // Cent-and-up bands (SOL, DOGE, ADA) keep 4 significant digits so close edges stay distinct.
+    expect(fmtPriceRange(185.04, 185.16)).toBe('185.0–185.2');
+    expect(fmtPriceRange(0.05012, 0.05019)).toBe('0.05012–0.05019');
   });
 });
 

@@ -24,8 +24,8 @@ import {
   type ScorecardRate,
 } from './types';
 import { inBandOf, rollingHitRate, scoredCalls, wilson } from './logic';
+import { COINS, type CoinConfig } from './coins';
 
-const BASE_PRICE = 0.0000035;
 const STEP = 1800; // 30m in seconds
 const VOL = 0.0075; // per-30m log volatility of the sample walk
 
@@ -58,7 +58,10 @@ export interface Fixtures {
   scorecard: Scorecard;
 }
 
-export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stub?: boolean; fallback?: boolean; gbmError?: boolean } = {}): Fixtures {
+export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stub?: boolean; fallback?: boolean; gbmError?: boolean; coin?: CoinConfig } = {}): Fixtures {
+  // Per coin only the price scale, symbol and version names change; the walk is the same.
+  const coin = opts.coin ?? COINS.pepe;
+  const BASE_PRICE = coin.samplePrice;
   // opts.stub previews the placeholder-model state: every call 50/50 at the last close.
   const stub = !!opts.stub;
   // opts.gbmError previews the whole serve chain failing (LLM → GBM → stub): the API says
@@ -67,9 +70,9 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stu
   // opts.fallback previews the backup-model state: real-looking calls from the price-only GBM.
   const fb = !stub && (gbm || !!opts.fallback);
   const FB = gbm
-    ? { model_status: 'fallback', model_version: 'pepe-stub-v0', fallback_reason: 'gbm_error', is_stub: true }
+    ? { model_status: 'fallback', model_version: `${coin.id}-stub-v0`, fallback_reason: 'gbm_error', is_stub: true }
     : fb
-      ? { model_status: 'fallback', model_version: 'pepe-gbm-pa-20261215-ab12cd3', fallback_reason: 'tinker_timeout' }
+      ? { model_status: 'fallback', model_version: `${coin.id}-gbm-pa-20261215-ab12cd3`, fallback_reason: 'tinker_timeout' }
       : {};
   const flat = stub || gbm; // placeholder values: 50/50 at the last close
   const r = rng(20260101);
@@ -163,7 +166,7 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stu
   const p24hAgo = closeAt(lastT - 86400) ?? last;
   const live: LiveSnapshot = {
     as_of: iso(nowS),
-    symbol: 'PEPEUSDT',
+    symbol: coin.binance ?? `${coin.ticker}USD`,
     price: { last, change_1h: last / p1hAgo - 1, change_24h: last / p24hAgo - 1 },
     predictions,
     model_status: stub ? 'stub' : fb ? 'fallback' : undefined,
@@ -179,7 +182,34 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stu
     },
   };
 
-  const POSTS: [string, number, string, string][] = [
+  // Sample post and headline text. PEPE keeps its original set; every other coin gets a
+  // coin-neutral set (same length, so the generated numbers are unchanged).
+  const T = coin.ticker;
+  const NEUTRAL_POSTS: [string, number, string, string][] = [
+    [`A holder says ${T} has sat through three market cycles and expects it to sit through this one too.`, 0.6, 'holder', 'longevity'],
+    ['A trader says volume looks thin tonight and they are waiting for a cleaner breakout before adding.', -0.1, 'trader', 'volume'],
+    ['A post compares the current chart to last spring and calls the setup "familiar".', 0.3, 'trader', 'chart'],
+    ['A skeptic says the recent move is all attention and attention is fading this week.', -0.5, 'skeptic', 'attention'],
+    [`Several replies note ${T} is back in rotation on timelines after a quiet week.`, 0.4, 'community', 'attention'],
+    ['A long-time holder says they stopped checking the price and only watch mention counts.', 0.2, 'holder', 'mentions'],
+    ['A post warns that large wallets moved tokens to an exchange and calls for caution.', -0.6, 'watcher', 'whales'],
+    ['A trader posts a 4h chart and says support has held twice now.', 0.5, 'trader', 'chart'],
+    ['Someone says the latest listing news is already priced in.', -0.2, 'skeptic', 'listings'],
+    [`A reply thread debates whether ${T} leads or lags the wider market.`, 0.0, 'community', 'market'],
+    ['A post celebrates a new high in holder count and calls it organic growth.', 0.7, 'holder', 'holders'],
+    ['A trader says funding rates look stretched and expects a shakeout first.', -0.4, 'trader', 'derivatives'],
+  ];
+  const NEUTRAL_NEWS: [string, number][] = [
+    ['Altcoin volumes cool as majors consolidate', -1.2],
+    ['Exchange adds new perpetual pairs for top altcoins', 1.8],
+    ['Analysts split on whether retail is back in crypto', 0.2],
+    [`On-chain data shows rising holder counts for ${T}`, 2.1],
+    ['Regulators signal closer look at crypto token marketing', -2.4],
+    ['Weekend liquidity thins across altcoin order books', -0.8],
+    [`Social mentions of ${T} climb for a third day`, 1.1],
+    ['Crypto market wrap: majors steady, altcoins mixed', 0.0],
+  ];
+  const PEPE_POSTS: [string, number, string, string][] = [
     ['Someone argues the frog has outlasted three meme-coin cycles and expects it to outlast this one too.', 0.6, 'holder', 'longevity'],
     ['A trader says volume looks thin tonight and they are waiting for a cleaner breakout before adding.', -0.1, 'trader', 'volume'],
     ['A post compares the current chart to last spring and calls the setup "familiar".', 0.3, 'trader', 'chart'],
@@ -193,6 +223,7 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stu
     ['A post celebrates a new high in holder count and calls it organic growth.', 0.7, 'holder', 'holders'],
     ['A trader says funding rates look stretched and expects a shakeout first.', -0.4, 'trader', 'derivatives'],
   ];
+  const POSTS = coin.id === 'pepe' ? PEPE_POSTS : NEUTRAL_POSTS;
   const lab = (x: number) => (x > 0.15 ? 'bullish' : x < -0.15 ? 'bearish' : 'neutral');
   const posts: Post[] = POSTS.map(([paraphrase, sentiment, role, topic], i) => ({
     created_at: iso(nowS - 90 - i * 7 * 60 - Math.floor(r() * 120)),
@@ -204,7 +235,7 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stu
     url: null,
   }));
 
-  const NEWS: [string, number][] = [
+  const PEPE_NEWS: [string, number][] = [
     ['Memecoin volumes cool as majors consolidate', -1.2],
     ['Exchange adds new perpetual pairs for top memecoins', 1.8],
     ['Analysts split on whether retail is back in crypto', 0.2],
@@ -214,6 +245,7 @@ export function buildFixtures(nowMs = Date.now(), opts: { xPaused?: boolean; stu
     ['Social mentions of memecoins climb for a third day', 1.1],
     ['Crypto market wrap: majors steady, memes mixed', 0.0],
   ];
+  const NEWS = coin.id === 'pepe' ? PEPE_NEWS : NEUTRAL_NEWS;
   const news: NewsItem[] = NEWS.map(([title, tone], i) => ({
     seendate: iso(nowS - 240 - i * 23 * 60),
     title,

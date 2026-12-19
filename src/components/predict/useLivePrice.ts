@@ -1,8 +1,10 @@
-// Live PEPE/USDT ticks from Binance's public market-data websocket, with REST polling
-// as the fallback. In sample mode no network is used: a small seeded walk stands in.
+// Live ticks from Binance's public market-data websocket for the coin's pair (PEPE/USDT by
+// default), with REST polling as the fallback. A coin with no Binance market gets no ticks:
+// the page shows the prediction API's polled /live price instead. In sample mode no network is used: a small seeded walk stands in.
 
 import { useEffect, useRef, useState } from 'react';
-import { BINANCE_REST, BINANCE_WS, POLL_MS } from './config';
+import { POLL_MS } from './config';
+import { binanceRest, binanceWs } from './coins';
 import { acceptSeed } from './logic';
 
 /** websocket: trade stream · rest-seed: one REST read while the stream connects ·
@@ -24,7 +26,11 @@ const THROTTLE_MS = 400; // the trade stream can fire many times a second
 
 const EMPTY: LiveTick = { price: null, at: null, dir: 0, seq: 0, source: 'none' };
 
-export function useLivePrice(mode: 'live' | 'sample' | 'off', samplePrice: number | null): LiveTick {
+/** `symbol`: the Binance spot symbol (default PEPEUSDT), or null for no Binance market. */
+export function useLivePrice(mode: 'live' | 'sample' | 'off', samplePrice: number | null, symbol: string | null = 'PEPEUSDT'): LiveTick {
+  const WS_URL = binanceWs(symbol ?? 'PEPEUSDT');
+  const REST_URL = binanceRest(symbol ?? 'PEPEUSDT');
+  if (!symbol && mode === 'live') mode = 'off';
   // The tick is tagged with the mode that produced it, so a simulated price can never be
   // shown under a live page (not even for the render before the reset effect runs).
   const [state, setState] = useState<{ mode: typeof mode; tick: LiveTick }>({ mode, tick: EMPTY });
@@ -97,7 +103,7 @@ export function useLivePrice(mode: 'live' | 'sample' | 'off', samplePrice: numbe
     // fallback poll hasn't started; aborted when the fallback starts or on cleanup.
     (async () => {
       try {
-        const r = await fetch(BINANCE_REST, { signal: seedCtl.signal });
+        const r = await fetch(REST_URL, { signal: seedCtl.signal });
         if (!r.ok) return;
         const j = (await r.json()) as { price?: string };
         if (j.price && acceptSeed({ cancelled: cancelled || seedCtl.signal.aborted, pricedAlready: pushed, fallbackStarted: restStarted })) {
@@ -114,7 +120,7 @@ export function useLivePrice(mode: 'live' | 'sample' | 'off', samplePrice: numbe
       seedCtl.abort(); // the fallback poll owns REST from here
       const poll = async () => {
         try {
-          const r = await fetch(BINANCE_REST);
+          const r = await fetch(REST_URL);
           if (!r.ok) return;
           const j = (await r.json()) as { price?: string };
           if (j.price) push(Number(j.price), 'rest');
@@ -137,7 +143,7 @@ export function useLivePrice(mode: 'live' | 'sample' | 'off', samplePrice: numbe
     const connect = () => {
       if (cancelled) return;
       try {
-        ws = new WebSocket(BINANCE_WS);
+        ws = new WebSocket(WS_URL);
       } catch {
         startRest();
         return;
@@ -181,7 +187,7 @@ export function useLivePrice(mode: 'live' | 'sample' | 'off', samplePrice: numbe
       if (watchdog) clearTimeout(watchdog);
       if (flushTimer) clearTimeout(flushTimer);
     };
-  }, [mode]);
+  }, [mode, WS_URL, REST_URL]);
 
   return state.mode === mode ? state.tick : EMPTY;
 }
