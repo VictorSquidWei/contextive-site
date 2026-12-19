@@ -1,7 +1,7 @@
 // Pure helpers for /predict, kept free of React and the chart library so they can be
 // unit-tested (see logic.test.ts).
 
-import { HORIZONS, HORIZON_HOURS, type Backtest, type BacktestExtras, type BacktestHorizon, type HistoryRow, type Horizon, type LiveSnapshot, type Prediction, type Scorecard, type ScorecardCalBin, type ScorecardHorizon, type ScorecardHorizonStatus, type TrackSource } from './types';
+import { HORIZONS, HORIZON_HOURS, type Backtest, type BacktestExtras, type BacktestHorizon, type BacktestSkill, type HistoryRow, type Horizon, type LiveSnapshot, type Prediction, type Scorecard, type ScorecardCalBin, type ScorecardHorizon, type ScorecardHorizonStatus, type TrackSource } from './types';
 import { fmtCountdown, fmtNum, toSec } from './format';
 import { POLL_MS } from './config';
 import type { CoinStatus } from './coins';
@@ -87,7 +87,11 @@ export function mergeHistory(
  *  AUC with at least MIN_N_EFF non-overlapping test windows (n_eff); among those, the highest
  *  model AUC. A missing or null n_eff never qualifies. Otherwise null. */
 export function bestHorizon(rows: BacktestHorizon[] | undefined, extras?: Backtest['extras'], windows?: Backtest['windows']): Horizon | null {
-  const beats = (rows ?? []).filter((r) => qualityVerdict(r, extrasFor(r, extras, windows)).kind === 'beats');
+  // A horizon that does not survive the Holm correction is never "most accurate".
+  const beats = (rows ?? []).filter((r) => {
+    const v = qualityVerdict(r, extrasFor(r, extras, windows));
+    return v.kind === 'beats' && !v.holmFail;
+  });
   if (!beats.length) return null;
   return [...beats].sort((a, b) => (b.model_auc ?? 0) - (a.model_auc ?? 0))[0].horizon;
 }
@@ -113,6 +117,10 @@ export interface HeldOutRead {
   /** the published intervals on its edge; clear = every one sits above zero */
   edges: { vs: string; point: number; ci: [number, number]; days: number | null }[];
   clear: boolean | null;
+  /** newer backtests publish intervals vs climatology AND naive; then those intervals are the gate */
+  ciGate: boolean;
+  /** survives the Holm correction across horizons (vs climatology); null when not published */
+  holm: boolean | null;
 }
 
 /** How one held-out horizon compares with its two baselines, using backtest.json's intervals
@@ -128,8 +136,19 @@ export function heldOutRead(r: BacktestHorizon, ex?: BacktestExtras | null): Hel
   const add = (vs: string, k: BacktestExtras['logloss_skill_vs_climatology']) => {
     if (k && fin(k.point) && k.ci95 && k.ci95.length === 2 && fin(k.ci95[0]) && fin(k.ci95[1])) edges.push({ vs, point: k.point, ci: k.ci95, days: k.n_days ?? null });
   };
-  add('a coin flip', ex?.logloss_skill_vs_climatology);
+  // Newer format: block-bootstrap intervals vs climatology and vs naive. When both are there,
+  // a horizon counts only if both lower bounds clear zero (point accuracy alone overclaims).
+  const block = (k: BacktestExtras['skill_vs_climatology']): BacktestSkill | null =>
+    k && fin(k.logloss_skill) && k.logloss_skill_ci95
+      ? { point: k.logloss_skill, ci95: k.logloss_skill_ci95, n_days: fin(k.n_blocks) ? k.n_blocks * (fin(k.block_days) ? k.block_days : 1) : undefined }
+      : null;
+  const clim = block(ex?.skill_vs_climatology);
+  const naive = block(ex?.skill_vs_naive);
+  const ciGate = clim != null && naive != null;
+  add('a coin flip', clim ?? ex?.logloss_skill_vs_climatology);
+  if (naive) add('the naive baseline', naive);
   if (!modelIsPriceOnly) add('the price-only model', ex?.logloss_skill_vs_price_only);
+  const rj = ex?.holm_vs_climatology?.['reject_at_0.05'];
   return {
     modelIsPriceOnly,
     second,
@@ -139,6 +158,8 @@ export function heldOutRead(r: BacktestHorizon, ex?: BacktestExtras | null): Hel
     beatsSecond: fin(r.model_auc) && secondAuc != null ? r.model_auc > secondAuc : null,
     edges,
     clear: edges.length ? edges.every((e) => e.ci[0] > 0) : null,
+    ciGate: ciGate && edges.some((e) => e.vs === 'the naive baseline') && edges.some((e) => e.vs === 'a coin flip'),
+    holm: typeof rj === 'boolean' ? rj : null,
   };
 }
 
@@ -948,7 +969,9 @@ export type QualityKind = 'few' | 'beats' | 'noise' | 'mixed' | 'none' | 'unknow
 /** One held-out horizon in plain words; also the Most-accurate gate. "Beats both" needs at
  *  least MIN_N_EFF independent test windows, an AUC above both baselines, and, where
  *  backtest.json publishes intervals, every interval on its edge above zero. */
-export function qualityVerdict(r: BacktestHorizon | null | undefined, ex?: BacktestExtras | null): { kind: QualityKind; short: string; text: string } {
+export const HOLM_NOTE = `not significant after correcting for ${HORIZONS.length} horizons`;
+
+export function qualityVerdict(r: BacktestHorizon | null | undefined, ex?: BacktestExtras | null): { kind: QualityKind; short: string; text: string; holmFail?: boolean } {
   if (!r) return { kind: 'unknown', short: 'No result', text: 'No held-out result for this horizon.' };
   const n = typeof r.n_eff === 'number' && Number.isFinite(r.n_eff) ? r.n_eff : null;
   const ok = (v: number | null | undefined): v is number => v != null && Number.isFinite(v);
@@ -969,6 +992,19 @@ export function qualityVerdict(r: BacktestHorizon | null | undefined, ex?: Backt
   if (h.beatsNaive && h.beatsSecond) {
     if (h.clear === false)
       return { kind: 'noise', short: 'Within noise', text: `${po}Its skill score (AUC) is ahead of ${bars} on paper, but the 95% interval on its log-loss edge includes zero, so it could be luck.${tail}` };
+    if (h.ciGate && h.holm === false)
+      return {
+        kind: 'beats',
+        short: 'Beats both*',
+        holmFail: true,
+        text: `${po}Its log-loss edge over the naive baseline and a coin flip is above zero even at the low end of its 95% interval, but it is ${HOLM_NOTE} (Holm), so it is not marked most accurate.${tail}`,
+      };
+    if (h.ciGate)
+      return {
+        kind: 'beats',
+        short: 'Beats both',
+        text: `${po}Its log-loss edge over the naive baseline and a coin flip is above zero even at the low end of its 95% interval${h.holm === true ? `, and it stays significant after correcting for ${HORIZONS.length} horizons` : ''}.${tail}`,
+      };
     return {
       kind: 'beats',
       short: 'Beats both',
@@ -1196,13 +1232,27 @@ export function heldOutHeadline(bt: Backtest | null | undefined): string | null 
   if (!bt || !Array.isArray(bt.horizons) || !bt.horizons.length) return null;
   const win = bt.windows?.[0]?.id ?? null;
   const rows = bt.horizons.filter((r) => !r.window || !win || r.window === win);
-  const beats = HORIZONS.filter((h) => {
+  const beats = HORIZONS.flatMap((h) => {
     const r = rows.find((x) => x.horizon === h);
-    return r != null && qualityVerdict(r, extrasFor(r, bt.extras, bt.windows)).kind === 'beats';
+    const v = r ? qualityVerdict(r, extrasFor(r, bt.extras, bt.windows)) : null;
+    return v?.kind === 'beats' ? [v.holmFail ? `${h}*` : h] : [];
   });
   if (!beats.length) return 'No horizon beats both baselines yet';
-  if (beats.length === HORIZONS.length) return 'Beats both baselines at every horizon';
+  if (beats.length === HORIZONS.length && !beats.some((b) => b.endsWith('*'))) return 'Beats both baselines at every horizon';
   return `Beats both baselines at ${listOf(beats)}`;
+}
+
+/** Whether X sentiment is tracked for this coin. False only when /live reports no posts
+ *  (posts_24h null or 0) AND lists its feeds with no X ingest started (x_search and x_counts
+ *  absent or not_started), as on price-only coins. Without a feeds list, assume tracked. */
+export function xTracked(live: Pick<LiveSnapshot, 'sentiment' | 'feeds'> | null | undefined): boolean {
+  if (!live) return true;
+  const posts = live.sentiment?.posts_24h;
+  if (posts != null && Number.isFinite(posts) && posts > 0) return true;
+  const f = live.feeds;
+  if (!f || typeof f !== 'object') return true;
+  const started = (k: string) => f[k] != null && f[k].status !== 'not_started';
+  return started('x_search') || started('x_counts');
 }
 
 /** What a failed /live poll means. Once the API has answered, keep the last reading (stale),

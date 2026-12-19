@@ -7,7 +7,7 @@ import { Link, Navigate, useLocation } from 'react-router-dom';
 import { Delta, LABEL, PANEL, Px } from './atoms';
 import { COINS, COIN_IDS, binanceRest, coinPath, resolveCoin, resolvePredictRoute, type CoinConfig, type CoinId } from './coins';
 import { POLL_MS } from './config';
-import { COIN_STATUS_LABEL, coinRowStatus, heldOutHeadline, latestCalls, liveFailureMode, type CoinRowStatus, type IndexCall } from './logic';
+import { COIN_STATUS_LABEL, coinRowStatus, HOLM_NOTE, heldOutHeadline, latestCalls, liveFailureMode, type CoinRowStatus, type IndexCall } from './logic';
 import { fetchPredict, HttpError, useCoinsMeta } from './usePredictData';
 import type { Backtest, LiveSnapshot } from './types';
 
@@ -208,7 +208,7 @@ function CoinRow({ id, coin }: { id: CoinId; coin: CoinConfig }) {
         <span className="[grid-area:status] justify-self-end lg:justify-self-start">
           <StatusChip s={status} />
         </span>
-        <span className="[grid-area:held] text-[12px] text-muted leading-snug">{held}</span>
+        <span className="[grid-area:held] text-[12px] text-muted leading-snug" title={held.includes('*') ? `*${HOLM_NOTE[0].toUpperCase()}${HOLM_NOTE.slice(1)}` : undefined}>{held}</span>
         <span aria-hidden className="[grid-area:go] hidden lg:block text-muted group-hover:text-ink">→</span>
       </Link>
     </li>
@@ -267,7 +267,7 @@ export default function PredictIndex() {
             </p>
             <p>
               <span className="small-caps text-[10px] tracking-[0.2em] text-ink block mb-1">Reading the table</span>
-              Each call shows the direction the model leans and its chance for it. "Held-out test" uses the same bar as each coin's page: a horizon counts only if it beats both baselines on data the model never saw.
+              Each call shows the direction the model leans and its chance for it. "Held-out test" uses the same bar as each coin's page: a horizon counts only if it beats both baselines on data the model never saw, by more than the margin of error where one is published. A * marks a horizon that is {HOLM_NOTE}.
               Coins marked coming soon have no model serving calls yet. Research coins trade too thinly for a model; their pages track price and X attention only.
             </p>
           </footer>

@@ -16,7 +16,7 @@ import { LIVE_HISTORY_DAYS, mockFallback, mockForced, mockGbmError, mockStub, mo
 import { useCoinsMeta, usePredictData, type PredictData, type ReplayData } from './usePredictData';
 import { useLivePrice, useNow, usePrefersReducedMotion, type LiveTick } from './useLivePrice';
 import { MainChart, TrackRecordChart } from './charts';
-import { featureSentence, edgeText, extrasFor, heldOutRead, calledDir, rollingScale, type TrackStats, topBaseline, beatsText, calibrationVerdict, inBandOf, MIN_CAL_N, trackStats, type CalBin, bestHorizon, callLean, callSummary, chanceOf, forecastHeadline, stripScale, stripY, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout, qualityVerdict, typicalMissText, brierText, type QualityKind, qualityCallNote, defaultTrackSource, recordSpan, REPLAY_LABEL, warmingCell, warmingLead, warmingRule } from './logic';
+import { featureSentence, edgeText, extrasFor, heldOutRead, calledDir, rollingScale, type TrackStats, topBaseline, beatsText, calibrationVerdict, inBandOf, MIN_CAL_N, trackStats, type CalBin, bestHorizon, callLean, callSummary, chanceOf, forecastHeadline, stripScale, stripY, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout, qualityVerdict, typicalMissText, brierText, type QualityKind, qualityCallNote, HOLM_NOTE, xTracked, defaultTrackSource, recordSpan, REPLAY_LABEL, warmingCell, warmingLead, warmingRule } from './logic';
 import { fmtAgo, fmtClock, fmtCountdown, fmtDay, fmtNum, fmtPct, fmtPriceRange, fmtRate, fmtSpan, priceParts } from './format';
 import {
   HORIZONS,
@@ -235,7 +235,7 @@ function TickerTape({ items, reduced, now }: { items: FeedItem[]; reduced: boole
 }
 
 // ── Price hero ────────────────────────────────────────────────────────────────
-function PriceHero({ d, tick, reduced, sample, now, heroRef }: { d: PredictData; tick: LiveTick; reduced: boolean; sample: boolean; now: number; heroRef?: Ref<HTMLElement> }) {
+function PriceHero({ d, tick, reduced, sample, now, heroRef, wide = false }: { d: PredictData; tick: LiveTick; reduced: boolean; sample: boolean; now: number; heroRef?: Ref<HTMLElement>; wide?: boolean }) {
   const p1Row = d.live?.predictions.find((p) => p.horizon === '1h');
   const stub = isPlaceholderCall(p1Row, d.live);
   const price = tick.price ?? d.live?.price.last ?? null;
@@ -250,7 +250,7 @@ function PriceHero({ d, tick, reduced, sample, now, heroRef }: { d: PredictData;
   const flash = reduced || tick.seq === 0 ? '' : tick.dir > 0 ? 'pd-flash-up' : tick.dir < 0 ? 'pd-flash-down' : '';
 
   return (
-    <section ref={heroRef} className={`${PANEL} lg:col-span-8 lg:order-first flex flex-col`} aria-labelledby="pd-price">
+    <section ref={heroRef} className={`${PANEL} ${wide ? 'lg:col-span-12' : 'lg:col-span-8'} lg:order-first flex flex-col`} aria-labelledby="pd-price">
       <PanelHead title="Price vs model" sample={sample} />
       <div className="grid sm:grid-cols-2 flex-1">
         <div className="p-4 sm:p-6 sm:border-r border-ink/10 min-w-0 flex flex-col justify-center">
@@ -1625,12 +1625,22 @@ function ModelQuality({
   const X = (x: number) => `${Math.max(0, Math.min(1, (x - lo) / (hi - lo))) * 100}%`;
   const start = w?.start ?? rows[0]?.test_start;
   const end = w?.end ?? rows[0]?.test_end;
-  const beatsCount = rows.filter((x) => qualityVerdict(x, exOf(x)).kind === 'beats').length;
+  const verdicts = rows.map((x) => qualityVerdict(x, exOf(x)));
+  const beatsCount = verdicts.filter((x) => x.kind === 'beats').length;
+  const holmFails = verdicts.filter((x) => x.kind === 'beats' && x.holmFail).length;
   const lead = !rows.length
     ? null
     : beatsCount === 0
       ? 'On the held-out test, no horizon clearly beats the simple baselines yet.'
-      : `On the held-out test, the model beats both simple baselines at ${beatsCount} of ${rows.length} horizons, by small margins.`;
+      : `On the held-out test, the model beats both simple baselines at ${beatsCount} of ${rows.length} horizons, by small margins.${holmFails ? '*' : ''}`;
+  const holmLine =
+    holmFails === 0
+      ? null
+      : holmFails === beatsCount
+        ? beatsCount === 1
+          ? `*It is ${HOLM_NOTE} (Holm), so it is not marked most accurate.`
+          : `*${beatsCount === 2 ? 'Neither' : 'None of them'} is significant after correcting for ${HORIZONS.length} horizons (Holm), so none is marked most accurate.`
+        : `*${holmFails} of them ${holmFails === 1 ? 'is' : 'are'} ${HOLM_NOTE} (Holm), so ${holmFails === 1 ? 'it is' : 'they are'} not marked most accurate.`;
   const list = (hs: string[]) => (hs.length < 2 ? hs.join('') : `${hs.slice(0, -1).join(', ')} and ${hs[hs.length - 1]}`);
   const miss = typicalMissText(r?.mae_pct, r?.naive_mae_pct);
   const brier = brierText(r?.brier_skill);
@@ -1648,6 +1658,7 @@ function ModelQuality({
           <div className="px-3 sm:px-4 pt-4 pb-3">
             <h2 id="pd-acc" className="font-display font-bold text-[20px] sm:text-[24px] leading-tight text-ink text-balance max-w-[48ch]">{lead}</h2>
             <p className="mt-1 text-[13px] text-muted max-w-[72ch]">
+              {holmLine && <span className="block mb-1 text-ink">{holmLine}</span>}
               Calls it never saw while it was built{start && end ? `, ${fmtDay(start)} – ${fmtDay(end)}` : ''}.{w ? ` Test window: ${w.label}.` : ''} A small edge is normal for short-term price moves and does not mean it will make money.
             </p>
             {callNote && (
@@ -1832,8 +1843,10 @@ function ModelQuality({
               ? `${fmtNum(bt.variants_tried)} model variants were tried before this one was picked, and the best of many tries tends to look better on paper than it does live. The live track record above is the fairer check. `
               : 'The live track record above is the fairer check. '}
             {best
-              ? `"Most accurate" marks the highest skill score among horizons that beat both baselines on that score, with a log-loss edge whose 95% interval clears zero where one is published, and at least ${fmtNum(MIN_N_EFF)} independent test windows.`
-              : `No horizon beats both baselines with a log-loss edge clear of zero and at least ${fmtNum(MIN_N_EFF)} independent test windows in this window, so none is marked most accurate.`}
+              ? `"Most accurate" marks the highest skill score among horizons that beat both baselines on that score, with a log-loss edge whose 95% interval clears zero where one is published, at least ${fmtNum(MIN_N_EFF)} independent test windows, and, where a multiple-testing correction is published, still significant after it.`
+              : holmFails > 0 && holmFails === beatsCount
+                ? `None is marked most accurate: the horizons that beat both baselines are ${HOLM_NOTE}.`
+                : `No horizon beats both baselines with a log-loss edge clear of zero and at least ${fmtNum(MIN_N_EFF)} independent test windows in this window, so none is marked most accurate.`}
           </p>
         </>
       )}
@@ -1922,7 +1935,7 @@ function ResearchOnly({ coin, d, price, change24h, source, sample }: { coin: Coi
   const r = coin.research;
   const s = d.mode === 'live' ? d.live?.sentiment : null;
   const has = (v: number | null | undefined): v is number => v != null && Number.isFinite(v);
-  const attention = s && (has(s.posts_24h) || has(s.mentions_last_hour)) ? s : null;
+  const attention = s && xTracked(d.live) && (has(s.posts_24h) || has(s.mentions_last_hour)) ? s : null;
   return (
     <div className="p-2 sm:p-3 grid gap-2 sm:gap-3">
       <section className={`${PANEL} min-w-0`} aria-label={`${coin.name}: price, research only`}>
@@ -2029,8 +2042,14 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
   const treatment = coinTreatment(viewStatus(coin.status, forced), d.mode === 'soon' || d.live?.model_status === 'none');
   const research = treatment === 'research';
   const soon = treatment !== 'model';
+  // Sample data is labelled and keeps the gauge; live data hides it on price-only coins.
+  const showSentiment = d.mode !== 'live' || xTracked(d.live);
   const noModel = research ? 'research' : soon ? 'soon' : null;
   const feed = useMemo(() => toFeed(d.posts, d.news), [d.posts, d.news]);
+  // Same rule for the post and news panel beside the chart: on a price-only coin with nothing in
+  // it, the chart takes the full width instead of sitting next to an empty "feed pending" box.
+  // A failed load keeps the panel, so the outage shows instead of reading as an empty feed.
+  const showFeed = showSentiment || feed.length > 0 || d.failed.posts || d.failed.news;
   const [winPick, setWin] = useState<string | null>(null);
   const windows = d.backtest?.windows ?? [];
   const win = windows.find((w) => w.id === winPick)?.id ?? windows[0]?.id ?? null;
@@ -2144,11 +2163,12 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
 
           <div className="p-2 sm:p-3 grid gap-2 sm:gap-3 lg:grid-cols-12">
             {/* Phones read price → forecast → sentiment; from lg the gauge sits beside the price. */}
-            <PriceHero d={d} tick={tick} reduced={reduced} sample={sample} now={now} heroRef={heroRef} />
+            {/* Price-only coins (no X ingest, no posts) get no empty gauge; the price takes the row. */}
+            <PriceHero d={d} tick={tick} reduced={reduced} sample={sample} now={now} heroRef={heroRef} wide={!showSentiment} />
             <ForecastStrip d={d} horizon={horizon} setHorizon={setHorizon} price={price} best={best} now={now} sample={sample} />
-            <SentimentGauge d={d} sample={sample} />
+            {showSentiment && <SentimentGauge d={d} sample={sample} />}
 
-            <section className={`${PANEL} lg:col-span-8 min-w-0`} aria-labelledby="pd-chart">
+            <section className={`${PANEL} ${showFeed ? 'lg:col-span-8' : 'lg:col-span-12'} min-w-0`} aria-labelledby="pd-chart">
               <PanelHead
                 title="Actual vs predicted · 30m bars"
                 sample={sample}
@@ -2182,7 +2202,7 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
               </div>
             </section>
 
-            <Broadcast items={feed} reduced={reduced} sample={sample} now={now} xPause={xPause} postsFailed={d.failed.posts} newsFailed={d.failed.news} />
+            {showFeed && <Broadcast items={feed} reduced={reduced} sample={sample} now={now} xPause={xPause} postsFailed={d.failed.posts} newsFailed={d.failed.news} />}
 
             <TrackRecord rows={d.history?.[horizon] ?? null} history={d.history} scorecard={d.scorecard} failed={!!d.historyFailed[horizon]} replay={d.replay} src={trackSrc} setSrc={setUserSrc} horizon={horizon} setHorizon={setHorizon} sample={sample} now={now} bt={btRows} />
             <ModelQuality
