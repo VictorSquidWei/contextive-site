@@ -173,7 +173,7 @@ export function useCoinsMeta(): CoinsMeta | null {
 
 /** `noModel`: the coin has no model by status (research, or pending): a failed /live then
  *  reads as coming soon / research, never as sample data. */
-export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean; stub?: boolean; fallback?: boolean; gbmError?: boolean; replay?: Horizon | null; coin?: CoinId; noModel?: boolean } = {}): PredictData {
+export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean; stub?: boolean; fallback?: boolean; gbmError?: boolean; replay?: Horizon | null; coin?: CoinId; noModel?: boolean; horizons?: Horizon[] } = {}): PredictData {
   const xPaused = !!opts.xPaused;
   const stub = !!opts.stub;
   const fallback = !!opts.fallback;
@@ -181,6 +181,9 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean;
   const replayH = opts.replay ?? null;
   const coin = opts.coin ?? 'pepe';
   const coinCfg = COINS[coin];
+  // The coin's horizons (from GET /v1/predict/coins once it answers); history is fetched for each.
+  const horizons = opts.horizons ?? coinCfg.horizons;
+  const hKey = horizons.join(',');
   // Every request below goes to this coin's routes only. The page is keyed by coin, so a
   // coin switch remounts this hook and no cached row can carry over to another coin.
   const getJson = <T,>(path: string, signal?: AbortSignal) => fetchPredict<T>(coin, path, signal);
@@ -268,21 +271,22 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean;
     }
   });
   usePoll(isLive, POLL_MS.slow, async (signal) => {
-    const res = await Promise.allSettled(HORIZONS.map((h) => getJson(`/history?source=live&horizon=${h}&days=${LIVE_HISTORY_DAYS}`, signal)));
+    const hs = hKey ? (hKey.split(',') as Horizon[]) : [];
+    const res = await Promise.allSettled(hs.map((h) => getJson(`/history?source=live&horizon=${h}&days=${LIVE_HISTORY_DAYS}`, signal)));
     if (signal.aborted) return;
     const fresh: Partial<Record<string, HistoryRow[]>> = {};
     const bad: Partial<Record<Horizon, boolean>> = {};
     res.forEach((r, i) => {
       // A response that carries replayed rows is never shown as live.
       const rows = r.status === 'fulfilled' ? acceptHistoryRows(asList<HistoryRow>(r.value), 'live') : null;
-      if (rows) fresh[HORIZONS[i]] = rows;
-      else bad[HORIZONS[i]] = true;
+      if (rows) fresh[hs[i]] = rows;
+      else bad[hs[i]] = true;
     });
     // Keep the last good rows for horizons that failed this round.
     setHistory((prev) => mergeHistory(prev, fresh));
     setHistoryFailed(bad);
-    fail('history', res.every((r) => r.status === 'rejected'));
-  });
+    fail('history', res.length > 0 && res.every((r) => r.status === 'rejected'));
+  }, hKey);
   usePoll(isLive, POLL_MS.slow, async (signal) => {
     try {
       const bt = await getJson<Backtest | { status?: string }>('/backtest', signal);
