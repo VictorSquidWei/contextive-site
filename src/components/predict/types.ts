@@ -27,15 +27,33 @@ export interface Prediction extends ModelProvenance {
   /** price the call was made from (the latest closed 30m bar) */
   base_price?: number | null;
   p_up: number;
-  pred_price: number;
-  band_lo: number;
-  band_hi: number;
+  /** null on probability-only (Family S, family "short") calls: no price path or band */
+  pred_price: number | null;
+  band_lo: number | null;
+  band_hi: number | null;
   model: string;
   /** optional per-horizon caveat from the API, e.g. "probability quality only; not tradeable after costs" */
   caveat?: string | null;
-  /** "closed" (made on a closed 30m bar) or "forming" */
+  /** "closed" (made on a closed 30m bar), "forming", or "close_1m" (Family S, made on a closed 1m bar) */
   kind?: string;
+  /** Family S: the call was written after its slot */
+  late?: boolean;
 }
+
+/** One horizon's entry in GET /v1/predict/coins `horizon_meta`. The page reads group, family,
+ *  serve, badge and caveat from here. `badge` true/false is the API's verdict and is final;
+ *  null means the API leaves it to the held-out test (backtest) rule. */
+export interface HorizonMeta {
+  minutes: number | null;
+  group: 'minutes' | 'hours' | 'days' | (string & {}) | null;
+  /** "short" = Family S (probability only); "main" = the price-path models */
+  family: 'short' | 'main' | (string & {}) | null;
+  /** "gbm" or "climatology" (the base rate) */
+  serve: string | null;
+  badge: boolean | null;
+  caveat: string | null;
+}
+export type HorizonMetaMap = Partial<Record<string, HorizonMeta>>;
 
 export interface FeedState {
   status: string;
@@ -83,8 +101,11 @@ export interface HistoryRow extends ModelProvenance {
   /** direction the call pointed (from p_up); null = exactly 50/50, no call */
   called?: 'up' | 'down' | null;
   /** what happened; "flat" is left out of hit rate and calibration */
-  outcome?: 'up' | 'down' | 'flat' | null;
+  outcome?: 'up' | 'down' | 'flat' | 'dead' | null;
   realized_return?: number | null;
+  /** Family S: the move stayed within one price step, so the call is left out ("flat") */
+  dead?: boolean | null;
+  late?: boolean;
   model?: string;
   is_stub?: boolean;
   /** which record the row is from: calls served live, or the replayed out-of-sample record */
@@ -198,6 +219,8 @@ export interface Backtest {
   variants_tried: number | null;
   /** variants tried for the days (Family L) models, when published */
   variants_tried_long?: number | null;
+  /** variants tried for the minutes (Family S) models, from families.short */
+  variants_tried_short?: number | null;
   fee_bps: number | null;
   windows: BacktestWindow[];
   horizons: BacktestHorizon[];
@@ -228,6 +251,12 @@ export interface ScorecardRate {
   k: number;
   n: number;
   rate: number | null;
+  ci95: [number, number] | null;
+}
+
+/** Family S (family "short") rates: a value and an interval, no counts. */
+export interface ScorecardValue {
+  value: number | null;
   ci95: [number, number] | null;
 }
 
@@ -267,13 +296,33 @@ export interface ScorecardHorizon {
   first_target: string | null;
   last_target: string | null;
   // present when status is "ok"
-  hit_rate?: ScorecardRate;
+  /** Family S rows send { value, ci95 } instead */
+  hit_rate?: ScorecardRate | ScorecardValue;
   band_coverage?: ScorecardRate;
+  /** "short" on Family S rows, which use the fields below and have no band */
+  family?: string;
+  /** Family S: the period this row covers, in days */
+  days?: number;
+  n_rows?: number;
+  n_called?: number;
+  /** Family S: matured calls whose move stayed within one price step (flat), left out */
+  n_dead?: number;
+  n_late?: number;
+  n_unfillable?: number;
+  n_pending?: number;
+  /** Family S: the floors this row waits for while warming up */
+  min_matured?: number;
+  min_days?: number;
+  /** Family S: distinct days with matured calls (the API will require at least 3) */
+  n_days?: number;
+  /** Family S: log-loss skill vs climatology (always guessing the usual up/down mix) */
+  skill_vs_climatology?: { log_loss: number | null; ci95: [number, number] | null } | null;
   brier?: number | null;
   log_loss?: number | null;
   baselines?: {
     naive?: { brier?: number | null; log_loss?: number | null; hit_rate?: ScorecardRate | null } | null;
     momentum?: { hit_rate?: ScorecardRate | null } | null;
+    climatology?: { p_up?: number | null; log_loss?: number | null; brier?: number | null } | null;
   } | null;
   /** 1 - model/naive; >0 means its stated chances beat always-50/50 */
   skill_vs_naive?: { brier: number | null; log_loss: number | null } | null;
@@ -309,4 +358,6 @@ export interface Scorecard {
   min_independent?: number;
   /** keyed by horizon; empty while pending */
   horizons: Partial<Record<Horizon, ScorecardHorizon>>;
+  /** Family S: distinct days of matured calls needed before a short horizon is rated */
+  min_days?: number;
 }

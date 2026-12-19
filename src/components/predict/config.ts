@@ -22,6 +22,8 @@ export const POLL_MS = {
 // Replayed track record: the out-of-sample replay window the API keeps (max 90).
 export const REPLAY_DAYS = 45;
 /** Live track record: how far back the live call log reaches. */
+/** Family S (minutes) /history is capped at this many days by the API (422 above it). */
+export const SHORT_HISTORY_DAYS = 2;
 export const LIVE_HISTORY_DAYS = 7;
 
 // Binance public market-data hosts (no key; read-only) are built per symbol in coins.ts;

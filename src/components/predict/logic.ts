@@ -1,11 +1,11 @@
 // Pure helpers for /predict, kept free of React and the chart library so they can be
 // unit-tested (see logic.test.ts).
 
-import { HORIZONS, type Backtest, type BacktestExtras, type BacktestHorizon, type BacktestSkill, type HistoryRow, type Horizon, type LiveSnapshot, type Prediction, type Scorecard, type ScorecardCalBin, type ScorecardHorizon, type ScorecardHorizonStatus, type TrackSource } from './types';
-import { fmtCountdown, fmtDateTimeUtc, fmtNum, toSec } from './format';
-import { LIVE_HISTORY_DAYS, POLL_MS } from './config';
+import { HORIZONS, type Backtest, type BacktestExtras, type BacktestHorizon, type BacktestSkill, type HistoryRow, type Horizon, type HorizonMetaMap, type LiveSnapshot, type Prediction, type Scorecard, type ScorecardCalBin, type ScorecardHorizon, type ScorecardHorizonStatus, type TrackSource } from './types';
+import { fmtCountdown, fmtDateTimeUtc, fmtList, fmtNum, toSec } from './format';
+import { LIVE_HISTORY_DAYS, POLL_MS, SHORT_HISTORY_DAYS } from './config';
 import type { CoinStatus } from './coins';
-import { horizonHours } from './horizons';
+import { horizonHours, isProbabilityOnly } from './horizons';
 
 export const STEP = 1800; // 30m grid, seconds
 
@@ -48,8 +48,10 @@ export function buildForwardPath(
   anchorP: number | null | undefined
 ): { points: ForwardPoint[]; band: ForwardBand[]; preds: Prediction[] } {
   const maxH = horizonHours(horizon);
+  // Probability-only calls (Family S) have no price or band, so they draw no path.
+  const fin = (v: number | null | undefined): v is number => v != null && Number.isFinite(v);
   const preds = predictions
-    .filter((p) => horizonHours(p.horizon) <= maxH)
+    .filter((p) => horizonHours(p.horizon) <= maxH && fin(p.pred_price) && fin(p.band_lo) && fin(p.band_hi))
     .sort((x, y) => horizonHours(x.horizon) - horizonHours(y.horizon));
   const points: ForwardPoint[] = [];
   const band: ForwardBand[] = [];
@@ -59,8 +61,8 @@ export function buildForwardPath(
   band.push({ time: anchorT, lo: p0, hi: p0 });
   for (const p of preds) {
     const t = forwardTime(p, anchorT);
-    points.push({ time: t, value: p.pred_price });
-    band.push({ time: t, lo: p.band_lo, hi: p.band_hi });
+    points.push({ time: t, value: p.pred_price as number });
+    band.push({ time: t, lo: p.band_lo as number, hi: p.band_hi as number });
   }
   const end = band[band.length - 1].time + STEP * 2;
   for (let t = anchorT - (anchorT % STEP) + STEP; t <= end; t += STEP) points.push({ time: t });
@@ -99,7 +101,9 @@ export function bestHorizon(rows: BacktestHorizon[] | undefined, extras?: Backte
 
 /** Days of /history to ask for: LIVE_HISTORY_DAYS of calls, plus the horizon itself past a
  *  day, so a 7d or 10d call made a week ago is still in the window once it matures. */
-export function liveHistoryDays(h: string, base: number = LIVE_HISTORY_DAYS): number {
+export function liveHistoryDays(h: string, base: number = LIVE_HISTORY_DAYS, meta?: HorizonMetaMap | null): number {
+  // Family S /history is capped at SHORT_HISTORY_DAYS (the API answers 422 beyond it).
+  if (isProbabilityOnly(h, meta)) return SHORT_HISTORY_DAYS;
   const hrs = horizonHours(h);
   return Number.isFinite(hrs) && hrs > 24 ? base + Math.ceil(hrs / 24) : base;
 }
@@ -154,8 +158,12 @@ export function heldOutRead(r: BacktestHorizon, ex?: BacktestExtras | null): Hel
   const fin = (v: number | null | undefined): v is number => v != null && Number.isFinite(v);
   const modelIsPriceOnly =
     ex?.feature_set != null ? isPriceOnlyFeatureSet(ex.feature_set) : fin(r.model_auc) && r.model_auc === r.price_only_auc && r.model_acc === r.price_only_acc;
-  const second = modelIsPriceOnly ? 'coin_flip' : 'price_only';
-  const secondAuc = modelIsPriceOnly ? (fin(r.baseline_auc) ? r.baseline_auc : 0.5) : fin(r.price_only_auc) ? r.price_only_auc : null;
+  // Family S (minutes) tests have no price-only model; their second bar is climatology (AUC 0.5),
+  // which the block-bootstrap skill measures. Only then, so older rows missing it stay incomplete.
+  const noPriceOnly = !modelIsPriceOnly && !fin(r.price_only_auc) && !fin(r.price_only_acc) && ex?.skill_vs_climatology != null;
+  const vsFlip = modelIsPriceOnly || noPriceOnly;
+  const second = vsFlip ? 'coin_flip' : 'price_only';
+  const secondAuc = vsFlip ? (fin(r.baseline_auc) ? r.baseline_auc : 0.5) : fin(r.price_only_auc) ? r.price_only_auc : null;
   const edges: HeldOutRead['edges'] = [];
   const add = (vs: string, k: BacktestExtras['logloss_skill_vs_climatology']) => {
     if (k && fin(k.point) && k.ci95 && k.ci95.length === 2 && fin(k.ci95[0]) && fin(k.ci95[1])) edges.push({ vs, point: k.point, ci: k.ci95, days: k.n_days ?? null });
@@ -171,14 +179,15 @@ export function heldOutRead(r: BacktestHorizon, ex?: BacktestExtras | null): Hel
   const ciGate = clim != null && naive != null;
   add('a coin flip', clim ?? ex?.logloss_skill_vs_climatology);
   if (naive) add('the naive baseline', naive);
-  if (!modelIsPriceOnly) add('the price-only model', ex?.logloss_skill_vs_price_only);
+  if (!vsFlip) add('the price-only model', ex?.logloss_skill_vs_price_only);
   const rj = ex?.holm_vs_climatology?.['reject_at_0.05'];
   return {
     modelIsPriceOnly,
     second,
-    secondLabel: modelIsPriceOnly ? 'coin flip' : 'price-only',
+    secondLabel: vsFlip ? 'coin flip' : 'price-only',
     secondAuc,
-    beatsNaive: fin(r.model_auc) && fin(r.naive_auc) ? r.model_auc > r.naive_auc : null,
+    // Family S rows carry no naive AUC; their naive comparison is the log-loss skill vs naive.
+    beatsNaive: fin(r.model_auc) && fin(r.naive_auc) ? r.model_auc > r.naive_auc : naive ? naive.point > 0 : null,
     beatsSecond: fin(r.model_auc) && secondAuc != null ? r.model_auc > secondAuc : null,
     edges,
     clear: edges.length ? edges.every((e) => e.ci[0] > 0) : null,
@@ -295,10 +304,11 @@ export function callLean(pUp: number | null | undefined): Lean {
 
 /** Two-to-four word reading of one horizon's call, e.g. "Leans up". A placeholder
  *  (stub) model never gets a directional reading, whatever its numbers say. */
-export function callSummary(pUp: number | null | undefined, stub: boolean): string {
+export function callSummary(pUp: number | null | undefined, stub: boolean, exact = false): string {
   if (stub) return 'Placeholder · no real call';
   if (pUp == null || !Number.isFinite(pUp)) return 'No call yet';
-  const l = callLean(pUp);
+  // `exact` (Family S): any lean off exactly 0.5 is the call that gets scored.
+  const l = exact ? { dir: exactDir(pUp), firm: Math.abs(pUp - 0.5) >= FIRM_EPS } : callLean(pUp);
   if (l.dir === 0) return '50/50 · no lean';
   const word = l.dir > 0 ? 'up' : 'down';
   return l.firm ? `Calls ${word}` : `Leans ${word}`;
@@ -613,11 +623,24 @@ export function pickMarkLabels(marks: { key: string; x: number | null }[], selec
 
 // ── Forecast strip ───────────────────────────────────────────────────────────
 /** A call's chance read as a plain direction: "60% up", "54% down", or 50/50. */
-export function chanceOf(pUp: number | null | undefined): { pct: number; dir: 1 | -1 | 0 } | null {
+export function chanceOf(pUp: number | null | undefined, exact = false): { pct: number; dir: 1 | -1 | 0; txt: string } | null {
   if (pUp == null || !Number.isFinite(pUp)) return null;
   const p = Math.max(0, Math.min(1, pUp));
+  // `exact` (Family S): those probabilities sit within a few points of 50, so whole percents
+  // would hide the lean that gets scored. One decimal, and no lean only at exactly 0.5 (the
+  // API's called = None rule).
+  if (exact) {
+    const dir = exactDir(p);
+    const pct = Math.round((dir < 0 ? 1 - p : p) * 1000) / 10;
+    return { pct, dir, txt: pct.toFixed(1) };
+  }
   const dir = callLean(p).dir;
-  return { pct: Math.round((dir < 0 ? 1 - p : p) * 100), dir };
+  const pct = Math.round((dir < 0 ? 1 - p : p) * 100);
+  return { pct, dir, txt: String(pct) };
+}
+
+function exactDir(p: number): 1 | -1 | 0 {
+  return p > 0.5 ? 1 : p < 0.5 ? -1 : 0;
 }
 
 /** One sentence for the whole strip, from the calls that are real (placeholders excluded):
@@ -625,11 +648,13 @@ export function chanceOf(pUp: number | null | undefined): { pct: number; dir: 1 
 /** Pass every horizon, placeholder or missing ones too (pUp null), so "every" stays true. */
 export const FLAT_HEADLINE = 'No lean: every call is close to 50/50';
 
-export function forecastHeadline(calls: { pUp: number | null | undefined; stub: boolean }[]): string | null {
+export function forecastHeadline(calls: { pUp: number | null | undefined; stub: boolean; exact?: boolean }[]): string | null {
   const real = calls.filter((c) => !c.stub && c.pUp != null && Number.isFinite(c.pUp));
   if (!real.length) return null;
-  const up = real.filter((c) => callLean(c.pUp).dir > 0).length;
-  const down = real.filter((c) => callLean(c.pUp).dir < 0).length;
+  // `exact` (Family S): the same rule as its cards, a lean whenever p_up is not exactly 0.5.
+  const dirOf = (c: { pUp: number | null | undefined; exact?: boolean }) => (c.exact ? exactDir(c.pUp as number) : callLean(c.pUp).dir);
+  const up = real.filter((c) => dirOf(c) > 0).length;
+  const down = real.filter((c) => dirOf(c) < 0).length;
   const n = real.length;
   // "every horizon" only when every horizon passed in has a real call; placeholder or
   // missing horizons make it "all N with a call".
@@ -661,7 +686,7 @@ type Scorable = Provenance & {
   p_up: number;
   hit: boolean | null;
   called?: 'up' | 'down' | null;
-  outcome?: 'up' | 'down' | 'flat' | null;
+  outcome?: 'up' | 'down' | 'flat' | 'dead' | null;
   matured?: boolean | null;
   actual_price: number | null;
   base_price?: number | null;
@@ -885,6 +910,97 @@ export interface TrackStats {
   bins: CalBin[];
   /** where `bins` came from: the scorecard, or /history when the scorecard has none */
   binsSource: 'scorecard' | 'history';
+  /** Family S (probability-only) details; absent on the price-path horizons */
+  short?: ShortTrack;
+}
+
+/** Family S track details: no band, a log-loss skill vs climatology instead of hit-rate
+ *  baselines, and dead (flat within one price step) calls counted separately. */
+export interface ShortTrack {
+  /** matured calls whose move stayed within one price step: left out of every rate */
+  nDead: number | null;
+  nLate: number | null;
+  nUnfillable: number | null;
+  /** distinct days with matured calls, and the floor the scorecard will require */
+  nDays: number | null;
+  minDays: number;
+  /** the period the scorecard row covers, in days */
+  days: number | null;
+  /** log-loss skill vs climatology (always guessing the usual up/down mix); >0 beats it */
+  skill: number | null;
+  skillCi: [number, number] | null;
+  /** climatology's own log loss and up share, for the tooltip */
+  climatologyPUp: number | null;
+}
+
+/** Days of data the live scorecard will need before it rates a Family S horizon. */
+export const SHORT_MIN_DAYS = 3;
+
+const finN = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const finPair = (v: unknown): [number, number] | null => (Array.isArray(v) && v.length === 2 && finN(v[0]) && finN(v[1]) ? [v[0], v[1]] : null);
+
+/** A Family S scorecard row: family "short", or a { value, ci95 } hit rate. */
+export function isShortScorecardRow(r: ScorecardHorizon | null | undefined): boolean {
+  if (!r) return false;
+  if (typeof r.family === 'string') return r.family === 'short';
+  return !!r.hit_rate && typeof r.hit_rate === 'object' && 'value' in r.hit_rate;
+}
+
+function shortTrackStats(sc: Scorecard | null | undefined, r: ScorecardHorizon, rows: HistoryRow[] | null | undefined): TrackStats {
+  const hr = r.hit_rate && 'value' in r.hit_rate ? r.hit_rate : null;
+  const sk = r.skill_vs_climatology ?? null;
+  const minDays = finN(r.min_days) ? r.min_days : finN(sc?.min_days) ? sc.min_days : SHORT_MIN_DAYS;
+  const short: ShortTrack = {
+    nDead: finN(r.n_dead) ? r.n_dead : null,
+    nLate: finN(r.n_late) ? r.n_late : null,
+    nUnfillable: finN(r.n_unfillable) ? r.n_unfillable : null,
+    nDays: finN(r.n_days) ? r.n_days : null,
+    minDays,
+    days: finN(r.days) ? r.days : null,
+    skill: finN(sk?.log_loss) ? sk!.log_loss : null,
+    skillCi: finPair(sk?.ci95),
+    climatologyPUp: finN(r.baselines?.climatology?.p_up) ? r.baselines!.climatology!.p_up! : null,
+  };
+  const n = finN(r.n) ? r.n : 0;
+  const nScored = finN(r.n_called) ? r.n_called : n;
+  const ok = r.status === 'ok';
+  const rate = ok && hr && finN(hr.value) && nScored > 0 ? hr.value : null;
+  return {
+    source: 'scorecard',
+    status: r.status,
+    n,
+    nScored: ok ? nScored : 0,
+    nIndependent: null,
+    nFallback: null,
+    nFlat: null,
+    nNoCall: null,
+    minMatured: finN(r.min_matured) ? r.min_matured : sc?.min_matured ?? null,
+    minIndependent: null,
+    hitRate: rate,
+    hitCi: rate != null ? finPair(hr?.ci95) : null,
+    // No band on probability-only calls.
+    inBand: null,
+    nBand: null,
+    bandNominal: null,
+    brierSkill: null,
+    baselines: [],
+    rolling: ok ? rollingHitRate(rows ?? []) : [],
+    bins: ok ? calibrationBins(rows ?? []) : [],
+    binsSource: 'history',
+    short: ok ? short : { ...short, skill: null, skillCi: null },
+  };
+}
+
+/** A Family S call whose move stayed within one price step (dead band): `dead`, or outcome "dead". */
+export function isDeadRow(r: { dead?: boolean | null; outcome?: string | null }): boolean {
+  return r.dead === true || r.outcome === 'dead';
+}
+
+/** Family S track from /history alone (no scorecard row yet): dead calls counted from the rows. */
+function shortFromRows(rows: HistoryRow[] | null | undefined): ShortTrack {
+  const rs = rows ?? [];
+  const dead = rs.filter(isDeadRow).length;
+  return { nDead: dead, nLate: null, nUnfillable: null, nDays: null, minDays: SHORT_MIN_DAYS, days: null, skill: null, skillCi: null, climatologyPUp: null };
 }
 
 /** The strongest bar to clear: the best live baseline, or a coin flip if that's higher. */
@@ -894,8 +1010,9 @@ export function topBaseline(t: Pick<TrackStats, 'baselines'>): { key: string; la
 
 /** The live track record for one horizon: the server scorecard when it covers this horizon
  *  (counts only while warming up), otherwise computed from the /history rows. */
-export function trackStats(sc: Scorecard | null | undefined, h: Horizon, rows: HistoryRow[] | null | undefined): TrackStats {
+export function trackStats(sc: Scorecard | null | undefined, h: Horizon, rows: HistoryRow[] | null | undefined, probOnly = false): TrackStats {
   const r = sc && sc.status !== 'pending' ? scorecardRow(sc, h) : null;
+  if (r && isShortScorecardRow(r)) return shortTrackStats(sc, r, rows);
   const nominal = sc?.nominal_band_coverage != null && Number.isFinite(sc.nominal_band_coverage) ? sc.nominal_band_coverage : null;
   if (r) {
     const counts = {
@@ -914,7 +1031,7 @@ export function trackStats(sc: Scorecard | null | undefined, h: Horizon, rows: H
       // Warming up: too few matured calls to score; the API sends counts only, and the page
       // makes no rate claim of its own for this model version either.
       return { ...counts, nScored: 0, hitRate: null, hitCi: null, inBand: null, nBand: null, brierSkill: null, baselines: [], rolling: [], bins: [], binsSource: 'scorecard' };
-    const hr = r.hit_rate;
+    const hr = r.hit_rate && 'n' in r.hit_rate ? r.hit_rate : undefined;
     const baselines: TrackStats['baselines'] = [];
     const mo = r.baselines?.momentum?.hit_rate;
     if (mo && mo.n > 0 && mo.rate != null && Number.isFinite(mo.rate)) baselines.push({ key: 'momentum', label: 'momentum', rate: mo.rate });
@@ -958,7 +1075,46 @@ export function trackStats(sc: Scorecard | null | undefined, h: Horizon, rows: H
     rolling: rollingHitRate(rows ?? []),
     bins: calibrationBins(rows ?? []),
     binsSource: 'history',
+    ...(probOnly ? { inBand: null, nBand: null, bandNominal: null, short: shortFromRows(rows) } : {}),
   };
+}
+
+/** Family S lead line under the hit rate: log-loss skill vs climatology, with its interval
+ *  when the API sends one. Null when there is no skill figure. */
+export function shortSkillText(s: Pick<ShortTrack, 'skill' | 'skillCi'> | null | undefined): string | null {
+  if (!s || s.skill == null) return null;
+  const pct = fmtSkill;
+  const base = 'always-guessing-the-usual-mix (climatology)';
+  if (s.skill <= 0) return `Its chances do not beat ${base} on log loss so far (${pct(s.skill)}).`;
+  if (!s.skillCi) return `Its chances beat ${base} on log loss by ${pct(s.skill)} so far; no interval yet, so this can swing a lot.`;
+  if (s.skillCi[0] <= 0) return `Its chances beat ${base} on log loss by ${pct(s.skill)}, but within the margin of error (${pct(s.skillCi[0])} to ${pct(s.skillCi[1])}).`;
+  return `Its chances beat ${base} on log loss by ${pct(s.skill)}, beyond the margin of error (${pct(s.skillCi[0])} to ${pct(s.skillCi[1])}).`;
+}
+
+/** Family S warming progress: "45 matured 1m calls · 1 of 3 days". */
+export function shortWarmingLead(t: Pick<TrackStats, 'n' | 'short' | 'minMatured'>, h: string): string {
+  const days = t.short?.nDays != null ? ` · ${fmtNum(t.short.nDays)} of ${fmtNum(t.short.minDays)} days` : '';
+  const of = t.minMatured != null && t.n < t.minMatured ? ` of ${fmtNum(t.minMatured)}` : '';
+  return `Warming up: ${fmtNum(t.n)}${of} matured ${h} call${t.n === 1 && !of ? '' : 's'}${days}`;
+}
+
+/** Family S warming rule: both floors the scorecard waits for. */
+export function shortWarmingRule(t: Pick<TrackStats, 'short' | 'minMatured'>, h: string): string {
+  const days = t.short?.minDays ?? SHORT_MIN_DAYS;
+  return `The live scorecard rates ${h} once it has at least ${t.minMatured != null ? `${fmtNum(t.minMatured)} matured calls and ` : ''}${fmtNum(days)} days of them`;
+}
+
+/** Family S warming table cell: "warming up · 45 matured · 1/3 days". */
+export function shortWarmingCell(t: Pick<TrackStats, 'n' | 'short' | 'minMatured'>): string {
+  const days = t.short?.nDays != null ? ` · ${fmtNum(t.short.nDays)}/${fmtNum(t.short.minDays)} days` : '';
+  const of = t.minMatured != null && t.n < t.minMatured ? `/${fmtNum(t.minMatured)}` : '';
+  return `warming up · ${fmtNum(t.n)}${of} matured${days}`;
+}
+
+/** Log-loss skill as a signed percent: +1.2%, −0.4%. */
+export function fmtSkill(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(v)) return '—';
+  return `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v * 100).toFixed(1)}%`;
 }
 
 /** Plain reading of a hit rate against a coin flip and every live baseline. */
@@ -1306,10 +1462,122 @@ export function liveFailureMode(s: { everLive: boolean; soon?: boolean; status: 
  *  which claims no lean to qualify. */
 export function leanUnproven(
   calls: readonly { horizon: string; called: boolean; baseRate: boolean }[],
-  best: string | null | undefined,
+  best: string | null | undefined | ReadonlySet<string>,
   opts: { backtestLoaded?: boolean; headline?: string | null } = {},
 ): boolean {
   if (opts.backtestLoaded === false || opts.headline === FLAT_HEADLINE) return false;
   const model = calls.filter((c) => c.called && !c.baseRate);
-  return model.length > 0 && !model.some((c) => c.horizon === best);
+  const has = (h: string) => (best instanceof Set ? best.has(h) : h === best);
+  return model.length > 0 && !model.some((c) => has(c.horizon));
+}
+
+// ── Backtest families ────────────────────────────────────────────────────────
+
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const numOrNull = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const ROW_NUMS = ['model_auc', 'price_only_acc', 'price_only_auc', 'naive_acc', 'naive_auc', 'baseline_acc', 'baseline_auc', 'brier_skill', 'direction_hit_rate', 'band_coverage', 'mae_pct', 'naive_mae_pct', 'ret_after_fees', 'ret_buy_hold'] as const;
+
+/** A families.short skill block ({ log_loss, log_loss_ci95, … }) in the extras' shape. */
+function familySkill(v: unknown): BacktestExtras['skill_vs_climatology'] {
+  if (!isObj(v)) return null;
+  const ci = finPair(v.log_loss_ci95 ?? v.ci95);
+  const point = numOrNull(v.log_loss ?? v.logloss_skill);
+  if (point == null) return null;
+  return { logloss_skill: point, logloss_skill_ci95: ci, p_one_sided: numOrNull(v.p_one_sided), n_blocks: numOrNull(v.n_blocks), block_days: numOrNull(v.block_days) };
+}
+
+/** A families.short row ({ auc, hit_rate, n, … }) as a backtest row, plus its extras. Rows
+ *  already in the backtest shape pass through. */
+function familyRow(r: Record<string, unknown>): { row: Record<string, unknown>; ex: BacktestExtras | null } {
+  if ('model_auc' in r || 'model_acc' in r) return { row: r, ex: null };
+  const clim = familySkill(r.skill_vs_climatology);
+  const naive = familySkill(r.skill_vs_naive);
+  const row = { ...r, model_auc: r.auc, model_acc: r.hit_rate, direction_hit_rate: r.hit_rate, test_n: r.n_scored ?? r.n, baseline_auc: 0.5 };
+  const ex: BacktestExtras = {
+    serve: typeof r.serve === 'string' ? r.serve : null,
+    caveat: typeof r.caveat === 'string' ? r.caveat : null,
+    logloss_model: numOrNull(r.log_loss),
+    logloss_climatology: numOrNull(r.log_loss_climatology),
+    skill_vs_climatology: clim,
+    skill_vs_naive: naive,
+  };
+  return { row, ex };
+}
+
+/** One family's rows: an array of rows, or an object keyed by horizon. */
+function familyRows(v: unknown): Record<string, unknown>[] {
+  if (Array.isArray(v)) return v.filter(isObj);
+  if (isObj(v)) return Object.entries(v).filter(([, r]) => isObj(r)).map(([h, r]) => ({ horizon: h, ...(r as Record<string, unknown>) }));
+  return [];
+}
+
+/** /backtest with any `families` (e.g. families.short, the minutes test) folded into the usual
+ *  windows / horizons / extras, so every family renders the same way. The family may send
+ *  `windows` or a single `window`, and its rows as a list or keyed by horizon. Rows already at
+ *  the top level win; family rows without a window take the family's window. Null when the
+ *  payload has no usable rows anywhere. */
+export function normalizeBacktest(raw: unknown): Backtest | null {
+  if (!isObj(raw)) return null;
+  const windows: Backtest['windows'] = Array.isArray(raw.windows) ? [...(raw.windows as Backtest['windows'])] : [];
+  const horizons: BacktestHorizon[] = Array.isArray(raw.horizons) ? [...(raw.horizons as BacktestHorizon[])] : [];
+  const extras: NonNullable<Backtest['extras']> = isObj(raw.extras) ? { ...(raw.extras as NonNullable<Backtest['extras']>) } : {};
+  const fams = isObj(raw.families) ? raw.families : {};
+  let variantsShort: number | null = numOrNull(raw.variants_tried_short);
+  let extrasAdded = false;
+  for (const [name, fam] of Object.entries(fams)) {
+    if (!isObj(fam)) continue;
+    const fw: Backtest['windows'] = (Array.isArray(fam.windows) ? fam.windows : isObj(fam.window) ? [fam.window] : []).filter(
+      (w): w is Backtest['windows'][number] => isObj(w) && typeof w.id === 'string',
+    );
+    const rows = familyRows(fam.horizons ?? fam.rows);
+    if (!rows.length) continue;
+    const first = rows[0];
+    const fallbackId = fw[0]?.id ?? (typeof fam.window === 'string' ? fam.window : `${name}_test`);
+    if (!fw.length)
+      fw.push({ id: fallbackId, label: typeof fam.label === 'string' ? fam.label : name === 'short' ? 'Minutes test, read once' : `${name} test`, start: String(first.test_start ?? ''), end: String(first.test_end ?? ''), model: typeof fam.model === 'string' && !fam.model.includes('@') ? fam.model : 'gbm' });
+    for (const w of fw) if (!windows.some((x) => x.id === w.id)) windows.push(w);
+    for (const raw of rows) {
+      const { row: r, ex: rowEx } = familyRow(raw);
+      const h = r.horizon as string;
+      if (rowEx && !(h in extras)) {
+        (extras as Record<string, unknown>)[h] = rowEx;
+        extrasAdded = true;
+      }
+      const win = typeof r.window === 'string' ? r.window : fallbackId;
+      if (horizons.some((x) => x.horizon === h && x.window === win)) continue;
+      const row = { ...r, horizon: h, window: win, test_n: numOrNull(r.test_n) ?? 0, n_eff: numOrNull(r.n_eff), model_acc: numOrNull(r.model_acc) ?? NaN, test_start: String(r.test_start ?? ''), test_end: String(r.test_end ?? '') } as Record<string, unknown>;
+      for (const k of ROW_NUMS) row[k] = numOrNull(r[k]);
+      horizons.push(row as unknown as BacktestHorizon);
+    }
+    if (isObj(fam.extras))
+      for (const [h, ex] of Object.entries(fam.extras))
+        if (isObj(ex) && !(h in extras)) {
+          (extras as Record<string, unknown>)[h] = ex;
+          extrasAdded = true;
+        }
+    if (name === 'short' && variantsShort == null) variantsShort = numOrNull(fam.variants_tried);
+  }
+  if (!horizons.length && !Array.isArray(raw.horizons)) return null;
+  // Without families the payload passes through as before (extras untouched, windows defaulted).
+  const out = { ...(raw as unknown as Backtest), windows, horizons, ...(extrasAdded ? { extras } : {}) };
+  if (variantsShort != null) out.variants_tried_short = variantsShort;
+  delete (out as { families?: unknown }).families;
+  return out;
+}
+
+/** Main chart panel title. Probability-only groups (Family S) draw no predicted price, so the
+ *  title says "calls"; every other group keeps its title unchanged. */
+export function chartTitle(probOnly: boolean): string {
+  return probOnly ? 'Actual vs calls · last 72h' : 'Actual vs predicted · 30m bars';
+}
+
+/** The held-out badge note. Family S ("beats baselines") names every badged horizon, then
+ *  states each caveat only for the horizons horizon_meta attaches it to. Other families keep
+ *  "Most accurate at …: caveat." per caveat. */
+export function badgeNote(beats: readonly string[], groups: readonly { hs: readonly string[]; caveat: string; beats: boolean }[]): string | null {
+  const parts = [
+    beats.length ? `Beats baselines at ${fmtList(beats)}.` : null,
+    ...groups.map((g) => (g.beats ? `${fmtList(g.hs)}: ${g.caveat}.` : `Most accurate at ${g.hs.join(', ')}: ${g.caveat}.`)),
+  ].filter((x): x is string => !!x);
+  return parts.length ? parts.join(' ') : null;
 }

@@ -12,12 +12,12 @@ import { createPortal } from 'react-dom';
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Delta, LABEL, PANEL, PanelHead, Px, SampleTag } from './atoms';
 import { COINS, COIN_IDS, coinPath, coinTreatment, resolveCoin, resolvePredictRoute, viewStatus, type CoinConfig, type CoinId } from './coins';
-import { LIVE_HISTORY_DAYS, mockFallback, mockForced, mockGbmError, mockStub, mockXPaused, REPLAY_DAYS } from './config';
+import { LIVE_HISTORY_DAYS, SHORT_HISTORY_DAYS, mockFallback, mockForced, mockGbmError, mockStub, mockXPaused, REPLAY_DAYS } from './config';
 import { useCoinsMeta, usePredictData, type PredictData, type ReplayData } from './usePredictData';
 import { useLivePrice, useNow, usePrefersReducedMotion, type LiveTick } from './useLivePrice';
 import { MainChart, TrackRecordChart } from './charts';
-import { featureSentence, edgeText, extrasFor, leanUnproven, liveHistoryDays, windowsForHorizons, heldOutRead, calledDir, rollingScale, type TrackStats, topBaseline, beatsText, calibrationVerdict, inBandOf, MIN_CAL_N, trackStats, type CalBin, bestHorizon, callLean, callSummary, chanceOf, forecastHeadline, stripScale, stripY, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout, qualityVerdict, typicalMissText, brierText, type QualityKind, qualityCallNote, holmNote, xTracked, defaultTrackSource, recordSpan, REPLAY_LABEL, warmingCell, warmingLead, warmingRule } from './logic';
-import { caveatFor, daysFootnote, defaultHorizon, groupHorizons, horizonGroup, horizonHours, horizonLabel, horizonSpanText, isBaseRateModel, type HorizonGroup, type HorizonGroupView } from './horizons';
+import { featureSentence, edgeText, extrasFor, leanUnproven, liveHistoryDays, windowsForHorizons, heldOutRead, calledDir, rollingScale, type TrackStats, topBaseline, beatsText, calibrationVerdict, inBandOf, MIN_CAL_N, trackStats, type CalBin, bestHorizon, callLean, callSummary, chanceOf, chartTitle, badgeNote, forecastHeadline, stripScale, stripY, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout, qualityVerdict, typicalMissText, brierText, type QualityKind, qualityCallNote, holmNote, xTracked, defaultTrackSource, recordSpan, REPLAY_LABEL, warmingCell, warmingLead, warmingRule, shortSkillText, shortWarmingLead, shortWarmingCell, shortWarmingRule, isDeadRow, fmtSkill } from './logic';
+import { badgeKindOf, type BadgeKind, badgedHorizons, isProbabilityOnly, isServedBaseRate, metaOf, caveatFor, daysFootnote, defaultHorizon, groupHorizons, horizonGroup, horizonHours, horizonLabel, horizonSpanText, isBaseRateModel, type HorizonGroup, type HorizonGroupView } from './horizons';
 import { fmtAgo, fmtClock, fmtCountdown, fmtDay, fmtLeft, fmtNum, fmtPct, fmtPriceRange, fmtRate, fmtSpan, priceParts } from './format';
 import {
   HORIZONS,
@@ -176,7 +176,7 @@ function StatusBar({ d, tick, now, compact, sel, stub, noModel }: { d: PredictDa
           <span className="hidden sm:inline text-[11px]"><Delta v={d.live?.price.change_1h} /></span>
           {sel && (
             <span className={`hidden md:inline text-[11px] ${stub ? 'text-muted' : ''}`}>
-              {sel.horizon} → <Px value={sel.pred_price} /> {stub ? '· placeholder' : `${isBaseRateModel(sel.model) ? '· base rate ' : selBackup ? '· backup ' : ''}· P(up) ${fmtRate(sel.p_up, 0)}`}
+              {sel.horizon} → <SelCall p={sel} /> {stub ? '· placeholder' : `${isBaseRateModel(sel.model) ? '· base rate ' : selBackup ? '· backup ' : ''}· P(up) ${fmtRate(sel.p_up, 0)}`}
             </span>
           )}
         </span>
@@ -280,6 +280,13 @@ function TickerTape({ items, reduced, now }: { items: FeedItem[]; reduced: boole
   );
 }
 
+/** A call's price, or for a probability-only call (no price) its chance of up. */
+function SelCall({ p, className = '' }: { p: Prediction; className?: string }) {
+  // No price (Family S): the chance of up, to one decimal since those sit near 50.
+  if (p.pred_price == null) return <span className={className}>{fmtRate(p.p_up, 1)} up</span>;
+  return <Px value={p.pred_price} className={className} />;
+}
+
 // ── Price hero ────────────────────────────────────────────────────────────────
 function PriceHero({ d, tick, reduced, sample, now, heroRef, wide = false }: { d: PredictData; tick: LiveTick; reduced: boolean; sample: boolean; now: number; heroRef?: Ref<HTMLElement>; wide?: boolean }) {
   const p1Row = d.live?.predictions.find((p) => p.horizon === '1h');
@@ -287,7 +294,7 @@ function PriceHero({ d, tick, reduced, sample, now, heroRef, wide = false }: { d
   const price = tick.price ?? d.live?.price.last ?? null;
   const p1 = d.live?.predictions.find((p) => p.horizon === '1h') ?? null;
   const backup1 = backupTitleFor(p1, d.live);
-  const gap = price != null && p1 ? p1.pred_price / price - 1 : null;
+  const gap = price != null && p1?.pred_price != null ? p1.pred_price / price - 1 : null;
   const lastCall = useMemo(() => {
     // Placeholder rows aren't model calls, so they never stand in as the last resolved call.
     const rows = (d.history?.['1h'] ?? []).filter((r) => r.actual_price != null && !isPlaceholderCall(r, null));
@@ -421,16 +428,19 @@ function StubTag() {
   );
 }
 
-function LeanText({ pUp, stub, short = false, className = '' }: { pUp: number | null | undefined; stub: boolean; short?: boolean; className?: string }) {
-  const dir = stub ? 0 : callLean(pUp).dir;
+function LeanText({ pUp, stub, short = false, exact = false, className = '' }: { pUp: number | null | undefined; stub: boolean; short?: boolean; exact?: boolean; className?: string }) {
+  // `exact` (Family S): no lean only at exactly 0.5, as the API scores it.
+  const dir = stub ? 0 : (chanceOf(pUp, exact)?.dir ?? 0);
   // `short`: next to a Placeholder tag, so the reading needn't repeat the word.
-  const text = stub && short ? 'No real call' : callSummary(pUp, stub);
+  const text = stub && short ? 'No real call' : callSummary(pUp, stub, exact);
   return <span className={`${dir > 0 ? 'pd-up' : dir < 0 ? 'pd-down' : 'text-muted'} ${className}`}>{text}</span>;
 }
 
 /** Fixed heights so the range tracks line up across columns and with the axis gutter. */
 const STRIP_HEAD = 'h-[78px] sm:h-[84px]';
 const STRIP_TRACK = 'h-[92px] sm:h-[120px]';
+/** Probability-only cards draw one bar, not a price scale, so they need less height. */
+const STRIP_TRACK_PROB = 'h-[44px] sm:h-[52px]';
 
 interface StripCall {
   h: Horizon;
@@ -444,11 +454,15 @@ interface StripCall {
   /** served by the climatology fallback: the base rate, no edge, never badged */
   baseRate: boolean;
   caveat: string | null;
+  /** Family S: a probability only, no predicted price or band */
+  probOnly: boolean;
+  /** how its badge reads: "most accurate", or "beats baselines" (Family S) */
+  kind: BadgeKind;
 }
 
 function StripColumn({ c, max, best, selected, onSelect, now }: { c: StripCall; max: number; best: boolean; selected: boolean; onSelect: () => void; now: number }) {
   const full = useFullLabels();
-  const ch = c.stub ? null : chanceOf(c.p?.p_up);
+  const ch = c.stub ? null : chanceOf(c.p?.p_up, c.probOnly);
   // A base-rate call is muted: no up/down colour, since it carries no edge.
   const base = c.baseRate && !c.stub;
   const tone = base || !ch || ch.dir === 0 ? (base ? 'text-muted' : 'text-ink') : ch.dir > 0 ? 'pd-up' : 'pd-down';
@@ -458,10 +472,12 @@ function StripColumn({ c, max, best, selected, onSelect, now }: { c: StripCall; 
   const label = c.stub
     ? `${name}: placeholder value, not a forecast`
     : base
-      ? `${name}: no edge, base rate ${ch ? `${ch.pct}% ${ch.dir > 0 ? 'up' : ch.dir < 0 ? 'down' : ''}`.trim() : ''}`
+      ? `${name}: no edge, base rate ${ch ? `${ch.txt}% ${ch.dir > 0 ? 'up' : ch.dir < 0 ? 'down' : ''}`.trim() : ''}`
       : ch
-        ? `${name}: ${ch.dir === 0 ? '50/50, no lean' : `${ch.pct}% chance ${ch.dir > 0 ? 'up' : 'down'}`}, call ${fmtPct(c.mid)} vs now${c.backup ? ', backup model' : ''}${best && c.caveat ? `, most accurate (${c.caveat})` : ''}`
+        ? `${name}: ${ch.dir === 0 ? '50/50, no lean' : `${ch.txt}% chance ${ch.dir > 0 ? 'up' : 'down'}`}${c.probOnly ? '' : `, call ${fmtPct(c.mid)} vs now`}${c.backup ? ', backup model' : ''}${best ? `, ${badgeWords(c.kind)}${c.caveat ? ` (${c.caveat})` : ''}` : ''}`
         : `${name}: no call yet`;
+  // Family S: where p_up sits between down (0) and up (1), the middle being 50/50.
+  const pPos = c.probOnly && !c.stub && c.p && Number.isFinite(c.p.p_up) ? Math.max(0, Math.min(1, c.p.p_up)) : null;
   return (
     <button
       type="button"
@@ -485,11 +501,11 @@ function StripColumn({ c, max, best, selected, onSelect, now }: { c: StripCall; 
             )}
           </span>
           <span className="hidden sm:inline-flex">
-            {c.stub ? <StubTag /> : base ? null : c.backup ? <BackupTag title={c.backup} /> : best ? <BestTag caveat={c.caveat} /> : null}
+            {c.stub ? <StubTag /> : base ? null : c.backup ? <BackupTag title={c.backup} /> : best ? <BestTag caveat={c.caveat} kind={c.kind} /> : null}
           </span>
         </div>
         <div className={`mt-2 font-mono font-bold tabular-nums leading-none text-[18px] sm:text-[24px] ${c.stub ? 'text-ink/50' : tone}`}>
-          {ch ? (ch.dir === 0 ? '50/50' : `${ch.pct}%`) : '—'}
+          {ch ? (ch.dir === 0 ? '50/50' : `${ch.txt}%`) : '—'}
           {/* Phones: a base-rate column has room for "base rate" only, so its direction is left to the detail line. */}
           {ch && ch.dir !== 0 && <span className={`${base ? 'hidden' : 'block'} sm:inline mt-1 sm:mt-0 sm:ml-1 font-sans font-medium text-[11px] sm:text-[13px]`}>{ch.dir > 0 ? 'up' : 'down'}</span>}
         </div>
@@ -503,12 +519,31 @@ function StripColumn({ c, max, best, selected, onSelect, now }: { c: StripCall; 
               <span className="hidden sm:inline">No edge · base rate</span>
             </span>
           ) : (
-            <span className={c.stub || ch ? 'hidden sm:inline' : ''}><LeanText pUp={c.p?.p_up} stub={c.stub} short /></span>
+            <span className={c.stub || ch ? 'hidden sm:inline' : ''}><LeanText pUp={c.p?.p_up} stub={c.stub} short exact={c.probOnly} /></span>
           )}
         </div>
       </div>
-      <div className={`${STRIP_TRACK} relative mx-2 sm:mx-3`} aria-hidden>
-        <div className="absolute inset-x-0 top-1/2 border-t border-dashed border-ink/35" />
+      <div className={`${c.probOnly ? STRIP_TRACK_PROB : STRIP_TRACK} relative mx-2 sm:mx-3`} aria-hidden>
+        {c.probOnly ? (
+          // Probability only: a down ↔ up bar centred on 50/50, no price and no % scale.
+          <>
+            <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-1.5 rounded-full bg-ink/10" />
+            <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-px h-4 bg-ink/50" />
+            {pPos != null && (
+              <>
+                <div
+                  className={`absolute top-1/2 -translate-y-1/2 h-1.5 rounded-full ${base ? 'bg-ink/30' : pPos > 0.5 ? 'pd-pill-up' : pPos < 0.5 ? 'pd-pill-down' : 'bg-ink/30'}`}
+                  style={{ left: `${Math.min(pPos, 0.5) * 100}%`, width: `${Math.abs(pPos - 0.5) * 100}%` }}
+                />
+                <div className="absolute top-1/2 w-2.5 h-2.5 -ml-[5px] -mt-[5px] rounded-full bg-ink motion-safe:transition-[left] motion-safe:duration-200" style={{ left: `${pPos * 100}%` }} />
+              </>
+            )}
+            <span className="absolute left-0 top-1/2 mt-2.5 font-mono text-[9px] text-muted">down</span>
+            <span className="absolute right-0 top-1/2 mt-2.5 font-mono text-[9px] text-muted">up</span>
+          </>
+        ) : (
+          <div className="absolute inset-x-0 top-1/2 border-t border-dashed border-ink/35" />
+        )}
         {/* A placeholder's numbers are not a forecast: draw no range or call for it. */}
         {c.stub && c.p && (
           <span className="absolute inset-x-0 top-1/2 -translate-y-1/2 text-center font-mono text-[9px] sm:text-[10px] text-muted bg-canvas/0">
@@ -529,7 +564,12 @@ function StripColumn({ c, max, best, selected, onSelect, now }: { c: StripCall; 
         )}
       </div>
       <div className="px-2 sm:px-3 pt-2 pb-2.5 font-mono tabular-nums">
-        <div className={`text-[11px] sm:text-[12px] ${c.stub ? 'text-muted' : 'text-ink'}`}>{c.stub ? '—' : fmtPct(c.mid, c.mid != null && Math.abs(c.mid) >= 0.1 ? 0 : 2)}</div>
+        {c.probOnly ? (
+          // No price on a probability-only call; the badge's caveat sits here on wider screens.
+          best && c.caveat ? <div className="hidden sm:block text-[10px] leading-snug text-ink/80 font-sans" title={c.caveat}>{c.caveat}</div> : null
+        ) : (
+          <div className={`text-[11px] sm:text-[12px] ${c.stub ? 'text-muted' : 'text-ink'}`}>{c.stub ? '—' : fmtPct(c.mid, c.mid != null && Math.abs(c.mid) >= 0.1 ? 0 : 2)}</div>
+        )}
         {/* Phones: the header row is too narrow for tags, so backup / best sit here. */}
         {/* Plain mono (not small-caps, which grows on phones) so it fits a fifth of the screen. */}
         {!c.stub && !base && (c.backup || best) && (
@@ -539,7 +579,7 @@ function StripColumn({ c, max, best, selected, onSelect, now }: { c: StripCall; 
             </span>
           </div>
         )}
-        <div className="hidden sm:block mt-0.5 text-[11px] text-muted">{c.stub ? '' : <Px value={c.p?.pred_price} />}</div>
+        {!c.probOnly && <div className="hidden sm:block mt-0.5 text-[11px] text-muted">{c.stub ? '' : <Px value={c.p?.pred_price} />}</div>}
         <div className="hidden sm:block mt-0.5 text-[10px] text-muted">{c.p ? (left > 0 ? `ends in ${fmtLeft(left)}` : fmtCountdown(left)) : '—'}</div>
       </div>
     </button>
@@ -554,31 +594,55 @@ function BaseRateTag() {
   );
 }
 
-function BestTag({ caveat = null }: { caveat?: string | null }) {
+/** Badged columns grouped by caveat text: [{ hs: ['1m', '5m'], caveat }]. */
+function caveatGroups(cs: { h: Horizon; caveat: string | null }[]): { hs: Horizon[]; caveat: string }[] {
+  const out: { hs: Horizon[]; caveat: string }[] = [];
+  for (const c of cs) {
+    if (!c.caveat) continue;
+    const g = out.find((x) => x.caveat === c.caveat);
+    if (g) g.hs.push(c.h);
+    else out.push({ hs: [c.h], caveat: c.caveat });
+  }
+  return out;
+}
+
+function badgeWords(kind: BadgeKind): string {
+  return kind === 'beats' ? 'beats baselines' : 'most accurate';
+}
+
+function BestTag({ caveat = null, kind = 'best' }: { caveat?: string | null; kind?: BadgeKind }) {
+  const title =
+    kind === 'beats'
+      ? `Beats baselines on the held-out test: better probabilities than always guessing the usual mix (climatology) and than the naive baseline${caveat ? `. Caveat: ${caveat}` : ''}`
+      : `Most accurate on the held-out test: beats both baselines with at least ${MIN_N_EFF} independent test windows${caveat ? `. Caveat: ${caveat}` : ''}`;
   return (
-    <span className="small-caps text-[9px] tracking-[0.12em] px-1 py-0.5 bg-ink text-paper whitespace-nowrap" title={`Most accurate on the held-out test: beats both baselines with at least ${MIN_N_EFF} independent test windows${caveat ? `. Caveat: ${caveat}` : ''}`}>
-      <span className="xl:hidden">Best</span>
-      <span className="hidden xl:inline">Most accurate</span>
+    <span className="small-caps text-[9px] tracking-[0.12em] px-1 py-0.5 bg-ink text-paper whitespace-nowrap" title={title}>
+      <span className="xl:hidden">{kind === 'beats' ? 'Beats' : 'Best'}</span>
+      <span className="hidden xl:inline">{kind === 'beats' ? 'Beats baselines' : 'Most accurate'}</span>
     </span>
   );
 }
 
-function ForecastStrip({ d, horizon, setHorizon, price, best, now, sample }: { d: PredictData; horizon: Horizon; setHorizon: (h: Horizon) => void; price: number | null; best: Horizon | null; now: number; sample: boolean }) {
+function ForecastStrip({ d, horizon, setHorizon, price, badges, now, sample }: { d: PredictData; horizon: Horizon; setHorizon: (h: Horizon) => void; price: number | null; badges: ReadonlySet<Horizon>; now: number; sample: boolean }) {
   const preds = d.live?.predictions ?? [];
+  const meta = useCoin().horizonMeta;
   const nav = useHorizonNav();
   const list = nav.group.horizons;
   const calls: StripCall[] = list.map((h) => {
     const p = preds.find((x) => x.horizon === h);
     const rel = (v: number | null | undefined) => (p && price && v != null && Number.isFinite(v) ? v / price - 1 : null);
-    const [lo, hi] = p ? [Math.min(p.band_lo, p.band_hi), Math.max(p.band_lo, p.band_hi)] : [null, null];
+    // Probability-only calls (Family S) have no price or band: nothing to place on a % scale.
+    const probOnly = isProbabilityOnly(h, meta, p);
+    const fin = (v: number | null | undefined): v is number => v != null && Number.isFinite(v);
+    const [lo, hi] = p && !probOnly && fin(p.band_lo) && fin(p.band_hi) ? [Math.min(p.band_lo, p.band_hi), Math.max(p.band_lo, p.band_hi)] : [null, null];
     const btRow = d.backtest?.horizons?.find((r) => r.horizon === h) ?? null;
-    return { h, p, stub: isPlaceholderCall(p, d.live), backup: backupTitleFor(p, d.live), mid: rel(p?.pred_price), lo: rel(lo), hi: rel(hi), baseRate: !!p && isBaseRateModel(p.model), caveat: caveatFor(h, p, d.backtest?.extras, btRow) };
+    return { h, p, stub: isPlaceholderCall(p, d.live), backup: backupTitleFor(p, d.live), mid: probOnly ? null : rel(p?.pred_price), lo: rel(lo), hi: rel(hi), baseRate: !!p && isServedBaseRate(h, meta, p), caveat: caveatFor(h, p, d.backtest?.extras, btRow, meta), probOnly, kind: badgeKindOf(h, meta) };
   });
   // Placeholders draw nothing, so they don't set the scale either.
   const max = stripScale(calls.filter((c) => !c.stub));
   // Base-rate calls carry no edge, so they don't count as a lean.
   // A base-rate column is not a call, so "every horizon" never counts it.
-  const headline = forecastHeadline(calls.map((c) => ({ pUp: c.p?.p_up, stub: c.stub || c.baseRate })));
+  const headline = forecastHeadline(calls.map((c) => ({ pUp: c.p?.p_up, stub: c.stub || c.baseRate, exact: c.probOnly })));
   const allStub = d.live?.model_status === 'stub' || (calls.some((c) => c.p) && calls.every((c) => !c.p || c.stub));
   const anyBackup = calls.some((c) => c.backup && !c.stub && !c.baseRate);
   const hasReal = calls.some((c) => c.p && !c.stub);
@@ -587,8 +651,16 @@ function ForecastStrip({ d, horizon, setHorizon, price, best, now, sample }: { d
   const allBase = withCall.length > 0 && withCall.every((c) => c.baseRate);
   const anyBase = withCall.some((c) => c.baseRate);
   // A lean with no "most accurate" horizon behind it reads stronger than the evidence: qualify it.
-  const unproven = !allStub && !allBase && !!headline && leanUnproven(calls.map((c) => ({ horizon: c.h, called: !!c.p && !c.stub, baseRate: c.baseRate })), best, { backtestLoaded: d.backtest != null, headline });
+  // horizon_meta badges need no backtest; the held-out rule does, so wait for it there.
+  const metaDecides = calls.every((c) => typeof metaOf(meta, c.h)?.badge === 'boolean');
+  const unproven = !allStub && !allBase && !!headline && leanUnproven(calls.map((c) => ({ horizon: c.h, called: !!c.p && !c.stub, baseRate: c.baseRate })), badges, { backtestLoaded: d.backtest != null || metaDecides, headline });
+  // Every column a probability (Family S): no % axis, and the copy says what the columns show.
+  const allProb = calls.length > 0 && calls.every((c) => c.probOnly);
+  const badgeCaveats = calls.filter((c) => isBadged(c) && c.caveat);
   const sel = calls.find((c) => c.h === horizon);
+  function isBadged(c: StripCall) {
+    return badges.has(c.h) && !c.stub && !c.backup && !c.baseRate;
+  }
   const axis = (v: number) => fmtPct(v, Math.abs(max * 100 - Math.round(max * 100)) < 1e-9 ? 0 : 1);
   const last = list[list.length - 1];
   const nDaysTested = (d.backtest?.horizons ?? []).filter((r) => horizonGroup(r.horizon) === 'days' && list.includes(r.horizon)).length || list.length;
@@ -598,11 +670,18 @@ function ForecastStrip({ d, horizon, setHorizon, price, best, now, sample }: { d
         title={`Forecast · next ${last ? horizonLabel(last) : '24 hours'}`}
         sample={sample}
         right={
+          allProb ? (
+            <span className="hidden md:inline-flex items-center gap-3 font-mono text-[10px] text-muted">
+              <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-2 h-2 rounded-full bg-ink" />Chance of up</span>
+              <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-px h-3 bg-ink/50" />50/50</span>
+            </span>
+          ) : (
           <span className="hidden md:inline-flex items-center gap-3 font-mono text-[10px] text-muted">
             <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-2 h-4 rounded-full border border-ink/40 bg-ink/15" />Likely range</span>
             <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-2 h-2 rounded-full bg-ink" />Model's call</span>
             <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-4 border-t border-dashed border-ink/50" />Now</span>
           </span>
+          )
         }
       />
       {nav.groups.length > 1 && (
@@ -626,14 +705,16 @@ function ForecastStrip({ d, horizon, setHorizon, price, best, now, sample }: { d
               ? 'Every call comes from the backup (price-only) model. Choose a horizon to chart it.'
               : anyBackup
               ? 'Some calls come from the backup (price-only) model. Choose a horizon to chart it.'
+              : allProb
+              ? 'Chance the price is higher or lower when each call is scored. Choose a horizon to chart it.'
               : 'Change vs the live price. Choose a horizon to chart it.'}
         </p>
       </div>
       <div
-        className="grid grid-cols-[repeat(var(--pd-cols),minmax(0,1fr))] sm:grid-cols-[52px_repeat(var(--pd-cols),minmax(0,1fr))] border-t border-ink/10"
+        className={`grid grid-cols-[repeat(var(--pd-cols),minmax(0,1fr))] ${allProb ? '' : 'sm:grid-cols-[52px_repeat(var(--pd-cols),minmax(0,1fr))]'} border-t border-ink/10`}
         style={{ '--pd-cols': Math.max(1, calls.length) } as CSSProperties}
       >
-        <div className="hidden sm:block border-r border-ink/10" aria-hidden>
+        <div className={`${allProb ? 'hidden' : 'hidden sm:block'} border-r border-ink/10`} aria-hidden>
           <div className={STRIP_HEAD} />
           <div className={`${STRIP_TRACK} relative font-mono text-[10px] text-muted tabular-nums`}>
             {hasReal && <span className="absolute right-2 top-0 -translate-y-1/2">{axis(max)}</span>}
@@ -642,10 +723,16 @@ function ForecastStrip({ d, horizon, setHorizon, price, best, now, sample }: { d
           </div>
         </div>
         {calls.map((c) => (
-          <StripColumn key={c.h} c={c} max={max} best={best === c.h && !c.stub && !c.backup && !c.baseRate} selected={horizon === c.h} onSelect={() => setHorizon(c.h)} now={now} />
+          <StripColumn key={c.h} c={c} max={max} best={isBadged(c)} selected={horizon === c.h} onSelect={() => setHorizon(c.h)} now={now} />
         ))}
       </div>
-      <StripDetail c={sel} now={now} best={best === horizon && !sel?.baseRate} />
+      <StripDetail c={sel} now={now} best={!!sel && isBadged(sel)} />
+      {badgeCaveats.length > 0 && (
+        // Phones have no room for the caveat on the card, so it sits under the strip there.
+        <p className="sm:hidden px-3 py-2 border-t border-ink/10 text-[11px] text-muted leading-snug">
+          {caveatGroups(badgeCaveats).map((g) => `Best at ${g.hs.join(', ')}: ${g.caveat}.`).join(' ')}
+        </p>
+      )}
       {nav.group.group === 'days' && (
         <p className="px-3 sm:px-4 py-2 border-t border-ink/10 text-[11px] text-muted leading-snug">{daysFootnote(nDaysTested)}</p>
       )}
@@ -656,7 +743,7 @@ function ForecastStrip({ d, horizon, setHorizon, price, best, now, sample }: { d
 /** The selected horizon in one or two plain sentences: what it says, by when, and the range. */
 function StripDetail({ c, now, best }: { c: StripCall | undefined; now: number; best: boolean }) {
   const p = c?.p;
-  const ch = c && !c.stub ? chanceOf(p?.p_up) : null;
+  const ch = c && !c.stub ? chanceOf(p?.p_up, c.probOnly) : null;
   const full = useFullLabels();
   const name = c ? (full ? horizonLabel(c.h) : c.h) : '';
   const fmtWhen = (iso: string) => (c && horizonGroup(c.h) === 'days' ? `${fmtDay(iso)} ${fmtClock(iso)}` : fmtClock(iso));
@@ -670,18 +757,25 @@ function StripDetail({ c, now, best }: { c: StripCall | undefined; now: number; 
           {c.stub && <span className="mr-2 align-middle"><StubTag /></span>}
           {!c.stub && c.baseRate && <span className="mr-2 align-middle"><BaseRateTag /></span>}
           {!c.stub && !c.baseRate && c.backup && <span className="mr-2 align-middle"><BackupTag title={c.backup} /></span>}
-          {!c.stub && !c.baseRate && !c.backup && best && <span className="mr-2 align-middle"><BestTag caveat={c.caveat} /></span>}
+          {!c.stub && !c.baseRate && !c.backup && best && <span className="mr-2 align-middle"><BestTag caveat={c.caveat} kind={c.kind} /></span>}
           <span>
             made {fmtWhen(p.made_at)}, scored at {fmtWhen(p.target_time)}
-            <span className="tabular-nums"> ({Date.parse(p.target_time) - now > 0 ? `in ${fmtLeft(Date.parse(p.target_time) - now)}` : fmtCountdown(Date.parse(p.target_time) - now)})</span>.{' '}
+            {!c.probOnly && <span className="tabular-nums"> ({Date.parse(p.target_time) - now > 0 ? `in ${fmtLeft(Date.parse(p.target_time) - now)}` : fmtCountdown(Date.parse(p.target_time) - now)})</span>}.{' '}
           </span>
           {c.stub ? (
             <span>This is a placeholder value, not a forecast.</span>
           ) : c.baseRate ? (
             <span>
               The model showed no edge at this horizon on its test, so this is the historical base rate
-              {ch ? <> (<span className="font-mono">{ch.dir === 0 ? '50/50' : `${ch.pct}% ${ch.dir > 0 ? 'up' : 'down'}`}</span>)</> : null}, not a forecast edge.
+              {ch ? <> (<span className="font-mono">{ch.dir === 0 ? '50/50' : `${ch.txt}% ${ch.dir > 0 ? 'up' : 'down'}`}</span>)</> : null}, not a forecast edge.
               {p.band_lo != null && p.band_hi != null ? <> Typical range: <span className="font-mono text-ink">{fmtPriceRange(p.band_lo, p.band_hi)}</span>.</> : null}
+            </span>
+          ) : c.probOnly ? (
+            // Probability only: no price call and no range to state.
+            <span>
+              {ch && ch.dir !== 0
+                ? <>The model gives a <span className={`font-mono ${ch.dir > 0 ? 'pd-up' : 'pd-down'}`}>{ch.txt}% chance</span> the price is {ch.dir > 0 ? 'higher' : 'lower'} then.</>
+                : <>The model sees it as a coin flip.</>}
             </span>
           ) : (
             <span>
@@ -750,10 +844,16 @@ function ChartLegend({ horizon, sel, stub, backup = null, backupOf, stubOf, draw
   const segs = (drawn ?? [horizon]).map((h) => ({ stub: stubOf ? stubOf(h) : stub, backup: backupOf ? backupOf(h) : !!backup }));
   const suffix = forecastSuffix(segs);
   const anyStubSeg = segs.some((g) => g.stub);
+  // Family S calls have no price or band, so there is no call path or band to key.
+  const probOnly = isProbabilityOnly(horizon, useCoin().horizonMeta, sel);
   return (
     <div className={`font-mono text-[11px] text-muted ${className}`}>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-4 h-0.5 bg-ink" />Actual</span>
+        {probOnly ? (
+          <span>{horizon} calls are a chance of up or down, with no price to draw</span>
+        ) : (
+        <>
         <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-4 h-2 bg-ink/[0.08] border-y border-dashed border-ink/30" />Past {horizon} calls</span>
         <span className="inline-flex items-center gap-1.5">
           <span aria-hidden className="relative w-5 h-2 bg-ink/15 border-y border-dashed border-ink/40">
@@ -761,12 +861,14 @@ function ChartLegend({ horizon, sel, stub, backup = null, backupOf, stubOf, draw
           </span>
           <span title={anyStubSeg ? PLACEHOLDER_TITLE : backup ?? undefined}>Forecast{suffix}</span>
         </span>
+        </>
+        )}
       </div>
       {readout && (
         <ReadoutSlot className="mt-1.5" horizon={horizon} price={sel?.pred_price ?? hover?.actual ?? hover?.call} idle={
           sel && (
             <span className={`tabular-nums ${stub ? 'text-muted' : 'text-ink'}`}>
-              {horizon} → <Px value={sel.pred_price} /> at {fmtClock(sel.target_time)}
+              {horizon} → <SelCall p={sel} /> at {fmtClock(sel.target_time)}
             </span>
           )
         }>
@@ -945,7 +1047,7 @@ function ChartOverlay({
       >
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 sm:px-4 py-2 border-b border-ink/15">
           <span aria-hidden className="inline-block w-1.5 h-1.5 rotate-45 bg-ink shrink-0" />
-          <h2 id="pd-full-title" className="small-caps text-[10px] tracking-[0.22em] text-ink">{coin.ticker} · Actual vs predicted</h2>
+          <h2 id="pd-full-title" className="small-caps text-[10px] tracking-[0.22em] text-ink">{coin.ticker} · {nav.group.horizons.length > 0 && nav.group.horizons.every((h) => isProbabilityOnly(h, coin.horizonMeta)) ? 'Actual vs calls' : 'Actual vs predicted'}</h2>
           <SampleTag on={sample} />
           {stub ? <StubTag /> : selBackup && <BackupTag title={selBackup} />}
           <div className="flex flex-wrap items-center gap-2 ml-auto">
@@ -983,7 +1085,7 @@ function ChartOverlay({
               Live <Px value={tick.price ?? d.live?.price.last} className="text-ink" />
               {sel && (
                 <span className="ml-3">
-                  {horizon} → <Px value={sel.pred_price} className={stub ? '' : 'text-ink'} /> at {fmtClock(sel.target_time)}
+                  {horizon} → <SelCall p={sel} className={stub ? '' : 'text-ink'} /> at {fmtClock(sel.target_time)}
                   {stub ? ' · placeholder' : `${isBaseRateModel(sel.model) ? ' · base rate' : selBackup ? ' · backup' : ''} · P(up) ${fmtRate(sel.p_up, 0)}`}
                 </span>
               )}
@@ -1230,7 +1332,7 @@ function CalibrationChart({ bins }: { bins: CalBin[] }) {
 const LOG_STEP = 8;
 
 /** Newest first: what each call said, what happened, hit or miss, inside the band or not. */
-function CallLog({ rows, horizon, now, period, replay }: { rows: HistoryRow[]; horizon: Horizon; now: number; period: string; replay: boolean }) {
+function CallLog({ rows, horizon, now, period, replay, probOnly = false }: { rows: HistoryRow[]; horizon: Horizon; now: number; period: string; replay: boolean; probOnly?: boolean }) {
   const [shown, setShown] = useState(LOG_STEP);
   useEffect(() => setShown(LOG_STEP), [horizon]);
   const all = [...rows].sort((a, b) => Date.parse(b.made_at) - Date.parse(a.made_at));
@@ -1244,10 +1346,10 @@ function CallLog({ rows, horizon, now, period, replay }: { rows: HistoryRow[]; h
       </div>
       <div className="overflow-x-auto overscroll-x-contain">
         <table className="w-full font-mono text-[11px] sm:text-[12px] tabular-nums">
-          <caption className="sr-only">{replay ? `Replayed ${horizon} calls (${REPLAY_LABEL})` : `Past ${horizon} calls`}: what each said, what happened, and whether it hit and landed inside its band</caption>
+          <caption className="sr-only">{replay ? `Replayed ${horizon} calls (${REPLAY_LABEL})` : `Past ${horizon} calls`}: what each said, what happened, and whether it hit{probOnly ? '' : ' and landed inside its band'}</caption>
           <thead>
             <tr className="text-muted text-left">
-              {['Made', 'Said', 'Happened', 'Direction', 'Range'].map((h, i) => (
+              {(probOnly ? ['Made', 'Said', 'Happened', 'Direction'] : ['Made', 'Said', 'Happened', 'Direction', 'Range']).map((h, i) => (
                 <th key={h} scope="col" className={`small-caps text-[10px] tracking-[0.12em] font-medium px-3 sm:px-4 py-2 whitespace-nowrap ${i ? '' : 'sticky left-0 bg-canvas'}`}>{h}</th>
               ))}
             </tr>
@@ -1256,7 +1358,7 @@ function CallLog({ rows, horizon, now, period, replay }: { rows: HistoryRow[]; h
             {list.map((r) => {
               const stub = isPlaceholderCall(r, null);
               const backup = !stub && isFallbackCall(r, null);
-              const ch = stub ? null : chanceOf(r.p_up);
+              const ch = stub ? null : chanceOf(r.p_up, probOnly);
               const move = r.actual_price != null && r.base_price ? r.actual_price / r.base_price - 1 : null;
               const due = Date.parse(r.target_time) - now;
               const band = inBandOf(r);
@@ -1272,9 +1374,9 @@ function CallLog({ rows, horizon, now, period, replay }: { rows: HistoryRow[]; h
                     ) : (
                       <span className="inline-flex items-center gap-2">
                         <span className={ch && ch.dir && !isBaseRateModel(r.model) ? (ch.dir > 0 ? 'pd-up' : 'pd-down') : 'text-muted'}>
-                          {ch ? (ch.dir ? `${ch.dir > 0 ? 'Up' : 'Down'} ${ch.pct}%` : '50/50') : '—'}
+                          {ch ? (ch.dir ? `${ch.dir > 0 ? 'Up' : 'Down'} ${ch.txt}%` : '50/50') : '—'}
                         </span>
-                        <Px value={r.pred_price} className="text-ink" />
+                        {r.pred_price != null && <Px value={r.pred_price} className="text-ink" />}
                         {isBaseRateModel(r.model) && <BaseRateTag />}
                         {backup && <BackupTag title={modelChip('fallback', r.fallback_reason, r.model_version)?.title ?? 'Backup model'} />}
                       </span>
@@ -1290,10 +1392,12 @@ function CallLog({ rows, horizon, now, period, replay }: { rows: HistoryRow[]; h
                       <span className="text-muted">{stub ? (due > 0 ? `outcome in ${fmtLeft(due)}` : 'waiting for the price') : due > 0 ? `scores in ${fmtLeft(due)}` : 'waiting to be scored'}</span>
                     )}
                   </td>
-                  <td className="px-3 sm:px-4 py-2">{stub ? <span className="text-muted">not scored</span> : calledDir(r) === 0 ? <span className="text-muted">no direction</span> : r.outcome === 'flat' ? <span className="text-muted" title="The price didn't move, so there was no direction to be right about">flat · not scored</span> : r.hit == null ? <span className="text-muted">—</span> : <HitMark hit={r.hit} />}</td>
-                  <td className="px-3 sm:px-4 py-2 whitespace-nowrap">
-                    {stub || band == null ? <span className="text-muted">—</span> : <span className={band ? 'text-ink' : 'text-muted'}>{band ? 'Inside' : 'Outside'}</span>}
-                  </td>
+                  <td className="px-3 sm:px-4 py-2">{stub ? <span className="text-muted">not scored</span> : isDeadRow(r) ? <span className="text-muted" title="The price stayed within one price step, so there was no direction to score">flat (within 1 price step)</span> : calledDir(r) === 0 ? <span className="text-muted">no direction</span> : r.outcome === 'flat' ? <span className="text-muted" title="The price didn't move, so there was no direction to be right about">flat · not scored</span> : r.hit == null ? <span className="text-muted">—</span> : <HitMark hit={r.hit} />}</td>
+                  {!probOnly && (
+                    <td className="px-3 sm:px-4 py-2 whitespace-nowrap">
+                      {stub || band == null ? <span className="text-muted">—</span> : <span className={band ? 'text-ink' : 'text-muted'}>{band ? 'Inside' : 'Outside'}</span>}
+                    </td>
+                  )}
                 </tr>
               );
             })}
@@ -1322,26 +1426,33 @@ function HorizonTrackTable({ history, scorecard, horizon, setHorizon, bt, replay
     ? `replayed, last ${scorecard?.days ?? REPLAY_DAYS} days`
     : live && scorecard?.days ? `last ${scorecard.days} days (live scorecard)` : `last ${LIVE_HISTORY_DAYS} days`;
   const list = useHorizonNav().group.horizons;
-  const stats = list.map((h) => trackStats(scorecard, h, history?.[h] ?? []));
+  const meta = useCoin().horizonMeta;
+  const probs = list.map((h) => isProbabilityOnly(h, meta));
+  // Probability-only groups (Minutes) have no range and compare against climatology.
+  const allProb = list.length > 0 && probs.every(Boolean);
+  const stats = list.map((h, i) => trackStats(scorecard, h, history?.[h] ?? [], probs[i]));
+  // Family S rows state their own period; when they agree, the heading uses it.
+  const rowDays = [...new Set(stats.map((s) => (s.source === 'scorecard' ? s.short?.days ?? null : null)))];
+  const shortPeriod = !replay && live && allProb && rowDays.length === 1 && rowDays[0] != null ? `last ${rowDays[0]} days (live scorecard)` : null;
   // Rows (or calibration) the scorecard doesn't cover come from /history's 7 days: mark them.
   const mark = (s: TrackStats, part: 'rates' | 'cal') => live && (part === 'rates' ? s.source === 'history' : s.binsSource === 'history');
   const anyMark = stats.some((s) => mark(s, 'rates') || mark(s, 'cal'));
   return (
     <div className="border-t border-ink/10">
       <h3 className="px-3 sm:px-4 pt-3 pb-1 small-caps text-[10px] tracking-[0.18em] text-ink">
-        Every horizon · <span className="text-muted">{period}</span>
+        Every horizon · <span className="text-muted">{shortPeriod ?? period}</span>
       </h3>
       <div className="overflow-x-auto overscroll-x-contain">
       <table className="w-full font-mono text-[11px] sm:text-[12px] tabular-nums">
-        <caption className="sr-only">{replay ? 'Replayed calls' : 'Live calls'} by horizon, {period}: hit rate against the best baseline, inside-range rate, calibration and the held-out test score</caption>
+        <caption className="sr-only">{replay ? 'Replayed calls' : 'Live calls'} by horizon, {shortPeriod ?? period}: {allProb ? 'hit rate, log-loss skill against climatology' : 'hit rate against the best baseline, inside-range rate'}, calibration and the held-out test score</caption>
         <thead>
           <tr className="text-muted">
             {[
               ['Horizon', 'left'],
               ['Scored', 'right'],
               ['Hit rate', 'right'],
-              ['Best baseline', 'right'],
-              ['Inside range', 'right'],
+              [allProb ? 'Skill vs climatology' : 'Best baseline', 'right'],
+              ...(allProb ? [] : [['Inside range', 'right']]),
               ['Calibration', 'left'],
               ['Held-out test', 'right'],
             ].map(([h, al], i) => (
@@ -1366,14 +1477,14 @@ function HorizonTrackTable({ history, scorecard, horizon, setHorizon, bt, replay
                 </th>
                 <td className="text-right px-3 sm:px-4 py-1.5 text-muted">{fmtNum(s.n)}{mark(s, 'rates') && <sup aria-label={replay ? 'from the replayed calls' : `from the last ${LIVE_HISTORY_DAYS} days`}>†</sup>}</td>
                 {s.status === 'warming_up' ? (
-                  <td colSpan={2} className="text-right px-3 sm:px-4 py-1.5 text-muted whitespace-nowrap">{warmingCell(s)}</td>
+                  <td colSpan={2} className="text-right px-3 sm:px-4 py-1.5 text-muted whitespace-nowrap">{s.short ? shortWarmingCell(s) : warmingCell(s)}</td>
                 ) : (
                   <>
                     <td className={`text-right px-3 sm:px-4 py-1.5 ${s.hitRate != null && s.hitRate > top.rate ? 'text-ink font-bold' : 'text-ink'}`}>{fmtRate(s.hitRate, 0)}</td>
-                    <td className="text-right px-3 sm:px-4 py-1.5 text-muted whitespace-nowrap">{`${fmtRate(top.rate, 0)} ${top.label}`}</td>
+                    <td className="text-right px-3 sm:px-4 py-1.5 text-muted whitespace-nowrap">{s.short ? `${fmtSkill(s.short.skill)} climatology` : `${fmtRate(top.rate, 0)} ${top.label}`}</td>
                   </>
                 )}
-                <td className="text-right px-3 sm:px-4 py-1.5 text-muted">{fmtRate(s.inBand, 0)}</td>
+                {!allProb && <td className="text-right px-3 sm:px-4 py-1.5 text-muted">{probs[i] ? '—' : fmtRate(s.inBand, 0)}</td>}
                 <td className="text-left px-3 sm:px-4 py-1.5 text-muted whitespace-nowrap">{s.status === 'warming_up' ? '—' : cal.kind === 'few' ? 'too few calls' : cal.kind === 'ok' ? 'about right' : cal.kind === 'over' ? 'overconfident' : cal.kind === 'mixed' ? 'mixed' : 'underconfident'}{mark(s, 'cal') && !mark(s, 'rates') && <sup aria-label={replay ? 'from the replayed calls' : `from the last ${LIVE_HISTORY_DAYS} days`}>†</sup>}</td>
                 <td className="text-right px-3 sm:px-4 py-1.5 text-muted">{fmtRate(held?.model_acc, 0)}</td>
               </tr>
@@ -1382,14 +1493,14 @@ function HorizonTrackTable({ history, scorecard, horizon, setHorizon, bt, replay
         </tbody>
       </table>
       </div>
-      {replay && (
+      {replay && !allProb && (
         <p className="px-3 sm:px-4 py-2 border-t border-ink/10 text-[11px] text-muted">
           Replayed inside-range rates cover only the replayed calls that had a range ({stats.map((s, i) => `${list[i]} ${s.nBand != null ? fmtNum(s.nBand) : '—'}`).join(' · ')}).
         </p>
       )}
       {anyMark && (
         <p className="px-3 sm:px-4 py-2 border-t border-ink/10 text-[11px] text-muted">
-          {replay ? '† Not in the replayed scorecard, so computed from the replayed calls loaded for that horizon.' : `† Not in the live scorecard yet, so computed from the last ${LIVE_HISTORY_DAYS} days of calls.`}
+          {replay ? '† Not in the replayed scorecard, so computed from the replayed calls loaded for that horizon.' : `† Not in the live scorecard yet, so computed from the last ${allProb ? SHORT_HISTORY_DAYS : LIVE_HISTORY_DAYS} days of calls.`}
         </p>
       )}
     </div>
@@ -1463,7 +1574,10 @@ function TrackRecord({
   const isReplay = src === 'replay';
   // Live days horizons fetch a longer /history window so a call made a week ago is still there when it matures.
   // Sample data only builds calls from the last LIVE_HISTORY_DAYS, so label it that way.
-  const liveDays = sample ? LIVE_HISTORY_DAYS : liveHistoryDays(horizon);
+  const meta = useCoin().horizonMeta;
+  // Family S (minutes): probability only, so no range, and /history is capped at 2 days.
+  const probOnly = isProbabilityOnly(horizon, meta);
+  const liveDays = sample ? LIVE_HISTORY_DAYS : liveHistoryDays(horizon, LIVE_HISTORY_DAYS, meta);
   const rows = isReplay ? rp.history[horizon] ?? null : liveRows;
   const history = isReplay ? rp.history : liveHistory;
   const scorecard = isReplay ? rp.scorecard : liveSc;
@@ -1474,12 +1588,14 @@ function TrackRecord({
   // `failed` is per horizon: this horizon's last /history request failed.
   // Placeholder rows (is_stub / gbm_error) are listed but never counted as model accuracy.
   // Rates come from the server scorecard when it has this horizon, else from /history.
-  const t = useMemo(() => trackStats(scorecard, horizon, rows), [scorecard, horizon, rows]);
+  const t = useMemo(() => trackStats(scorecard, horizon, rows, probOnly), [scorecard, horizon, rows, probOnly]);
+  const short = t.short ?? null;
   const stub = (rows ?? []).some((r) => isPlaceholderCall(r, null));
   const scored = (rows ?? []).filter((r) => r.hit != null).length;
   const cal = calibrationVerdict(t.bins);
   const held = bt.find((b) => b.horizon === horizon)?.model_acc ?? null;
-  const days = t.source === 'scorecard' && scorecard?.days ? scorecard.days : isReplay ? REPLAY_DAYS : liveDays;
+  // A Family S row states its own period (e.g. 7 days inside a 30-day scorecard).
+  const days = t.source === 'scorecard' && short?.days ? short.days : t.source === 'scorecard' && scorecard?.days ? scorecard.days : isReplay ? REPLAY_DAYS : liveDays;
   const logDays = isReplay ? scorecard?.days ?? REPLAY_DAYS : liveDays;
   // The rates can cover the scorecard's window (e.g. 30 days) while the chart and call log
   // show /history's 7 days, so each part states its own period.
@@ -1490,7 +1606,9 @@ function TrackRecord({
       : isReplay
         ? `Replayed: right on direction ${fmtRate(t.hitRate, 0)} of the time over ${fmtNum(t.nScored)} scored ${horizon} calls, ${span ?? `last ${days} days`}`
         : `Right on direction ${fmtRate(t.hitRate, 0)} of the time over ${fmtNum(t.nScored)} scored ${horizon} calls in the last ${days} days`;
-  const warmLead = warming ? warmingLead(t, horizon) : null;
+  const warmLead = warming ? (short ? shortWarmingLead(t, horizon) : warmingLead(t, horizon)) : null;
+  // Days of data so far against the floor the scorecard will need (Family S).
+  const dayProgress = short?.nDays != null ? Math.max(0, Math.min(1, short.nDays / Math.max(1, short.minDays))) : null;
   const pending = !isReplay && liveSc?.status === 'pending';
   // The chart already draws the coin-flip line; this adds the strongest live baseline above it.
   const topLive = topBaseline(t);
@@ -1526,7 +1644,7 @@ function TrackRecord({
       {warming && (
         <p role="status" className="px-4 py-2 border-b border-dashed border-ink/30 text-[12px] text-muted">
           <span className="small-caps text-[10px] tracking-[0.2em] text-ink mr-2">Warming up</span>
-          {warmingRule(t)}, so no rate is shown yet. The calls below are listed as they mature.
+          {short ? shortWarmingRule(t, horizon) : warmingRule(t)}, so no rate is shown yet. The calls below are listed as they mature.
         </p>
       )}
       {pending && !stub && (
@@ -1549,11 +1667,16 @@ function TrackRecord({
       )}
       <div className="px-3 sm:px-4 pt-3 pb-3">
         <h2 id="pd-track" className="font-display font-bold text-[20px] sm:text-[24px] leading-tight text-ink text-balance">
-          {warmLead ?? lead ?? `No scored ${horizon} calls yet`}
+          {warmLead ?? lead ?? (t.n > 0 && !warming ? `${fmtNum(t.n)} matured ${horizon} calls, none with a direction to score yet` : `No scored ${horizon} calls yet`)}
         </h2>
+        {warming && dayProgress != null && short && (
+          <div className="mt-2 flex items-center gap-3 max-w-[360px]" role="progressbar" aria-label={`${horizon} scorecard warm-up`} aria-valuemin={0} aria-valuemax={short.minDays} aria-valuenow={short.nDays ?? 0} aria-valuetext={`${fmtNum(short.nDays)} of ${fmtNum(short.minDays)} days`}>
+            <div className="flex-1 h-1.5 bg-ink/10 rounded-full overflow-hidden"><div className="h-full bg-ink/70" style={{ width: `${dayProgress * 100}%` }} /></div>
+          </div>
+        )}
         {lead && !warming && (
           <p className="mt-1 text-[13px] text-muted max-w-[70ch]">
-            {beatsText(t)}{' '}
+            {short ? shortSkillText(short) ?? 'No skill figure vs always-guessing-the-usual-mix (climatology) yet.' : beatsText(t)}{' '}
             {isReplay
               ? 'Replayed calls were made after the fact by a model trained before this period; they are not live calls.'
               : t.nScored < MIN_CAL_N ? 'Few calls so far, so this can swing a lot.' : 'Live calls are a small sample next to the held-out test below.'}
@@ -1572,12 +1695,29 @@ function TrackRecord({
               ) : (
                 <>
                   {ci && <span className="block" title="95% interval, sized on independent (non-overlapping) calls">likely between {ci}</span>}
-                  <span>coin flip 50%{t.baselines.map((b) => ` · ${b.label} ${fmtRate(b.rate, 0)}`).join('')}</span>
+                  {short ? (
+                    <span>{short.climatologyPUp != null ? `the usual mix is ${fmtRate(short.climatologyPUp, 0)} up` : 'no interval yet'}</span>
+                  ) : (
+                    <span>coin flip 50%{t.baselines.map((b) => ` · ${b.label} ${fmtRate(b.rate, 0)}`).join('')}</span>
+                  )}
                 </>
               )}
             </>
           }
         />
+        {short ? (
+          // Probability-only calls have no range; their bar is climatology, on log loss.
+          <StatCell
+            k="Skill vs climatology"
+            v={warming ? '—' : fmtSkill(short.skill)}
+            sub={
+              <>
+                <span className="block">{warming ? 'warming up, no figure yet' : short.skillCi ? `likely between ${fmtSkill(short.skillCi[0])} and ${fmtSkill(short.skillCi[1])}` : 'no interval yet'}</span>
+                <span>log loss vs always-guessing-the-usual-mix</span>
+              </>
+            }
+          />
+        ) : (
         <StatCell
           k={isReplay ? 'Replayed inside range' : 'Inside the range'}
           v={fmtRate(t.inBand, 0)}
@@ -1592,6 +1732,7 @@ function TrackRecord({
             ) : t.bandNominal != null ? `aims for ${fmtRate(t.bandNominal, 0)}` : 'outcome landed in the band'
           }
         />
+        )}
         <StatCell
           k={`${isReplay ? 'Replayed ' : ''}${t.source === 'scorecard' ? (isReplay ? 'matured' : 'Matured') : isReplay ? 'scored' : 'Scored'} calls`}
           v={fmtNum(t.n)}
@@ -1604,6 +1745,15 @@ function TrackRecord({
                 </span>
               ) : null}
               {t.nFallback ? <span className="block">{fmtNum(t.nFallback)} from the backup model</span> : null}
+              {short?.nDead ? (
+                <span className="block" title="The price stayed within one price step, so there was no direction to score; left out of every rate">
+                  {fmtNum(short.nDead)} flat (within 1 price step) left out
+                </span>
+              ) : null}
+              {short && (short.nLate || short.nUnfillable) ? (
+                <span className="block">{[short.nLate ? `${fmtNum(short.nLate)} late` : null, short.nUnfillable ? `${fmtNum(short.nUnfillable)} unfillable` : null].filter(Boolean).join(' · ')}</span>
+              ) : null}
+              {short?.nDays != null && !warming ? <span className="block">{fmtNum(short.nDays)} of {fmtNum(short.minDays)} days of data</span> : null}
               <span>{held != null ? `held-out test ${fmtRate(held, 0)}` : 'placeholders excluded'}</span>
             </>
           }
@@ -1630,7 +1780,7 @@ function TrackRecord({
             <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-4 h-0.5 bg-ink" />Realized</span>
             {(rows ?? []).some((r) => r.hit != null && !isPlaceholderCall(r, null)) ? (
               <>
-                <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-4 border-t border-dashed border-ink/60" />Predicted</span>
+                {!probOnly && <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-4 border-t border-dashed border-ink/60" />Predicted</span>}
                 <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-2 h-2 rounded-full bg-ink" />Hit</span>
                 <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-2 h-2 bg-ink/40" />Miss</span>
               </>
@@ -1692,7 +1842,7 @@ function TrackRecord({
           )}
         </div>
       </div>
-      {rows && <CallLog rows={rows} horizon={horizon} now={now} period={isReplay ? span ?? `last ${logDays} days` : `last ${logDays} days`} replay={isReplay} />}
+      {rows && <CallLog rows={rows} horizon={horizon} now={now} period={isReplay ? span ?? `last ${logDays} days` : `last ${logDays} days`} replay={isReplay} probOnly={probOnly} />}
       <HorizonTrackTable history={history} scorecard={scorecard} horizon={horizon} setHorizon={setHorizon} bt={bt} replay={isReplay} />
     </section>
   );
@@ -1750,7 +1900,10 @@ function ModelQuality({
   setHorizon,
   callNote,
   windows: shown,
+  badges,
 }: {
+  /** the badged horizons (horizon_meta, else the held-out rule); defaults to `best` alone */
+  badges?: ReadonlySet<Horizon>;
   /** the test windows that cover the active horizon group */
   windows?: Backtest['windows'];
   d: PredictData;
@@ -1773,8 +1926,20 @@ function ModelQuality({
   const exOf = (x: BacktestHorizon) => extrasFor(x, bt?.extras, windows);
   // The Holm family is the horizons tested together in this window (5 for 1h–24h, 4 for days).
   const holmN = rows.length || 1;
-  const days = useHorizonNav().group.group === 'days';
-  const variants = days && bt?.variants_tried_long != null ? bt.variants_tried_long : bt?.variants_tried;
+  const nav = useHorizonNav();
+  const days = nav.group.group === 'days';
+  const meta = useCoin().horizonMeta;
+  const isBest = (h: Horizon) => (badges ? badges.has(h) : best === h);
+  // Minutes are probability-only (Family S): their held-out test arrives as families.short.
+  const probGroup = nav.group.horizons.length > 0 && nav.group.horizons.every((h) => isProbabilityOnly(h, meta));
+  const variants = days && bt?.variants_tried_long != null ? bt.variants_tried_long : probGroup ? bt?.variants_tried_short ?? null : bt?.variants_tried;
+  const anyPriceOnlyAuc = rows.some((x) => x.price_only_auc != null);
+  const anyNaiveAuc = rows.some((x) => x.naive_auc != null);
+  const caveatOf = (x: BacktestHorizon) => caveatFor(x.horizon, null, bt?.extras, x, meta);
+  const badgeCaveats = caveatGroups(rows.filter((x) => isBest(x.horizon)).map((x) => ({ h: x.horizon, caveat: caveatOf(x) })));
+  // Family S: name every badged horizon, then each caveat only where horizon_meta attaches it.
+  const beatsHs = rows.filter((x) => isBest(x.horizon) && badgeKindOf(x.horizon, meta) === 'beats').map((x) => x.horizon);
+  const badgeLine = badgeNote(beatsHs, badgeCaveats.map((g) => ({ ...g, beats: badgeKindOf(g.hs[0], meta) === 'beats' })));
   const v = qualityVerdict(r, r ? exOf(r) : null, holmN);
   const read = r ? heldOutRead(r, exOf(r)) : null;
   const priceOnlyHs = rows.filter((x) => heldOutRead(x, exOf(x)).modelIsPriceOnly).map((x) => x.horizon);
@@ -1815,7 +1980,7 @@ function ModelQuality({
       {!rows.length ? (
         <div className="p-4">
           <h2 id="pd-acc" className="sr-only">How good is this model</h2>
-          <Pending>{d.backtestPending ? 'Backtest not published yet' : d.failed.backtest ? 'Backtest unavailable · retrying' : d.backtest ? 'No results for this test window' : 'Loading backtest'}</Pending>
+          <Pending>{d.backtestPending ? 'Backtest not published yet' : d.failed.backtest ? 'Backtest unavailable · retrying' : d.backtest ? (probGroup ? 'Held-out results loading' : 'No results for this test window') : 'Loading backtest'}</Pending>
         </div>
       ) : (
         <>
@@ -1826,6 +1991,11 @@ function ModelQuality({
               Calls it never saw while it was built{start && end ? `, ${fmtDay(start)} – ${fmtDay(end)}` : ''}.{w ? ` Test window: ${w.label}.` : ''} A small edge is normal for {days ? '' : 'short-term '}price moves and does not mean it will make money.
               {days && <span className="block mt-1">{daysFootnote(holmN)}</span>}
             </p>
+            {badgeLine && (
+              <p role="note" className="mt-2 text-[12px] text-ink border-l-2 border-ink/40 pl-2 max-w-[72ch]">
+                {badgeLine}
+              </p>
+            )}
             {callNote && (
               <p role="note" className="mt-2 text-[12px] text-ink border-l-2 border-ink/40 pl-2 max-w-[72ch]">{callNote}</p>
             )}
@@ -1835,8 +2005,8 @@ function ModelQuality({
             <div className="lg:col-span-7 min-w-0 lg:border-r border-ink/10">
               <div className="px-3 sm:px-4 pt-3 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[10px] text-muted">
                 <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-2.5 h-2.5 rounded-full bg-ink" />Model</span>
-                <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-2.5 h-2.5 rounded-full border border-ink/70" />Price only</span>
-                <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-0.5 h-3 bg-ink/50" />Naive</span>
+                {anyPriceOnlyAuc && <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-2.5 h-2.5 rounded-full border border-ink/70" />Price only</span>}
+                {anyNaiveAuc && <span className="inline-flex items-center gap-1.5"><span aria-hidden className="w-0.5 h-3 bg-ink/50" />Naive</span>}
                 <span className="sm:ml-auto">Skill score (AUC) · 0.50 = coin flip</span>
               </div>
               {priceOnlyHs.length > 0 && (
@@ -1855,7 +2025,7 @@ function ModelQuality({
                         type="button"
                         onClick={() => setHorizon(x.horizon)}
                         aria-pressed={on}
-                        aria-label={`${x.horizon}: ${xv.short}${best === x.horizon ? ', most accurate' : ''}. Model AUC ${fmtAuc(x.model_auc)}${xr.modelIsPriceOnly ? ' (price data only)' : `, price-only ${fmtAuc(x.price_only_auc)}`}, naive ${fmtAuc(x.naive_auc)}`}
+                        aria-label={`${x.horizon}: ${xv.short}${isBest(x.horizon) ? `, ${badgeWords(badgeKindOf(x.horizon, meta))}${caveatOf(x) ? ` (${caveatOf(x)})` : ''}` : ''}. Model AUC ${fmtAuc(x.model_auc)}${xr.modelIsPriceOnly ? ' (price data only)' : `, price-only ${fmtAuc(x.price_only_auc)}`}, naive ${fmtAuc(x.naive_auc)}`}
                         className={`w-full grid grid-cols-[40px_minmax(0,1fr)] sm:grid-cols-[44px_minmax(0,1fr)_172px] xl:grid-cols-[44px_minmax(0,1fr)_200px] items-center gap-3 px-3 sm:px-4 py-2 text-left transition-colors duration-200 ${on ? 'bg-ink/[0.07]' : 'hover:bg-ink/[0.035]'}`}
                       >
                         <span className={`font-display font-bold text-[14px] ${on ? 'text-ink underline underline-offset-4' : 'text-ink'}`}>{x.horizon}</span>
@@ -1867,7 +2037,7 @@ function ModelQuality({
                           {x.model_auc != null && <span className="absolute top-1/2 w-3 h-3 -ml-1.5 -mt-1.5 rounded-full bg-ink" style={{ left: X(x.model_auc) }} />}
                         </span>
                         <span className="col-start-2 sm:col-start-auto flex items-center justify-start sm:justify-end gap-1.5 -mt-1 sm:mt-0">
-                          {best === x.horizon && <BestTag />}
+                          {isBest(x.horizon) && <BestTag caveat={caveatOf(x)} kind={badgeKindOf(x.horizon, meta)} />}
                           <VerdictChip kind={xv.kind}>{xv.short}</VerdictChip>
                         </span>
                       </button>
@@ -1980,8 +2150,8 @@ function ModelQuality({
                 </thead>
                 <tbody className="divide-y divide-ink/10">
                   {rows.map((x) => (
-                    <tr key={x.horizon} className={best === x.horizon ? 'bg-ink/[0.05]' : ''}>
-                      <th scope="row" className={`text-left px-2 sm:px-2.5 py-1.5 text-ink font-medium sticky left-0 ${best === x.horizon ? 'bg-[rgb(30,30,29)]' : 'bg-canvas'}`}>{x.horizon}</th>
+                    <tr key={x.horizon} className={isBest(x.horizon) ? 'bg-ink/[0.05]' : ''}>
+                      <th scope="row" className={`text-left px-2 sm:px-2.5 py-1.5 text-ink font-medium sticky left-0 ${isBest(x.horizon) ? 'bg-[rgb(30,30,29)]' : 'bg-canvas'}`}>{x.horizon}</th>
                       <td className="text-right px-2 sm:px-2.5 py-1.5 text-ink">{fmtAuc(x.model_auc)}</td>
                       <td className="text-right px-2 sm:px-2.5 py-1.5 text-muted">{fmtAuc(x.price_only_auc)}</td>
                       <td className="text-right px-2 sm:px-2.5 py-1.5 text-muted">{fmtAuc(x.naive_auc)}</td>
@@ -2007,7 +2177,9 @@ function ModelQuality({
             {variants != null
               ? `${fmtNum(variants)} model variants were tried before this one was picked, and the best of many tries tends to look better on paper than it does live. The live track record above is the fairer check. `
               : 'The live track record above is the fairer check. '}
-            {bestRaw
+            {probGroup
+              ? '"Beats baselines" on the minutes is fixed by the one-time read of this test, never by the live track record. It marks every minutes horizon that passed that test, so several can carry it and none is singled out as most accurate.'
+              : bestRaw
               ? `"Most accurate" marks the highest skill score among horizons that beat both baselines on that score, with a log-loss edge whose 95% interval clears zero where one is published, at least ${fmtNum(MIN_N_EFF)} independent test windows, and, where a multiple-testing correction is published, still significant after it.${best ? '' : ` ${bestRaw} met that bar in the test, but its live call is the base rate right now, so it isn't marked.`}`
               : holmFails > 0 && holmFails === beatsCount
                 ? `None is marked most accurate: the horizons that beat both baselines are ${holmNote(holmN)}.`
@@ -2212,7 +2384,7 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
   // unless the visitor picks one. The replay is fetched only while it is shown.
   const [userSrc, setUserSrc] = useState<TrackSource | null>(null);
   const [replayOn, setReplayOn] = useState(false);
-  const d = usePredictData(forced, { xPaused: mockXPaused(search), stub: mockStub(search), fallback: mockFallback(search), gbmError: mockGbmError(search), replay: replayOn ? horizon : null, coin: coin.id, horizons: coin.horizons, noModel: !forced && (coin.status === 'research' || coin.status === 'pending') });
+  const d = usePredictData(forced, { xPaused: mockXPaused(search), stub: mockStub(search), fallback: mockFallback(search), gbmError: mockGbmError(search), replay: replayOn ? horizon : null, coin: coin.id, horizons: coin.horizons, horizonMeta: coin.horizonMeta, noModel: !forced && (coin.status === 'research' || coin.status === 'pending') });
   const trackSrc = userSrc ?? defaultTrackSource(d.scorecard);
   useEffect(() => setReplayOn(trackSrc === 'replay'), [trackSrc]);
   const sample = d.mode === 'sample';
@@ -2247,11 +2419,15 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
   const predictions = d.live?.predictions ?? [];
   const sel = predictions.find((p) => p.horizon === horizon);
   // A horizon served by the climatology fallback never gets the badge, whatever the backtest says.
+  const hm = coin.horizonMeta;
+  const predOf = (h: Horizon) => predictions.find((p) => p.horizon === h);
   const bestRaw = bestHorizon(btRows, d.backtest?.extras, d.backtest?.windows);
-  const best = bestRaw && !isBaseRateModel(predictions.find((p) => p.horizon === bestRaw)?.model) ? bestRaw : null;
-  const baseNote = sel && isBaseRateModel(sel.model) ? `The ${horizonLabel(horizon)} call showing now is the historical base rate, not this model: it showed no edge at this horizon, so the base rate is served instead.` : null;
+  const best = bestRaw && !isServedBaseRate(bestRaw, hm, predOf(bestRaw)) ? bestRaw : null;
+  // Badges: /coins horizon_meta where it decides, else the held-out rule above. Never the live scorecard.
+  const badges = badgedHorizons(group.horizons, hm, bestRaw, predOf);
+  const baseNote = sel && isServedBaseRate(horizon, hm, sel) ? `The ${horizonLabel(horizon)} call showing now is the historical base rate, not this model: it showed no edge at this horizon, so the base rate is served instead.` : null;
   const span = horizonSpanText(coin.horizons) ?? 'the next 1, 3, 6, 12 and 24 hours';
-  const baseOf = (h: Horizon) => isBaseRateModel(predictions.find((p) => p.horizon === h)?.model);
+  const baseOf = (h: Horizon) => isServedBaseRate(h, hm, predOf(h));
   // Placeholder provenance is per call: a stub snapshot, or rows the whole serve chain
   // failed for (is_stub / gbm_error). `stub` is the selected call's; `anyStub` any call's.
   const stubOf = (p: Prediction | undefined) => isPlaceholderCall(p, d.live);
@@ -2359,12 +2535,12 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
             {/* Phones read price → forecast → sentiment; from lg the gauge sits beside the price. */}
             {/* Price-only coins (no X ingest, no posts) get no empty gauge; the price takes the row. */}
             <PriceHero d={d} tick={tick} reduced={reduced} sample={sample} now={now} heroRef={heroRef} wide={!showSentiment} />
-            <ForecastStrip d={d} horizon={horizon} setHorizon={setHorizon} price={price} best={best} now={now} sample={sample} />
+            <ForecastStrip d={d} horizon={horizon} setHorizon={setHorizon} price={price} badges={badges} now={now} sample={sample} />
             {showSentiment && <SentimentGauge d={d} sample={sample} />}
 
             <section className={`${PANEL} ${showFeed ? 'lg:col-span-8' : 'lg:col-span-12'} min-w-0`} aria-labelledby="pd-chart">
               <PanelHead
-                title="Actual vs predicted · 30m bars"
+                title={chartTitle(group.horizons.length > 0 && group.horizons.every((h) => isProbabilityOnly(h, hm)))}
                 sample={sample}
                 right={
                   // Wraps on the narrowest phones so the full-screen button is never clipped.
@@ -2385,7 +2561,7 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
                   </div>
                 }
               />
-              <h2 id="pd-chart" className="sr-only">Actual price for the last 72 hours with the {horizon} prediction band and forward path</h2>
+              <h2 id="pd-chart" className="sr-only">Actual price for the last 72 hours with {isProbabilityOnly(horizon, hm, sel) ? `past ${horizon} calls` : `the ${horizon} prediction band and forward path`}</h2>
               <ChartLegend horizon={horizon} sel={sel} stub={stub} backup={drawnBackup} drawn={drawn} backupOf={(h) => !!backupTitleFor(predictions.find((p) => p.horizon === h), d.live)} stubOf={(h) => stubOf(predictions.find((p) => p.horizon === h))} hover={hover} readout className="px-4 pt-2.5" />
               <div className="h-[300px] sm:h-[380px] lg:h-[440px] p-1">
                 {d.bars && d.bars.length ? (
@@ -2402,7 +2578,8 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
             <ModelQuality
               d={d}
               rows={btRows}
-              windows={shownWindows}
+              windows={btRows.length ? shownWindows : []}
+              badges={badges}
               best={best}
               bestRaw={bestRaw}
               win={win}
