@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { caveatFor, daysFootnote, defaultHorizon, groupHorizons, horizonGroup, horizonHours, horizonLabel, horizonSpanText, isBaseRateModel, isHorizon, sortHorizons } from './horizons';
 import { parseCoinsApi, resolveCoin, COINS } from './coins';
-import { bestHorizon, emptyTrackText, liveHistoryDays, extrasFor, windowsForHorizons, holmNote, HOLM_NOTE, qualityVerdict } from './logic';
+import { bestHorizon, emptyTrackText, liveHistoryDays, heldOutRead, isPriceOnlyFeatureSet, extrasFor, windowsForHorizons, holmNote, HOLM_NOTE, qualityVerdict } from './logic';
 import doge from './__fixtures__/backtest-doge.json';
 import solLong from './__fixtures__/backtest-sol-long.json';
 import pepeBt from './__fixtures__/backtest.prod.json';
@@ -199,5 +199,21 @@ describe('long-horizon history and sample data', () => {
     for (const h of LONG) expect(withLong.history[h as '1h']?.length ?? 0).toBeGreaterThan(0);
     // The hour horizons come first, so their sample values match the PEPE-only build.
     expect(withLong.live.predictions.slice(0, 5)).toEqual(base.live.predictions);
+  });
+});
+
+describe('price_long feature set', () => {
+  it('counts as price only, so the second bar is a coin flip', () => {
+    expect(isPriceOnlyFeatureSet('price')).toBe(true);
+    expect(isPriceOnlyFeatureSet('price_long')).toBe(true);
+    expect(isPriceOnlyFeatureSet('price_attn')).toBe(false);
+    expect(isPriceOnlyFeatureSet('price_attn_sent')).toBe(false);
+    expect(isPriceOnlyFeatureSet('full')).toBe(false);
+    expect(isPriceOnlyFeatureSet(null)).toBe(false);
+    const bt = solLong as unknown as Backtest;
+    const r = bt.horizons.find((x) => x.horizon === '2d')!;
+    const read = heldOutRead(r, extrasFor(r, bt.extras, bt.windows));
+    expect(read.modelIsPriceOnly).toBe(true);
+    expect(read.second).toBe('coin_flip');
   });
 });

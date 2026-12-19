@@ -140,13 +140,20 @@ export interface HeldOutRead {
   holm: boolean | null;
 }
 
+const PRICE_ONLY_SETS = new Set(['price', 'price_long']);
+/** 'price' and its variants ('price_long' for the days models) use price history only;
+ *  'price_attn' and the like add X data, so they still face the price-only baseline. */
+export function isPriceOnlyFeatureSet(fs: string | null | undefined): boolean {
+  return fs != null && PRICE_ONLY_SETS.has(fs);
+}
+
 /** How one held-out horizon compares with its two baselines, using backtest.json's intervals
  *  when it has them. Where the frozen feature set is price only, the "price-only baseline" is
  *  the model itself, so the bar it must clear is a coin flip (AUC 0.5, log-loss skill > 0). */
 export function heldOutRead(r: BacktestHorizon, ex?: BacktestExtras | null): HeldOutRead {
   const fin = (v: number | null | undefined): v is number => v != null && Number.isFinite(v);
   const modelIsPriceOnly =
-    ex?.feature_set != null ? ex.feature_set === 'price' : fin(r.model_auc) && r.model_auc === r.price_only_auc && r.model_acc === r.price_only_acc;
+    ex?.feature_set != null ? isPriceOnlyFeatureSet(ex.feature_set) : fin(r.model_auc) && r.model_auc === r.price_only_auc && r.model_acc === r.price_only_acc;
   const second = modelIsPriceOnly ? 'coin_flip' : 'price_only';
   const secondAuc = modelIsPriceOnly ? (fin(r.baseline_auc) ? r.baseline_auc : 0.5) : fin(r.price_only_auc) ? r.price_only_auc : null;
   const edges: HeldOutRead['edges'] = [];
