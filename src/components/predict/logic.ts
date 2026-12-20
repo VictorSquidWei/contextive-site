@@ -1104,11 +1104,12 @@ export function shortWarmingRule(t: Pick<TrackStats, 'short' | 'minMatured'>, h:
   return `The live scorecard rates ${h} once it has at least ${t.minMatured != null ? `${fmtNum(t.minMatured)} matured calls and ` : ''}${fmtNum(days)} days of them`;
 }
 
-/** Family S warming table cell: "warming up · 45 matured · 1/3 days". */
+/** Family S warming table cell: "warming up · 45 matured · 1/3 days", or
+ *  "7 matured (min 20)" while below the matured floor (same wording as warmingCell). */
 export function shortWarmingCell(t: Pick<TrackStats, 'n' | 'short' | 'minMatured'>): string {
   const days = t.short?.nDays != null ? ` · ${fmtNum(t.short.nDays)}/${fmtNum(t.short.minDays)} days` : '';
-  const of = t.minMatured != null && t.n < t.minMatured ? `/${fmtNum(t.minMatured)}` : '';
-  return `warming up · ${fmtNum(t.n)}${of} matured${days}`;
+  const of = t.minMatured != null && t.n < t.minMatured ? ` (min ${fmtNum(t.minMatured)})` : '';
+  return `warming up · ${fmtNum(t.n)} matured${of}${days}`;
 }
 
 /** Log-loss skill as a signed percent: +1.2%, −0.4%. */
@@ -1346,17 +1347,18 @@ export function warmingFloors(t: Pick<TrackStats, 'minMatured' | 'minIndependent
   return { matured: floorOf(t.minMatured, DEFAULT_MIN_MATURED), independent: floorOf(t.minIndependent, DEFAULT_MIN_INDEPENDENT) };
 }
 
-/** "Warming up: 22 of 20 matured 6h calls, 2 of 10 independent windows" */
+/** "Warming up: 139 matured 12h calls (min 20), 6 of 10 independent windows". The matured
+ *  count is not written as a fraction of its floor: past the floor, "139 of 20" reads wrong. */
 export function warmingLead(t: Pick<TrackStats, 'n' | 'nIndependent' | 'minMatured' | 'minIndependent'>, h: string): string {
   const f = warmingFloors(t);
   const ind = t.nIndependent != null ? `${fmtNum(t.nIndependent)} of ${fmtNum(f.independent)} independent windows` : `needs ${fmtNum(f.independent)} independent windows`;
-  return `Warming up: ${fmtNum(t.n)} of ${fmtNum(f.matured)} matured ${h} calls, ${ind}`;
+  return `Warming up: ${fmtNum(t.n)} matured ${h} call${t.n === 1 ? '' : 's'} (min ${fmtNum(f.matured)}), ${ind}`;
 }
 
-/** Compact table cell: "warming up · 22/20 matured · 2/10 independent" */
+/** Compact table cell: "warming up · 139 matured (min 20) · 6/10 independent" */
 export function warmingCell(t: Pick<TrackStats, 'n' | 'nIndependent' | 'minMatured' | 'minIndependent'>): string {
   const f = warmingFloors(t);
-  return `warming up · ${fmtNum(t.n)}/${fmtNum(f.matured)} matured · ${t.nIndependent != null ? fmtNum(t.nIndependent) : '—'}/${fmtNum(f.independent)} independent`;
+  return `warming up · ${fmtNum(t.n)} matured (min ${fmtNum(f.matured)}) · ${t.nIndependent != null ? fmtNum(t.nIndependent) : '—'}/${fmtNum(f.independent)} independent`;
 }
 
 /** The banner's rule: both floors, named once. */
