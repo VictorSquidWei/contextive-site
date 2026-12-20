@@ -206,7 +206,7 @@ describe('live API contract (API #74)', () => {
     expect(shortWarmingLead(t, '1m')).toBe(`Warming up: ${t.n} matured 1m calls · 1 of 3 days`);
     expect(shortWarmingRule(t, '1m')).toBe('The live scorecard rates 1m once it has at least 20 matured calls and 3 days of them');
     expect(shortWarmingLead({ ...t, n: 7 }, '5m')).toBe('Warming up: 7 of 20 matured 5m calls · 1 of 3 days');
-    expect(shortWarmingCell({ ...t, n: 7 })).toBe('warming up · 7/20 matured · 1/3 days');
+    expect(shortWarmingCell({ ...t, n: 7 })).toBe('warming up · 7 matured (min 20) · 1/3 days');
   });
   it('dead calls: the flag or outcome "dead"', () => {
     expect(isDeadRow({ dead: true })).toBe(true);

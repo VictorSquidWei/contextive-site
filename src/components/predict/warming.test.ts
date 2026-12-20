@@ -29,16 +29,25 @@ describe('warming-up floors', () => {
 
 describe('warming-up copy names both floors', () => {
   it('headline', () => {
-    expect(warmingLead(counts(22, 2), '6h')).toBe('Warming up: 22 of 20 matured 6h calls, 2 of 10 independent windows');
-    expect(warmingLead(counts(3, 1, null, null), '1h')).toBe('Warming up: 3 of 20 matured 1h calls, 1 of 10 independent windows');
-    expect(warmingLead(counts(1200, 9, 20, 10), '24h')).toBe('Warming up: 1,200 of 20 matured 24h calls, 9 of 10 independent windows');
+    expect(warmingLead(counts(22, 2), '6h')).toBe('Warming up: 22 matured 6h calls (min 20), 2 of 10 independent windows');
+    expect(warmingLead(counts(3, 1, null, null), '1h')).toBe('Warming up: 3 matured 1h calls (min 20), 1 of 10 independent windows');
+    expect(warmingLead(counts(1200, 9, 20, 10), '24h')).toBe('Warming up: 1,200 matured 24h calls (min 20), 9 of 10 independent windows');
   });
   it('never invents an independent count the API did not send', () => {
-    expect(warmingLead(counts(5, null), '3h')).toBe('Warming up: 5 of 20 matured 3h calls, needs 10 independent windows');
-    expect(warmingCell(counts(5, null))).toBe('warming up · 5/20 matured · —/10 independent');
+    expect(warmingLead(counts(5, null), '3h')).toBe('Warming up: 5 matured 3h calls (min 20), needs 10 independent windows');
+    expect(warmingCell(counts(5, null))).toBe('warming up · 5 matured (min 20) · —/10 independent');
   });
   it('table cell and banner', () => {
-    expect(warmingCell(counts(22, 2))).toBe('warming up · 22/20 matured · 2/10 independent');
+    expect(warmingCell(counts(22, 2))).toBe('warming up · 22 matured (min 20) · 2/10 independent');
     expect(warmingRule({ minMatured: null, minIndependent: null })).toBe('The live scorecard scores a horizon once this model has at least 20 matured calls and 10 independent (non-overlapping) windows there');
+  });
+});
+
+describe('warming copy never writes a count as a fraction of its floor', () => {
+  it('past the matured floor: "139 matured (min 20)", not "139/20 matured"', () => {
+    const c = counts(139, 6);
+    expect(warmingCell(c)).toBe('warming up · 139 matured (min 20) · 6/10 independent');
+    expect(warmingCell(c)).not.toMatch(/\d\/20 matured/);
+    expect(warmingLead(c, '12h')).not.toMatch(/\d of 20 matured/);
   });
 });
