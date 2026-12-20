@@ -134,7 +134,8 @@ function StatusBar({ d, tick, now, compact, sel, stub, noModel }: { d: PredictDa
   }, [navH, compact]);
   const coin = useCoin();
   const price = tick.price ?? d.live?.price.last ?? null;
-  const hasChip = !soon && modelChip(effectiveModelStatus(d.live?.model_status, d.live?.predictions, d.live?.fallback_reason)) != null;
+  // The live model's id is always shown once there is a call, so on phones the chip takes the pair's room.
+  const hasChip = !soon && (modelChip(effectiveModelStatus(d.live?.model_status, d.live?.predictions, d.live?.fallback_reason)) != null || servingModel(sel, d.live) != null);
   const selBackup = backupTitleFor(sel, d.live);
   let badge: ReactNode;
   if (d.mode === 'sample') {
@@ -182,7 +183,7 @@ function StatusBar({ d, tick, now, compact, sel, stub, noModel }: { d: PredictDa
         </span>
       )}
       <span className={compact ? 'hidden lg:inline' : 'hidden sm:inline'}>{src}</span>
-      {!soon && <span className={compact ? "hidden sm:inline" : ""}><ModelChip live={d.live} /></span>}
+      {!soon && <span className={compact ? "hidden sm:inline" : ""}><ModelChip live={d.live} sel={sel} /></span>}
       {!soon && d.liveUpdatedAt != null && <span className={`tabular-nums ${compact ? 'hidden xl:inline' : 'hidden sm:inline'}`}>Model {fmtAgo(new Date(d.liveUpdatedAt).toISOString(), now)}</span>}
       <span className="ml-auto tabular-nums hidden sm:inline">
         {new Date(now).toLocaleTimeString('en-US', { hour12: false, timeZoneName: 'short' })}
@@ -191,7 +192,15 @@ function StatusBar({ d, tick, now, compact, sel, stub, noModel }: { d: PredictDa
   );
 }
 
-function ModelChip({ live }: { live: LiveSnapshot | null | undefined }) {
+/** The id of the model that made the selected call ("pepe-gbm@1.0.0", "sol-gbm-short@1.0.0"),
+ *  else the snapshot's first call's. Horizons can be served by different models (minutes,
+ *  hours, base rate), so the selected call's own id is the one that is true for what is shown. */
+function servingModel(sel: Prediction | undefined, live: LiveSnapshot | null | undefined): string | null {
+  const id = sel?.model ?? live?.predictions?.find((p) => p.model)?.model;
+  return typeof id === 'string' && id.trim() ? id.trim() : null;
+}
+
+function ModelChip({ live, sel }: { live: LiveSnapshot | null | undefined; sel?: Prediction }) {
   // Reason/version: the snapshot's own, else the first backup call's.
   const fb = live?.predictions.find((p) => isFallbackCall(p, live));
   // Snapshot-level fallback: the snapshot's reason/version describe the backup. Row-level
@@ -202,7 +211,16 @@ function ModelChip({ live }: { live: LiveSnapshot | null | undefined }) {
     snapFb ? live?.fallback_reason ?? fb?.fallback_reason : fb?.fallback_reason,
     snapFb ? live?.model_version ?? fb?.model_version : fb?.model_version
   );
-  if (!c) return null;
+  if (!c) {
+    // Primary model serving: name it, so the page always says which model made the call.
+    const id = servingModel(sel, live);
+    if (!id) return null;
+    return (
+      <span className="px-1.5 py-0.5 border border-ink/30 whitespace-nowrap normal-case tracking-[0.04em] font-mono" title={`Model that made the ${sel?.horizon ?? 'latest'} call`} data-model-id={id}>
+        {id}
+      </span>
+    );
+  }
   const cls = c.kind === 'stub' ? 'border-dashed border-ink/60 text-ink' : c.kind === 'fallback' ? 'border-dotted border-ink/60 text-ink' : 'border-ink/30';
   return (
     <span className={`px-1.5 py-0.5 border whitespace-nowrap ${cls}`} title={c.title}>
