@@ -488,33 +488,41 @@ suites.push({
 /* Request budget: what one page load costs against the API's 120/min per IP. */
 suites.push({
   name: "budget",
-  about: "requests per page load",
+  about: "requests per page load (first load only, before the first poll)",
   entry: null,
   async run(page, ctx, api) {
     const { eq, check } = api;
+    /* The page's shortest API poll is /live every 15 s (POLL_MS.live in config.ts).
+       Only requests that start before it are the page load; anything later is a
+       poll, and counting it made this check flaky when a load ran long. */
+    const FIRST_POLL_MS = 15_000;
     for (const [id, p] of [["sol", "/predict/sol"], ["index", "/predict"]]) {
       await api.T(id + " budget", async () => {
         await pace(80);
         const seen = [];
         const pg = await api.fresh(ctx, null);
-        pg.on("request", (r) => { if (r.url().startsWith(API_ORIGIN)) seen.push(r); });
+        let t0 = 0;
+        pg.on("request", (r) => { if (r.url().startsWith(API_ORIGIN)) seen.push({ r, t: Date.now() - t0 }); });
+        t0 = Date.now();
         await pg.goto(api.TARGET + p, { waitUntil: "networkidle" });
         await pg.waitForTimeout(2500);
-        const gets = seen.filter((r) => r.method() === "GET");
+        const settled = Date.now() - t0;
+        const first = seen.filter((x) => x.t < FIRST_POLL_MS);
+        const gets = first.filter((x) => x.r.method() === "GET").map((x) => x.r);
+        const list = () => seen.map((x) => (x.t / 1000).toFixed(1) + "s " + x.r.method() + " " + x.r.url().replace(API, "") + (x.t >= FIRST_POLL_MS ? "  (poll, not counted)" : "")).join("\n        ");
+        check(id + ": first load settles before the first poll", settled < FIRST_POLL_MS + 2500, (settled / 1000).toFixed(1) + "s");
         /* A non-safelisted request header makes the browser send an OPTIONS
-           preflight before every GET, which the API counts against the same limit. */
-        /* Safelisted and browser-set headers; anything else was set by the page. */
+           preflight before every GET, which the API counts against the same limit.
+           Safelisted and browser-set headers; anything else was set by the page. */
         const SAFE = /^(accept|accept-language|content-language|content-type|range|referer|user-agent|sec-.*|origin|accept-encoding|cache-control|pragma|priority|connection|host)$/i;
         const custom = new Set();
         for (const r of gets) for (const k of Object.keys(await r.allHeaders())) if (!SAFE.test(k) && !k.startsWith(":")) custom.add(k);
         check(id + ": API calls send no header that forces a CORS preflight", custom.size === 0, [...custom].join(",") || "only safelisted headers");
-        if (id === "sol") {
-          const c = await coinOf("sol");
-          eq("sol: one load makes 7 + one history per horizon GETs", gets.length, 7 + c.horizons.length);
-        } else {
-          const list = await coins();
-          eq("index: one /coins plus /live and /backtest per coin", gets.length, 1 + 2 * list.length);
-        }
+        const want = id === "sol" ? 7 + (await coinOf("sol")).horizons.length : 1 + 2 * (await coins()).length;
+        eq(id === "sol" ? "sol: first load makes 7 + one history per horizon GETs" : "index: first load makes one /coins plus /live and /backtest per coin", gets.length, want);
+        /* On a mismatch, print every API request seen, with its start time, so the
+           extra (or missing) calls are named rather than guessed at. */
+        if (gets.length !== want) console.log("      requests (" + seen.length + "):\n        " + list());
         await pg.close();
       });
     }
