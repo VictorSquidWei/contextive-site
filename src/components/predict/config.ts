@@ -7,8 +7,15 @@ export const PREDICT_API_BASE = (
   env.VITE_PREDICT_API_URL || env.VITE_CONTEXTIVE_API_URL || 'https://api.contextive.info'
 ).replace(/\/$/, '');
 
-/** Optional public key; sent only if set (the predict routes may be keyless). */
-export const PREDICT_API_KEY = env.VITE_CONTEXTIVE_API_KEY;
+/** Optional key for the predict routes, sent only if VITE_PREDICT_API_KEY is set.
+ *  The predict routes are keyless, so production leaves it unset. Deliberately NOT the
+ *  signal-demo key (VITE_CONTEXTIVE_API_KEY): any custom header makes every GET a
+ *  non-simple CORS request, so the browser sends an OPTIONS preflight first, and the API
+ *  counts preflights against its per-IP limit (120 a minute). With the demo key reused here,
+ *  one coin page load cost about 40 of those 120 (20 GETs + 20 preflights), and opening
+ *  three coin pages inside a minute hit 429, whose response carries no CORS headers, so
+ *  the page fell back to "Unavailable" / sample data. */
+export const PREDICT_API_KEY = env.VITE_PREDICT_API_KEY;
 
 // Per-coin API paths (/v1/predict/{coin}) and Binance symbols live in coins.ts.
 
