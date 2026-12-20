@@ -17,7 +17,7 @@ import { useCoinsMeta, usePredictData, type PredictData, type ReplayData } from 
 import { useLivePrice, useNow, usePrefersReducedMotion, type LiveTick } from './useLivePrice';
 import { MainChart, TrackRecordChart } from './charts';
 import { featureSentence, edgeText, extrasFor, leanUnproven, liveHistoryDays, windowsForHorizons, heldOutRead, calledDir, rollingScale, type TrackStats, topBaseline, beatsText, calibrationVerdict, inBandOf, MIN_CAL_N, trackStats, type CalBin, bestHorizon, callLean, callSummary, chanceOf, chartTitle, badgeNote, forecastHeadline, stripScale, stripY, CHART_HASH, CHART_RANGES, effectiveModelStatus, drawnHorizons, emptyTrackText, forecastSuffix, PLACEHOLDER_TITLE, isChartHash, isFallbackCall, isPlaceholderCall, MIN_N_EFF, modelChip, priceSourceLabel, type ChartRange, type Readout, qualityVerdict, typicalMissText, brierText, type QualityKind, qualityCallNote, holmNote, xTracked, defaultTrackSource, recordSpan, REPLAY_LABEL, warmingCell, warmingLead, warmingRule, shortSkillText, shortWarmingLead, shortWarmingCell, shortWarmingRule, isDeadRow, fmtSkill } from './logic';
-import { badgeKindOf, type BadgeKind, badgedHorizons, isProbabilityOnly, isServedBaseRate, metaOf, caveatFor, daysFootnote, defaultHorizon, groupHorizons, horizonGroup, horizonHours, horizonLabel, horizonSpanText, isBaseRateModel, type HorizonGroup, type HorizonGroupView } from './horizons';
+import { badgeKindOf, type BadgeKind, badgedHorizons, isProbabilityOnly, isServedBaseRate, metaOf, caveatFor, daysFootnote, defaultHorizon, groupHorizons, groupOf, horizonGroup, horizonHours, horizonLabel, horizonSpanText, isBaseRateModel, type HorizonGroup, type HorizonGroupView } from './horizons';
 import { fmtAgo, fmtClock, fmtCountdown, fmtDay, fmtLeft, fmtNum, fmtPct, fmtPriceRange, fmtRate, fmtSpan, priceParts } from './format';
 import {
   HORIZONS,
@@ -2380,14 +2380,14 @@ function CoinPredictPage({ coin }: { coin: CoinConfig }) {
   const navigate = useNavigate();
   const forced = mockForced(search);
   // Horizons and their groups come only from GET /coins (static config until it answers).
-  const groups = useMemo(() => groupHorizons(coin.horizons), [coin.horizons]);
+  const groups = useMemo(() => groupHorizons(coin.horizons, coin.horizonMeta), [coin.horizons, coin.horizonMeta]);
   const [hPick, setHPick] = useState<Horizon>(() => defaultHorizon(coin.horizons) ?? '6h');
   // A pick the coin no longer lists (the /coins list changed) falls back to the default.
   const horizon = coin.horizons.includes(hPick) ? hPick : defaultHorizon(coin.horizons) ?? hPick;
   // Each group remembers its last horizon, so Hours → Days → Hours returns to the same one.
   const lastInGroup = useRef<Partial<Record<HorizonGroup, Horizon>>>({});
   const setHorizon = (h: Horizon) => {
-    const g = horizonGroup(h);
+    const g = groupOf(h, coin.horizonMeta);
     if (g) lastInGroup.current[g] = h;
     setHPick(h);
   };

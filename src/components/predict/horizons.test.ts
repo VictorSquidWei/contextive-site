@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { caveatFor, daysFootnote, defaultHorizon, groupHorizons, horizonGroup, horizonHours, horizonLabel, horizonRangeText, horizonSpanText, isBaseRateModel, isHorizon, sortHorizons } from './horizons';
+import { caveatFor, daysFootnote, defaultHorizon, groupHorizons, horizonGroup, horizonHours, horizonLabel, horizonRangeText, horizonSpanText, isBaseRateModel, isHorizon, parseHorizonMeta, sortHorizons } from './horizons';
 import { parseCoinsApi, resolveCoin, COINS } from './coins';
 import { bestHorizon, emptyTrackText, FLAT_HEADLINE, leanUnproven, liveHistoryDays, heldOutRead, isPriceOnlyFeatureSet, extrasFor, windowsForHorizons, holmNote, HOLM_NOTE, qualityVerdict } from './logic';
 import doge from './__fixtures__/backtest-doge.json';
@@ -43,6 +43,12 @@ describe('groupHorizons', () => {
   });
   it('PEPE: one Hours group', () => {
     expect(groupHorizons(HORIZONS).map((x) => x.group)).toEqual(['hours']);
+  });
+  it('horizon_meta group decides; the key suffix is only the fallback', () => {
+    const meta = parseHorizonMeta({ '2d': { group: 'hours' }, '3d': { group: 'weeks' } });
+    const g = groupHorizons(LONG, meta);
+    expect(g[0].horizons).toEqual(['1h', '3h', '6h', '12h', '24h', '2d']);
+    expect(g[1].horizons).toEqual(['3d', '7d', '10d']);
   });
   it('SFM and missing lists: no groups', () => {
     expect(groupHorizons([])).toEqual([]);
