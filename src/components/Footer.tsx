@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import { Link } from 'react-router-dom';
 import { Logo } from './Logo';
 import { SOCIAL_LINKS } from '../data/terms';
@@ -51,6 +52,16 @@ const CHANNELS: Channel[] = [
   { label: 'INSTAGRAM',   value: 'www.instagram.com/contextive.info',   href: SOCIAL_LINKS.instagram, kind: 'instagram' },
 ];
 
+/** A URL that wraps only where a reader would split it: after "/" or ".". A <wbr> marks
+ *  each point; with no overflow-wrap override, the browser never breaks inside a word. */
+const urlBreaks = (url: string) =>
+  (url.match(/[^/.]*[/.]?/g) ?? [url]).filter(Boolean).map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && <wbr />}
+      {part}
+    </Fragment>
+  ));
+
 const ChannelTile = ({ label, value, href, kind }: Channel) => {
   const Wrapper: any = href ? 'a' : 'div';
   const props = href
@@ -68,8 +79,8 @@ const ChannelTile = ({ label, value, href, kind }: Channel) => {
       </div>
       <div className="flex-1 min-w-0">
         <div className="small-caps text-paper/50 dark:text-ink/50 leading-none">{label}</div>
-        <div className="font-display font-bold text-xs leading-snug text-paper dark:text-ink [overflow-wrap:anywhere] mt-1">
-          {value}
+        <div className="font-display font-bold text-xs leading-snug text-paper dark:text-ink mt-1">
+          {urlBreaks(value)}
         </div>
       </div>
     </Wrapper>
@@ -95,7 +106,7 @@ export function Footer() {
           {/* Channels grid */}
           <div className="lg:col-span-7">
             <div className="small-caps text-paper/50 dark:text-ink/50 mb-3">// CHANNELS</div>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
               {CHANNELS.map((c) => (
                 <ChannelTile {...c} key={c.label} />
               ))}
