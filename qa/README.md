@@ -37,7 +37,7 @@ pulls in a browser.
 | research | SafeMoon: heading without "predicted live", Research only badge, no forecast strip, no model label, liquidity note |
 | stale | `/live` rewritten to a 2-hour-old `as_of`: the coin page and the index row read Delayed |
 | routing | `/predict/SOL`, `/predict/nope`, `/predict?coin=doge`, `/predict#chart` land where they should (API blocked: URL-only) |
-| budget | API calls send only safelisted headers (no CORS preflight); SOL load = 7 + one `/history` per horizon GETs; index = 1 + 2 per coin |
+| budget | counted on the first load only (requests that start before the first 15 s /live poll): API calls send only safelisted headers (no CORS preflight); SOL = 7 + one `/history` per horizon GETs; index = 1 + 2 per coin; on a mismatch every API request is printed with its start time |
 | a11y-phone, a11y-desktop | 390 and 1440 px on /predict, pepe, sol, sfm: no horizontal overflow, status bar one line, WCAG 2.5.8 target size (24px or spaced), axe color-contrast / button-name / link-name / ARIA rules |
 | footer | at 390, 768 and 1440 px on /predict: four channel cards, each URL breaks only after `/` or `.` (per-character line positions from a Range), and stays inside its card |
 | console | no console errors, no page errors, no failed or ≥400 requests across the whole run |
