@@ -568,4 +568,48 @@ for (const [vp, size] of [["phone", PHONE], ["desktop", DESKTOP]]) {
   });
 }
 
+/* Footer channel cards: a URL may wrap only after "/" or ".", never mid-word.
+   Each character's line is read from a Range, so a break is found where the
+   next character starts lower than the one before it. */
+suites.push({
+  name: "footer",
+  about: "channel URLs wrap only at / or . (390, 768, 1440 px)",
+  entry: null,
+  async run(page, ctx, api) {
+    for (const w of [390, 768, 1440]) {
+      await api.T("footer " + w, async () => {
+        await pace(PAGE_COST);
+        const c2 = await api.newContext({ viewport: { width: w, height: 900 } });
+        const pg = await api.fresh(c2, api.TARGET + "/predict");
+        const cards = await pg.evaluate(() => [...document.querySelectorAll("footer [title]")].map((card) => {
+          const el = [...card.querySelectorAll("div")].reverse().find((d) => d.textContent.trim() === card.getAttribute("title"));
+          if (!el) return { value: card.getAttribute("title"), bad: ["value element not found"], overflow: false };
+          const chars = [];
+          const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          for (let n = walk.nextNode(); n; n = walk.nextNode()) for (let i = 0; i < n.length; i++) chars.push([n, i]);
+          const r = document.createRange();
+          const tops = chars.map(([n, i]) => { r.setStart(n, i); r.setEnd(n, i + 1); const b = r.getClientRects()[0]; return b ? b.top : null; });
+          const text = chars.map(([n, i]) => n.data[i]).join("");
+          const bad = [];
+          for (let i = 1; i < tops.length; i++) {
+            if (tops[i] == null || tops[i - 1] == null || tops[i] - tops[i - 1] < 4) continue;
+            if (!"/.".includes(text[i - 1])) bad.push(text.slice(0, i) + "|" + text.slice(i));
+          }
+          return { value: text, bad, overflow: el.scrollWidth > el.clientWidth + 1 };
+        }));
+        api.eq("footer " + w + "px: four channel cards", cards.length, 4);
+        for (const c of cards) {
+          api.check("footer " + w + "px: " + c.value + " breaks only after / or .", c.bad.length === 0, c.bad.join(" ; ") || "ok");
+          api.check("footer " + w + "px: " + c.value + " stays inside its card", !c.overflow);
+        }
+        if (SHOTS) {
+          fs.mkdirSync(SHOTS, { recursive: true });
+          await pg.locator("footer").last().screenshot({ path: path.join(SHOTS, "footer-" + w + ".png") });
+        }
+        await c2.close();
+      });
+    }
+  },
+});
+
 module.exports = suites;
