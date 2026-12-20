@@ -253,7 +253,8 @@ for (const id of ["pepe", "sol", "doge", "ada"]) {
 
       /* ---------------------------------------------------- horizon groups */
       const tabs = page.locator(STRIP + " " + GROUPS + " button");
-      if (!groups.length) {
+      /* One group (PEPE: all hours) renders no tabs, same as no meta at all. */
+      if (groups.length < 2) {
         eq(id + ": no horizon-range tabs anywhere on the page", await page.locator(GROUPS).count(), 0);
         const hs = (await chartToggle(page).allInnerTexts()).map((s) => s.trim());
         eq(id + ": horizons shown are exactly /coins horizons", hs.join(","), c.horizons.join(","));
@@ -328,7 +329,7 @@ for (const id of ["pepe", "sol", "doge", "ada"]) {
         for (const [kind, h] of [["warming", warm[0]], ["ok", ok[0]]]) {
           if (!h) { skip(id + ": a " + kind + " horizon", "scorecard has none"); continue; }
           const gi = groups.findIndex((g) => g.horizons.includes(h));
-          if (gi >= 0) await tabs.nth(gi).click();
+          if (gi >= 0 && groups.length > 1) await tabs.nth(gi).click();
           await page.locator("#pd-track-toggle button", { hasText: new RegExp("^" + h + "$") }).click();
           await page.waitForTimeout(300);
           const n = await page.locator(TRACK + ' p[role="status"]').filter({ hasText: /^Warming up/ }).count();
@@ -336,6 +337,22 @@ for (const id of ["pepe", "sol", "doge", "ada"]) {
           if (kind === "warming" && hz[h].family === "short") {
             eq(id + " " + h + ": warm-up bar shows n_days", await page.locator('[role=progressbar][aria-label="' + h + ' scorecard warm-up"]').getAttribute("aria-valuenow"), String(hz[h].n_days));
           }
+        }
+        /* Per-horizon scorecard table: warming rows show a dash and counts, and the
+           matured count is never written as a fraction of its floor ("139/20"). */
+        const table = page.locator(TRACK + " table").filter({ has: page.locator("caption", { hasText: /calls by horizon/ }) });
+        for (const w of warm) {
+          const wg = groups.findIndex((g) => g.horizons.includes(w));
+          if (wg >= 0 && groups.length > 1) { await tabs.nth(wg).click(); await page.waitForTimeout(200); }
+          const row = table.locator("tbody tr").filter({ has: page.locator("th", { hasText: new RegExp("^" + w + "$") }) });
+          if (!(await row.count())) { skip(id + " " + w + ": scorecard table row", "not listed in this table view"); continue; }
+          const t = (await row.first().textContent()).replace(/\s+/g, " ");
+          has(id + " " + w + ": table row reads warming up", t, "warming up");
+          has(id + " " + w + ": table row shows a dash for the unrated columns", t, "—");
+          const floor = hz[w].min_matured ?? sc.min_matured;
+          /* Family S rows past the matured floor name only the count and the days (unit-tested). */
+          if (floor != null && hz[w].family !== "short") has(id + " " + w + ": matured count reads 'N matured (min " + floor + ")'", t, "matured (min " + floor + ")");
+          check(id + " " + w + ": no 'N/" + floor + " matured' fraction", !/\d\/\d+ matured/.test(t), t.slice(0, 90));
         }
         const sWarm = hs.filter((h) => (meta[h] || {}).family === "short" && hz[h].n_days < hz[h].min_days);
         const sBad = sWarm.filter((h) => hz[h].status !== "warming_up");
