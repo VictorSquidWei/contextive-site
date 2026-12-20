@@ -7,7 +7,7 @@ import { LIVE_HISTORY_DAYS, POLL_MS, PREDICT_API_BASE, PREDICT_API_KEY, REPLAY_D
 import { COINS, coinApiPath, parseCoinsApi, type CoinId, type CoinsMeta } from './coins';
 import { buildFixtures } from './fixtures';
 import type { HorizonMetaMap } from './types';
-import { acceptHistoryRows, acceptScorecard, liveFailureMode, liveHistoryDays, mergeHistory, normalizeBacktest } from './logic';
+import { acceptHistoryRows, acceptScorecard, liveFailureMode, liveHistoryDays, mergeHistory, normalizeBacktest, snapshotStale } from './logic';
 import {
   HORIZONS,
   type Horizon,
@@ -236,7 +236,8 @@ export function usePredictData(forcedSample: boolean, opts: { xPaused?: boolean;
       everLive.current = true;
       soonRef.current = false;
       setLive(snap);
-      setLiveStale(false);
+      // A 200 is not proof of fresh data: a snapshot whose as_of is old reads Delayed.
+      setLiveStale(snapshotStale(snap.as_of, Date.now()));
       setLiveUpdatedAt(Date.now());
       setMode('live');
       setSampleReason(null);

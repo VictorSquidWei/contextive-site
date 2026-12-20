@@ -63,10 +63,17 @@ export interface HorizonGroupView {
   horizons: Horizon[];
 }
 
+/** The group a horizon is shown under: /coins horizon_meta `group` decides; the key's
+ *  suffix is only the fallback for a coin that sends no meta (PEPE) or an unknown group. */
+export function groupOf(h: string, meta?: HorizonMetaMap | null): HorizonGroup | null {
+  const g = metaOf(meta, h)?.group;
+  return g && (HORIZON_GROUPS as string[]).includes(g) ? (g as HorizonGroup) : horizonGroup(h);
+}
+
 /** The groups that have at least one horizon, in Minutes · Hours · Days order. */
-export function groupHorizons(list: readonly string[] | null | undefined): HorizonGroupView[] {
+export function groupHorizons(list: readonly string[] | null | undefined, meta?: HorizonMetaMap | null): HorizonGroupView[] {
   const hs = sortHorizons(list);
-  return HORIZON_GROUPS.map((g) => ({ group: g, label: GROUP_LABEL[g], horizons: hs.filter((h) => horizonGroup(h) === g) })).filter((g) => g.horizons.length > 0);
+  return HORIZON_GROUPS.map((g) => ({ group: g, label: GROUP_LABEL[g], horizons: hs.filter((h) => groupOf(h, meta) === g) })).filter((g) => g.horizons.length > 0);
 }
 
 /** The horizon to show by default: `pref` when the coin serves it, else the first hours

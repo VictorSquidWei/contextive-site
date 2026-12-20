@@ -168,7 +168,8 @@ const ROW_GRID =
 
 function CoinRow({ id, coin }: { id: CoinId; coin: CoinConfig }) {
   const row = useCoinRow(id);
-  const status = coinRowStatus({ ...row, status: coin.status });
+  // Re-rendered on every poll, so Date.now() moves a frozen snapshot to Delayed in time.
+  const status = coinRowStatus({ ...row, status: coin.status, now: Date.now() });
   const research = status === 'research';
   const price = row.live?.price.last ?? row.market?.price ?? null;
   const chg = row.live ? row.live.price.change_24h : row.market?.change24h ?? null;

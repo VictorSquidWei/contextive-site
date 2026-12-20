@@ -1,0 +1,13 @@
+{
+  "name": "contextive-site-qa",
+  "private": true,
+  "description": "Granular UI QA suite for /predict. Kept out of the app's package.json so Vercel builds never install a browser.",
+  "scripts": {
+    "qa": "node harness.js",
+    "qa:predict": "SUITES=./predict.suites.js node harness.js"
+  },
+  "devDependencies": {
+    "axe-core": "^4.10.0",
+    "playwright": "^1.49.0"
+  }
+}
