@@ -6,7 +6,7 @@ import backtest from './__fixtures__/backtest.prod.json';
 import { COINS, COIN_IDS, DEFAULT_LOW_LIQUIDITY, binanceRest, binanceWs, coinApiPath, coinFromParam, coinPath, coinTreatment, legacyPredictRedirect, parseCoinsApi, resolveCoin, resolvePredictRoute, viewStatus } from './coins';
 import { fmtPrice, srPrice } from './format';
 import { buildFixtures } from './fixtures';
-import { coinRowStatus, heldOutHeadline, latestCalls, liveFailureMode, priceSourceLabel } from './logic';
+import { coinRowStatus, heldOutHeadline, latestCalls, liveFailureMode, LIVE_STALE_MS, priceSourceLabel, snapshotStale } from './logic';
 import type { Backtest, LiveSnapshot } from './types';
 import PredictIndex from './PredictIndex';
 import PredictPage from './PredictPage';
@@ -240,5 +240,21 @@ describe('research-only coin rendering', () => {
     expect(html).not.toContain('Model coming soon');
     expect(html).not.toContain('predicted live');
     expect(html).not.toContain('X attention<');
+  });
+});
+
+describe('stale snapshots', () => {
+  const NOW = Date.UTC(2026, 11, 20, 10);
+  const iso = (msAgo: number) => new Date(NOW - msAgo).toISOString();
+  it('a snapshot older than the limit is stale; a fresh or undated one is not', () => {
+    expect(snapshotStale(iso(LIVE_STALE_MS + 1000), NOW)).toBe(true);
+    expect(snapshotStale(iso(60_000), NOW)).toBe(false);
+    expect(snapshotStale(null, NOW)).toBe(false);
+    expect(snapshotStale('not a date', NOW)).toBe(false);
+  });
+  it('an index row answering 200 with old data reads Delayed, never Live', () => {
+    const live = { ...buildFixtures(NOW).live, as_of: iso(2 * 3600_000) } as LiveSnapshot;
+    expect(coinRowStatus({ live, notFound: false, failed: false, now: NOW })).toBe('stale');
+    expect(coinRowStatus({ live: { ...live, as_of: iso(30_000) }, notFound: false, failed: false, now: NOW })).toBe('live');
   });
 });

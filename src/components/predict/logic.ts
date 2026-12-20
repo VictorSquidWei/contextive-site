@@ -1381,7 +1381,25 @@ export const COIN_STATUS_LABEL: Record<CoinRowStatus, string> = {
   unavailable: 'Unavailable',
 };
 
-export function coinRowStatus(s: { live: LiveSnapshot | null; notFound: boolean; failed: boolean; status?: CoinStatus | null }): CoinRowStatus {
+/** How old a /live snapshot's `as_of` may be before the page stops calling it Live.
+ *  The API stamps `as_of` from the latest 1m price bar, so a healthy snapshot is at most a
+ *  minute or two old (the DEX-priced research coin runs a few minutes behind). Ten minutes is
+ *  well past that jitter and well short of the 30-minute call cadence, so a pipeline that has
+ *  stopped writing reads Delayed before its next call would have been due. */
+export const LIVE_STALE_MS = 10 * 60_000;
+
+/** True when a snapshot answered (HTTP 200) but its data is old: `as_of` older than
+ *  LIVE_STALE_MS against `now`. A missing or unparseable `as_of` is not proof of staleness. */
+export function snapshotStale(asOf: string | null | undefined, now: number, maxAgeMs: number = LIVE_STALE_MS): boolean {
+  if (!asOf) return false;
+  const t = Date.parse(asOf);
+  return Number.isFinite(t) && now - t > maxAgeMs;
+}
+
+/** `now`: when given, a snapshot whose `as_of` is older than LIVE_STALE_MS reads Delayed,
+ *  exactly like a failed poll, so an API that keeps answering 200 with frozen data never
+ *  reads Live. */
+export function coinRowStatus(s: { live: LiveSnapshot | null; notFound: boolean; failed: boolean; status?: CoinStatus | null; now?: number }): CoinRowStatus {
   // The coins API (or its fallback in COINS) wins: research coins have no model by design,
   // pending ones read coming soon whatever /live says.
   if (s.status === 'research') return 'research';
@@ -1389,8 +1407,9 @@ export function coinRowStatus(s: { live: LiveSnapshot | null; notFound: boolean;
   if (!s.live) return s.failed ? 'unavailable' : 'loading';
   const ms = s.live.model_status ?? '';
   if (ms === 'none') return 'soon';
-  // The latest poll failed: the row still shows its last reading, but never as Live.
-  if (s.failed) return 'stale';
+  // The latest poll failed, or answered with old data: the row still shows its last reading,
+  // but never as Live.
+  if (s.failed || (s.now != null && snapshotStale(s.live.as_of, s.now))) return 'stale';
   if (ms === 'warming_up' || ms === 'warming') return 'warming';
   const preds = Array.isArray(s.live.predictions) ? s.live.predictions : [];
   if (!preds.length) return 'warming';
