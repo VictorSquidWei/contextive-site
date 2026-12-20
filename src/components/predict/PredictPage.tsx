@@ -75,7 +75,8 @@ function GroupTabs({ className = '' }: { className?: string }) {
             }`}
           >
             <span className="small-caps text-[10px] tracking-[0.16em] leading-none">{g.label}</span>
-            <span className="hidden sm:inline font-mono text-[10px] leading-none tabular-nums opacity-70">{span(g)}</span>
+            {/* Dimmed only on the active tab: on an inactive one the muted colour is already the floor for 10px text (4.5:1). */}
+            <span className={`hidden sm:inline font-mono text-[10px] leading-none tabular-nums ${on ? 'opacity-70' : ''}`}>{span(g)}</span>
           </button>
         );
       })}

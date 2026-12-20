@@ -67,7 +67,7 @@ const ChannelTile = ({ label, value, href, kind }: Channel) => {
         <SocialIcon kind={kind} />
       </div>
       <div className="flex-1 min-w-0">
-        <div className="small-caps text-paper/40 dark:text-ink/40 leading-none">{label}</div>
+        <div className="small-caps text-paper/50 dark:text-ink/50 leading-none">{label}</div>
         <div className="font-display font-bold text-xs leading-snug text-paper dark:text-ink [overflow-wrap:anywhere] mt-1">
           {value}
         </div>
@@ -94,7 +94,7 @@ export function Footer() {
 
           {/* Channels grid */}
           <div className="lg:col-span-7">
-            <div className="small-caps text-paper/40 dark:text-ink/40 mb-3">// CHANNELS</div>
+            <div className="small-caps text-paper/50 dark:text-ink/50 mb-3">// CHANNELS</div>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               {CHANNELS.map((c) => (
                 <ChannelTile {...c} key={c.label} />
@@ -104,7 +104,7 @@ export function Footer() {
         </div>
 
         {/* Bottom strip */}
-        <div className="pt-6 border-t border-paper/15 dark:border-ink/15 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 small-caps text-paper/40 dark:text-ink/40 text-[10px]">
+        <div className="pt-6 border-t border-paper/15 dark:border-ink/15 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 small-caps text-paper/50 dark:text-ink/50 text-[10px]">
           <div className="flex flex-wrap gap-x-6 gap-y-1">
             <span>© 2026 CONTEXTIVE INTELLIGENCE</span>
             <span>SEATTLE, UNITED STATES</span>
